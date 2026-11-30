@@ -5,6 +5,19 @@ All notable changes. The backend + web UI and the app share one repository; app 
 
 ## Unreleased – universal spike
 
+### 0.4.0-rc: behind an agentbox, and still on its own
+- **Proxy mode** (`HERMES_UI_AUTH=proxy`, `HERMES_UI_PROXY_SECRET`), **base path**
+  (`HERMES_UI_BASE_PATH`), `HERMES_UI_PAIRING_URL`, `HERMES_UI_HOST`, ported from 0.3.x to this line.
+  The default stays `token`: without the new variables nothing changes (tunnel modes included).
+- `POST /api/notify` in proxy mode: `HERMES_UI_NOTIFY_TOKEN` on direct loopback, for scripts on the box.
+- **Apps ↔ box:** the desktop app and the phone app pair with an agentbox through its own link
+  (`#iroh=…&pair=…&base=/hermes`); every request then goes to `/hermes/api/…` over iroh. `hermes-ui pair`
+  links and local connections are unchanged. Web UI: same `base=`, `?compose=`, sign-in via the proxy.
+- The backend starts before Hermes created `state.db` (empty board until it exists).
+- Busy cron schedules (#32): covered end to end, 8 000 cron/webhook sessions newer than 340 chats.
+- Release tarball (`npm run release:tarball`) and systemd unit generator (`server/scripts/systemd-unit.mjs`)
+  for this layout. Guide: [docs/agentbox.md](docs/agentbox.md).
+
 ### Inbox: cron runs, webhook runs and script messages
 - Cron and webhook runs that reported something arrive in the inbox, grouped per job / route, with
   status ok / error, the full report as Markdown and a jump into the run's chat (you can write on

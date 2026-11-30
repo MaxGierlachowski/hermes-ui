@@ -72,7 +72,7 @@ On first start the app shows the pairing screen with four ways:
 |---|---|
 | **Start built-in backend** | Starts the bundled backend (sidecar) on `127.0.0.1:8799` with its own data folder (`~/Library/Application Support/io.github.hermes-ui.desktop/backend`). Hermes must run on this Mac. The choice is remembered; the backend starts with the app and stops when you quit it. |
 | **Backend on this machine** | URL + token of a backend that is already running (e.g. `http://127.0.0.1:8787` and `HERMES_UI_TOKEN` from its `.env`). Plain HTTP, no iroh. |
-| **Pairing link** | `#iroh=…&relay=…&pair=…` from `hermes-ui pair`: the backend on another machine, over iroh (WASM, through the relay). |
+| **Pairing link** | `#iroh=…&relay=…&pair=…` from `hermes-ui pair`: the backend on another machine, over iroh (WASM, through the relay). An agentbox's link (*Devices → Pair a device*) also carries `&base=/hermes`; see [agentbox.md](agentbox.md#pairing-the-apps-with-a-box). |
 | **Demo** | Sample data, no backend. |
 
 The token and the pairing are kept in the macOS Keychain (service = the bundle identifier,

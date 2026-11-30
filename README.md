@@ -52,6 +52,7 @@ directories excluded), never keys, `.env` files, credentials or app databases:
 |---|---|
 | [Features](docs/features.md) | board, thread, inbox, search, Paseo, push in detail; [linking agents to chats](docs/features.md#linking-agents-to-chats) (label contract); [automations in the inbox](docs/features.md#automations-in-the-inbox) (cron, webhooks, `hermes-ui notify`) |
 | [Self-hosting](docs/self-hosting.md) · [Configuration](docs/configuration.md) | install, remote modes, every setting, autostart |
+| [Behind an agentbox](docs/agentbox.md) | proxy mode, base path, pairing the apps with a box, release tarball, systemd |
 | [Architecture](docs/architecture.md) · [Decisions](docs/decisions/README.md) | how the pieces fit, and why |
 | [Security](docs/security.md) | pairing, allow-list, tokens, what relays see |
 | [Development](docs/development.md) | fresh machine in one command, versions, tests |
