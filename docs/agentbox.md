@@ -65,8 +65,8 @@ minutes) and shows a link and its QR code:
 | Client | How |
 |---|---|
 | Phone browser (PWA) | Scan the QR code with the camera. The web UI connects over iroh-fetch and stores the box. |
-| Phone app (iOS / Android) | *Pair* → *Scan QR code* (or paste the link). Native iroh, direct paths with relay fallback. |
-| Desktop app (macOS) | Settings → *Forget backend* (if paired elsewhere), then *Pairing link* → paste the link. |
+| Phone app (iOS / Android) | *Scan QR code* on the pairing screen (or paste the link, *Connect*). Native iroh, direct paths with relay fallback. |
+| Desktop app (macOS) | Settings → *Forget connection* (if it is connected elsewhere), then paste the link into *Paste pairing link* → *Connect*. |
 
 What happens, for every client the same: the app dials the box's iroh gateway (which admits anyone
 only while the window is open), sends `POST /hermes/api/pair/redeem {code, name}` (the box's Caddy
@@ -77,7 +77,7 @@ the device in *Devices* cuts it off; the app then asks to pair again.
 
 Without `base` (a link from `hermes-ui pair`, or *Backend on this machine*) nothing changes. One app
 holds one backend at a time: pairing with a box replaces the saved backend (the desktop app stops its
-built-in backend when you choose *Forget backend*).
+built-in backend when you choose *Forget connection*).
 
 ## Release tarball
 
