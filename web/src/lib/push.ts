@@ -27,7 +27,8 @@ const subs = new Set<() => void>()
 const setPs = (p: Partial<PushState>) => { ps = { ...ps, ...p }; subs.forEach((l) => l()) }
 export const usePush = () => useSyncExternalStore((l) => { subs.add(l); return () => subs.delete(l) }, () => ps)
 
-const swUrl = () => new URL('sw.js', location.href.replace(/[^/]*$/, '')).pathname
+// Resolved against the document base: the backend sets <base href="{HERMES_UI_BASE_PATH}/"> when it serves the UI.
+const swUrl = () => new URL('sw.js', document.baseURI).pathname
 
 /**
  * One service worker per scope: sw.js = iroh-fetch's bridge (imported) + push handling. Over iroh,

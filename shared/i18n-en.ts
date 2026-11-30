@@ -421,4 +421,9 @@ export const EN: Record<string, string> = {
   // --- inbox automations (app) ---
   '{n} ältere anzeigen': 'Show {n} older',
   // --- end inbox automations (app) ---
+  'Nicht angemeldet': 'Not signed in',
+  'Diese Hermes UI läuft hinter einem Proxy, der die Anmeldung übernimmt. Melde dich dort an und öffne sie erneut.': 'This Hermes UI runs behind a proxy that handles sign-in. Sign in there and open it again.',
+  'Erneut versuchen': 'Try again',
+  'Anmeldung, Fernzugriff und Geräte verwaltet der Proxy vor dieser Oberfläche.': 'Sign-in, remote access and devices are managed by the proxy in front of this UI.',
+  'Neue Geräte koppelst du dort, wo du dich anmeldest.': 'Pair new devices where you sign in.',
 }

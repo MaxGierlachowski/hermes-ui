@@ -120,6 +120,12 @@ export type RemoteState = {
   url: string | null
   loginUrl: string | null
   error: string | null
+  /** token = standalone (board token, device cookies); proxy = signed in by a reverse proxy (HERMES_UI_AUTH). */
+  auth?: 'token' | 'proxy'
+  /** Proxy mode: the proxy's device pairing page (HERMES_UI_PAIRING_URL). */
+  pairingUrl?: string | null
+  /** The URL prefix the backend is served under (HERMES_UI_BASE_PATH), '' at the root. */
+  basePath?: string
   endpointId?: string | null
   relayUrl?: string | null
   uiUrl?: string | null
