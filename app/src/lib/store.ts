@@ -161,13 +161,17 @@ export async function bootstrap() {
   }
 }
 
-/** Pairs with a link (#iroh=…&relay=…&pair=…): connects, redeems the one-time code, remembers the gateway. */
+/**
+ * Pairs with a link (#iroh=…&relay=…&pair=…[&base=…]): connects, redeems the one-time code, remembers the
+ * gateway. With base (an agentbox: base=/hermes) the code is redeemed at {base}/api/pair/redeem, which
+ * the agentbox answers, and the app talks to {base}/api/… from then on.
+ */
 export async function pair(link: string) {
   const p = parsePairingLink(link)
   if (!p) throw new Error(t('Das ist kein Kopplungslink (#iroh=…).'))
   if (state.demo) await exitDemo()
   set({ auth: 'connecting', error: null })
-  const gateway: Target = { endpointId: p.endpointId, relayUrl: p.relayUrl }
+  const gateway: Target = { endpointId: p.endpointId, relayUrl: p.relayUrl, ...(p.base ? { base: p.base } : {}) }
   try {
     await connect(gateway)
     if (p.code) await api('/api/pair/redeem', { method: 'POST', json: { code: p.code, name: deviceName() }, timeoutMs: 30_000 })

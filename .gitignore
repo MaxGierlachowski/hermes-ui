@@ -16,3 +16,6 @@ web/playwright-report/
 # OS / editor
 .DS_Store
 *.log
+
+# Release tarballs (npm run release:tarball)
+dist/

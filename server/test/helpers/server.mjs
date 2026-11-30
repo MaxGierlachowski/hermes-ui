@@ -27,12 +27,14 @@ export function fakeUi(dir) {
 
 /**
  * @param {Record<string,string>} env extra environment (HERMES_UI_AUTH, HERMES_UI_BASE_PATH, …)
- * @param {{ sessions?: Parameters<typeof fakeHermesState>[1] }} [opts] Hermes sessions to put into state.db
+ * @param {{ sessions?: Parameters<typeof fakeHermesState>[1], stateDb?: (file: string) => Promise<void> | void }} [opts]
+ *   sessions: Hermes sessions to put into state.db; stateDb: builds state.db itself (large fixtures)
  * @returns {Promise<{ port: number, base: string, log: () => string, stop: () => Promise<void> }>}
  */
-export async function startServer(env = {}, { sessions } = {}) {
+export async function startServer(env = {}, { sessions, stateDb } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-ui-test-'));
   if (sessions) await fakeHermesState(path.join(tmp, 'hermes', 'state.db'), sessions);
+  if (stateDb) { fs.mkdirSync(path.join(tmp, 'hermes'), { recursive: true }); await stateDb(path.join(tmp, 'hermes', 'state.db')); }
   const port = await freePort();
   const child = spawn(process.execPath, [path.join(ROOT, 'bin', 'hermes-ui.mjs'), 'serve'], {
     env: {
@@ -77,6 +79,19 @@ export async function startupError(env) {
  * @param {{ id: string, title?: string, source?: string, messages: { role: string, content: string }[] }[]} sessions
  */
 export async function fakeHermesState(file, sessions) {
+  const db = await fakeHermesSchema(file);
+  const now = Date.now() / 1000;
+  for (const s of sessions) {
+    db.prepare('INSERT INTO sessions (id, source, title, started_at, last_activity_at, message_count) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(s.id, s.source || 'cli', s.title || s.id, now - 60, now, s.messages.length);
+    s.messages.forEach((m, i) => db.prepare('INSERT INTO messages (session_id, role, content, timestamp) VALUES (?, ?, ?, ?)')
+      .run(s.id, m.role, m.content, now - 60 + i));
+  }
+  db.close();
+}
+
+/** An empty Hermes state.db with the tables src/store.mjs reads; returns the open (writable) database. */
+export async function fakeHermesSchema(file) {
   const { DatabaseSync } = await import('node:sqlite');
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
@@ -91,12 +106,5 @@ export async function fakeHermesState(file, sessions) {
     CREATE TABLE session_admissions (seq INTEGER PRIMARY KEY AUTOINCREMENT, admission_id TEXT, target_session_id TEXT,
       status TEXT, outcome TEXT, payload_json TEXT);
     CREATE TABLE session_turn_leases (conversation_id TEXT, expires_at REAL);`);
-  const now = Date.now() / 1000;
-  for (const s of sessions) {
-    db.prepare('INSERT INTO sessions (id, source, title, started_at, last_activity_at, message_count) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(s.id, s.source || 'cli', s.title || s.id, now - 60, now, s.messages.length);
-    s.messages.forEach((m, i) => db.prepare('INSERT INTO messages (session_id, role, content, timestamp) VALUES (?, ?, ?, ?)')
-      .run(s.id, m.role, m.content, now - 60 + i));
-  }
-  db.close();
+  return db;
 }

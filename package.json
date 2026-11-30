@@ -1,6 +1,6 @@
 {
   "name": "hermes-ui-monorepo",
-  "version": "0.3.0",
+  "version": "0.4.0-rc.1",
   "private": true,
   "description": "Hermes UI: a Kanban board for Hermes Agent sessions. Backend (server/), web UI (web/), mobile app (app/), shared TypeScript (shared/).",
   "type": "module",
@@ -24,6 +24,7 @@
     "app:iroh:android": "npm --prefix app run iroh:android",
     "app:iroh:ios": "npm --prefix app run iroh:ios",
     "app:release:android": "npm --prefix app run release:android",
-    "verify": "npm run check && npm test && npm run typecheck && npm run build"
+    "verify": "npm run check && npm test && npm run typecheck && npm run build",
+    "release:tarball": "node scripts/release-tarball.mjs"
   }
 }

@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Loader } from '@/components/ui/loader'
 import { login, redeemPairing, useBoard } from '@/lib/store'
-import { forgetRemote } from '@/lib/backend'
+import { forgetRemote, pageConfig } from '@/lib/backend'
 import { useConnection } from '@/lib/useConnection'
 import { t } from '@/lib/i18n'
 
@@ -38,7 +38,7 @@ function PairingLinkForm() {
           if (!new URLSearchParams(u.hash.slice(1)).get('iroh')) throw new Error()
           location.hash = u.hash
           location.reload()
-        } catch { setError('Das ist kein Kopplungslink (#iroh=…).') }
+        } catch { setError(t('Das ist kein Kopplungslink (#iroh=…).')) }
       }}
     >
       <Input value={link} onChange={(e) => setLink(e.target.value)} placeholder={t('Kopplungslink einfügen')} />
@@ -67,7 +67,7 @@ export function Login() {
   if (conn.mode === 'iroh') {
     if (conn.status === 'connecting') return <Frame subtitle={t('Verbinde über iroh …')}><div className="flex justify-center py-6"><Loader variant="dots" /></div></Frame>
     return (
-      <Frame subtitle={conn.status === 'error' ? 'iroh-Verbindung fehlgeschlagen' : t('Gerät nicht gekoppelt')}>
+      <Frame subtitle={conn.status === 'error' ? t('iroh-Verbindung fehlgeschlagen') : t('Gerät nicht gekoppelt')}>
         <p className="text-sm text-muted-foreground">
           {conn.status === 'error'
             ? t('Das Backend ist über iroh nicht erreichbar ({err}). Läuft es mit --remote iroh?', { err: conn.error || '' })
@@ -87,6 +87,16 @@ export function Login() {
           {t('Diese Oberfläche enthält keine Daten. Sie verbindet sich per iroh mit deinem Hermes-UI-Backend. Starte dort {cmd} (oder Fernzugriff → Gerät koppeln) und scanne den QR-Code – oder füge den Link hier ein.', { cmd: '`hermes-ui pair`' })}
         </p>
         <PairingLinkForm />
+      </Frame>
+    )
+  }
+
+  // Behind a reverse proxy (agentbox): the proxy signs users in; there is no token here.
+  if (pageConfig.auth === 'proxy') {
+    return (
+      <Frame subtitle={t('Nicht angemeldet')}>
+        <p className="text-sm text-muted-foreground">{t('Diese Hermes UI läuft hinter einem Proxy, der die Anmeldung übernimmt. Melde dich dort an und öffne sie erneut.')}</p>
+        <Button className="w-full" onClick={() => location.reload()}>{t('Erneut versuchen')}</Button>
       </Frame>
     )
   }

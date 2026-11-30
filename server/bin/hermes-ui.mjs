@@ -21,22 +21,32 @@ Usage:
   hermes-ui help
 
 Options (each also as env var, see README):
-  --port <n>            HERMES_UI_PORT            local port (default 8787, always 127.0.0.1)
-  --remote <mode>       HERMES_UI_REMOTE          off | iroh | tailscale-funnel | tailscale-serve | cloudflare
-  --ui on|off           HERMES_UI_SERVE_UI              serve the bundled UI or run headless
+  --port <n>            HERMES_UI_PORT         local port (default 8787)
+  --host <addr>         HERMES_UI_HOST         loopback address to bind (127.0.0.1, ::1 or localhost)
+  --remote <mode>       HERMES_UI_REMOTE       off | iroh | tailscale-funnel | tailscale-serve | cloudflare
+  --auth token|proxy    HERMES_UI_AUTH         token (standalone, default) or proxy (behind a reverse proxy
+                                               such as agentbox; needs HERMES_UI_PROXY_SECRET in the environment)
+  --base-path <path>    HERMES_UI_BASE_PATH    URL prefix the browser sees, e.g. /hermes
+  --pairing-url <url>   HERMES_UI_PAIRING_URL  proxy mode: the proxy's device pairing page
+  --ui on|off           HERMES_UI_SERVE_UI     serve the bundled UI or run headless
   --ui-url <url>        HERMES_UI_URL          public URL of the static UI used in iroh pairing links
   --hermes-home <dir>   HERMES_HOME            Hermes data dir (default ~/.hermes)
-  --paseo auto|off      HERMES_UI_PASEO           Paseo agent integration
+  --paseo auto|off      HERMES_UI_PASEO        Paseo agent integration
   --paseo-url <ws-url>  PASEO_DAEMON_URL       Paseo daemon (default from paseo-mcp config or ws://127.0.0.1:6767/ws)
   --iroh-relay <url>    IROH_RELAY_URL         own iroh relay instead of the public n0 relays
-  --data-dir <dir>      HERMES_UI_DATA_DIR        board state, devices, tunnel state
-  --env-file <file>     HERMES_UI_ENV_FILE        .env file to read (default ./.env)
+  --data-dir <dir>      HERMES_UI_DATA_DIR     board, inbox, automations, media, devices, push keys
+  --env-file <file>     HERMES_UI_ENV_FILE     .env file to read (default ./.env)
 `;
 
 async function api(path, init = {}, { notify = false } = {}) {
   const cfg = loadConfig(rest);
+  // Proxy mode has no board token: only notify (with HERMES_UI_NOTIFY_TOKEN) and health work from here.
+  if (cfg.auth === 'proxy' && !(notify && cfg.notifyToken) && path !== '/api/health') {
+    throw new Error(notify ? 'HERMES_UI_AUTH=proxy: set HERMES_UI_NOTIFY_TOKEN to notify from scripts' : 'not available with HERMES_UI_AUTH=proxy (devices are paired by the proxy)');
+  }
   const token = (notify && cfg.notifyToken) || cfg.token;
-  const res = await fetch(`http://127.0.0.1:${cfg.port}${path}`, { ...init, headers: { Authorization: `Bearer ${token}`, ...(init.headers || {}) } });
+  const host = cfg.host.includes(':') ? `[${cfg.host}]` : cfg.host;
+  const res = await fetch(`http://${host}:${cfg.port}${path}`, { ...init, headers: { Authorization: `Bearer ${token}`, ...(init.headers || {}) } });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.error || `${res.status} ${res.statusText}`);
   return body;
@@ -54,6 +64,7 @@ if (cmd === 'serve') {
   } catch (err) { console.error(`pair failed: ${err.message} (is the backend running with --remote?)`); process.exit(1); }
 } else if (cmd === 'status') {
   try {
+    if (loadConfig(rest).auth === 'proxy') { console.log(JSON.stringify({ auth: 'proxy', hermesGateway: (await api('/api/health')).gateway }, null, 2)); process.exit(0); }
     const [h, r] = await Promise.all([api('/api/health'), api('/api/remote')]);
     console.log(JSON.stringify({ hermesGateway: h.gateway, remote: r.remote, devices: r.devices.map((d) => `${d.name} (${d.via}${d.irohId ? ` ${d.irohId.slice(0, 10)}…` : ''})`) }, null, 2));
   } catch (err) { console.error(`backend not reachable: ${err.message}`); process.exit(1); }

@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { api } from '@/lib/api'
 import { loadRemote, logout, revokeDevice, useBoard } from '@/lib/store'
+import { useConnection } from '@/lib/useConnection'
 import { relTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { t } from '@/lib/i18n'
@@ -27,7 +28,37 @@ export function RemoteDialog({ open, onOpenChange }: { open: boolean; onOpenChan
   const [pair, setPair] = useState<{ link: string; svg: string; expiresAt: number } | null>(null)
   const [busy, setBusy] = useState(false)
 
+  const conn = useConnection()
+
   useEffect(() => { if (open) { loadRemote(); setPair(null) } }, [open])
+
+  // Behind a reverse proxy (HERMES_UI_AUTH=proxy, e.g. agentbox): sign-in, remote access and device
+  // pairing belong to the proxy. The button opens its pairing page (HERMES_UI_PAIRING_URL).
+  if (remote?.auth === 'proxy') {
+    const pairingUrl = remote.pairingUrl && conn.mode === 'local' ? new URL(remote.pairingUrl, location.origin).href : null
+    return (
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent mobileSheet className="grid-cols-1 sm:max-w-md [&>*]:min-w-0">
+          <DialogHeader>
+            <DialogTitle>{t('Fernzugriff')}</DialogTitle>
+            <DialogDescription>{t('Anmeldung, Fernzugriff und Geräte verwaltet der Proxy vor dieser Oberfläche.')}</DialogDescription>
+          </DialogHeader>
+          <div className="rounded-lg border p-3">
+            {pairingUrl ? (
+              <div className="flex items-center gap-3">
+                <p className="flex-1 text-xs text-muted-foreground">{t('Ein Gerät koppeln: QR-Code anzeigen und mit dem Handy scannen.')}</p>
+                <Button size="sm" asChild>
+                  <a href={pairingUrl} target="_blank" rel="noopener" data-testid="pairing-url">{t('Gerät koppeln')}<ExternalLink className="size-3" /></a>
+                </Button>
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">{t('Neue Geräte koppelst du dort, wo du dich anmeldest.')}</p>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+    )
+  }
 
   const mint = async () => {
     setBusy(true)

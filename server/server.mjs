@@ -9,7 +9,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { loadConfig } from './src/config.mjs';
+import { renderIndex } from './src/page.mjs';
 import { IrohGateway } from './src/iroh.mjs';
 import { t, setLang } from './src/i18n.mjs';
 import { Store } from './src/store.mjs';
@@ -64,16 +66,20 @@ const PASEO_ON = cfg.paseo.mode !== 'off';
 const devices = new Devices(cfg.dataDir);
 const inbox = new Inbox(cfg.dataDir, cfg.inbox);
 const push = cfg.push.enabled ? new Push(cfg.dataDir, { subject: cfg.push.subject || (/^https:/.test(cfg.uiUrl) ? cfg.uiUrl : ''), fcmServiceAccount: cfg.push.fcmServiceAccount }) : null;
-const remote = cfg.remote === 'iroh'
-  ? new IrohGateway({ port: PORT, dataDir: cfg.dataDir, iroh: cfg.iroh })
-  : new Remote({ mode: cfg.remote, port: PORT, dataDir: cfg.dataDir, authKey: cfg.tailscale.authKey, hostname: cfg.tailscale.hostname });
+// Remote access (HERMES_UI_REMOTE). In proxy mode (HERMES_UI_AUTH=proxy) it is always off: the proxy in
+// front of us (agentbox) owns remote access and device pairing.
+const remote = cfg.auth === 'proxy'
+  ? Object.assign(new EventEmitter(), { state: { mode: 'off', status: 'off', url: null, error: null }, start() {}, stop() {} })
+  : cfg.remote === 'iroh'
+    ? new IrohGateway({ port: PORT, dataDir: cfg.dataDir, iroh: cfg.iroh })
+    : new Remote({ mode: cfg.remote, port: PORT, dataDir: cfg.dataDir, authKey: cfg.tailscale.authKey, hostname: cfg.tailscale.hostname });
 let lastRemoteLog = '';
 remote.on('state', (st) => {
   const line = `remote ${st.mode}: ${st.status}${st.url ? ` ${st.url}` : ''}${st.endpointId ? ` endpoint ${st.endpointId}` : ''}${st.relayUrl ? ` via ${st.relayUrl}` : ''}${st.loginUrl ? ` login: ${st.loginUrl}` : ''}${st.error ? ` (${st.error})` : ''}`;
   if (line !== lastRemoteLog) console.log((lastRemoteLog = line));
   broadcast('remote', remoteView());
 });
-const remoteView = () => ({ ...remote.state, uiUrl: cfg.uiUrl || null });
+const remoteView = () => ({ ...remote.state, uiUrl: cfg.uiUrl || null, auth: cfg.auth, pairingUrl: cfg.auth === 'proxy' ? cfg.pairingUrl || null : null, basePath: cfg.basePath });
 // The iroh gateway admits only paired devices (plus everyone while a pairing code is open).
 const syncIrohAccess = () => {
   if (cfg.remote !== 'iroh') return;
@@ -1033,10 +1039,11 @@ const sameSecret = (given, secret) => {
 const tokenOk = (given) => sameSecret(given, TOKEN);
 const bearer = (req) => { const h = req.headers.authorization || ''; return h.startsWith('Bearer ') ? h.slice(7) : ''; };
 // A request is local only when it reached us directly on loopback with a loopback Host header.
-// Tunnels (cloudflared, tailscaled) also connect from loopback, but carry their public Host / forwarding headers.
+// Tunnels (cloudflared, tailscaled), reverse proxies and the iroh gateway also connect from loopback, but
+// carry their public Host / forwarding headers.
 function isLocal(req) {
   const host = String(req.headers.host || '').replace(/:\d+$/, '');
-  const fwd = req.headers['x-forwarded-for'] || req.headers['cf-connecting-ip'] || req.headers['tailscale-user-login'] || req.headers['x-forwarded-host'] || req.headers['x-iroh-remote-id'];
+  const fwd = req.headers['x-forwarded-for'] || req.headers['cf-connecting-ip'] || req.headers['tailscale-user-login'] || req.headers['x-forwarded-host'] || req.headers['forwarded'] || req.headers['x-iroh-remote-id'] || req.headers['x-agentbox-user'] || req.headers['x-agentbox-via'];
   return !fwd && ['127.0.0.1', 'localhost', '[::1]'].includes(host);
 }
 function cookies(req) {
@@ -1047,7 +1054,25 @@ function cookies(req) {
 // the gateway). It is trusted only on loopback connections, i.e. coming from our own gateway child.
 const irohId = (req) => (cfg.remote === 'iroh' && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
   ? String(req.headers['x-iroh-remote-id'] || '') : '');
+// Proxy mode (HERMES_UI_AUTH=proxy): a reverse proxy in front of us (agentbox's Caddy) authenticated the
+// user. A request counts only with the shared secret (compared in constant time) and a non-empty user
+// header; nothing else (token, device cookie, iroh id) is accepted then.
+const sha256 = (s) => crypto.createHash('sha256').update(String(s)).digest();
+const PROXY_SECRET_HASH = cfg.auth === 'proxy' ? sha256(cfg.proxySecret) : null;
+function proxyUser(req) {
+  const given = req.headers['x-agentbox-proxy-secret'];
+  const user = String(req.headers['x-agentbox-user'] || '').trim();
+  if (typeof given !== 'string' || !given || !user) return null;
+  return crypto.timingSafeEqual(sha256(given), PROXY_SECRET_HASH) ? user.slice(0, 120) : null;
+}
 function authorized(req, url) {
+  if (cfg.auth === 'proxy') {
+    const user = proxyUser(req);
+    if (!user) return null;
+    // X-Agentbox-Via: how the request reached the proxy (browser session, a paired device over iroh, …).
+    const via = String(req.headers['x-agentbox-via'] || '').trim().slice(0, 40);
+    return { via: 'proxy', user, proxyVia: via || null };
+  }
   const rid = irohId(req);
   if (rid) {
     // Over iroh only the paired device identity counts, never a cookie or token.
@@ -1091,9 +1116,27 @@ const STATIC = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; c
 const SECURITY_HEADERS = { 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' };
 const MEDIA = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.webm': 'audio/webm', '.mp4': 'audio/mp4', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.mp3': 'audio/mpeg', '.wav': 'audio/wav' };
 
+// index.html with <base href> and the page config (src/page.mjs), re-rendered when the build changes.
+let indexCache = null;
+function indexHtml() {
+  const file = path.join(WEB_DIST, 'index.html');
+  const st = fs.statSync(file);
+  if (indexCache?.mtimeMs !== st.mtimeMs) indexCache = { mtimeMs: st.mtimeMs, body: renderIndex(fs.readFileSync(file, 'utf8'), cfg) };
+  return indexCache.body;
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-  const p = url.pathname;
+  let p = url.pathname;
+  // Behind a proxy that strips HERMES_UI_BASE_PATH (Caddy handle_path) requests arrive without it;
+  // direct requests (or a proxy that keeps the prefix) carry it, so it is stripped here as well.
+  if (cfg.basePath) {
+    if (p === cfg.basePath) {
+      res.writeHead(308, { Location: `${cfg.basePath}/${url.search}` });
+      return res.end();
+    }
+    if (p.startsWith(`${cfg.basePath}/`)) p = p.slice(cfg.basePath.length);
+  }
   let m0;
   try {
     if (!p.startsWith('/api/')) {
@@ -1102,12 +1145,22 @@ const server = http.createServer(async (req, res) => {
       let file = path.join(WEB_DIST, decodeURIComponent(p));
       if (!file.startsWith(WEB_DIST) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(WEB_DIST, 'index.html');
       if (!fs.existsSync(file)) return send(res, 503, { error: 'frontend not built – run npm run build' });
+      if (file === path.join(WEB_DIST, 'index.html')) {
+        res.writeHead(200, { 'Content-Type': STATIC['.html'], 'Cache-Control': 'no-cache', ...SECURITY_HEADERS });
+        return res.end(indexHtml());
+      }
       const immutable = file.includes(`${path.sep}assets${path.sep}`);
       res.writeHead(200, { 'Content-Type': STATIC[path.extname(file)] || 'application/octet-stream', 'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache', ...SECURITY_HEADERS });
       return fs.createReadStream(file).pipe(res);
     }
 
     if (cors(req, res) && req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+
+    // ---- proxy mode: sign-in and pairing belong to the proxy; health answers on direct loopback ----
+    if (cfg.auth === 'proxy') {
+      if (p === '/api/health' && isLocal(req)) return send(res, 200, { ok: true, gateway: gateway.connected });
+      if (p === '/api/login' || p === '/api/pair/redeem') return send(res, 403, { error: 'Sign-in and pairing are handled by the proxy (HERMES_UI_AUTH=proxy)' });
+    }
 
     // ---- unauthenticated: login with the board token, or redeem a pairing code ----
     if (p === '/api/login' && req.method === 'POST') {
@@ -1130,8 +1183,11 @@ const server = http.createServer(async (req, res) => {
 
     // ---- notify: a message from a script or another Hermes profile, into the inbox ----
     // The board token works, and so does HERMES_UI_NOTIFY_TOKEN, which may call nothing else.
+    // Proxy mode: scripts on the same machine call us directly on loopback with the notify token (there is
+    // no board token); through the proxy only its own authentication counts.
     if (p === '/api/notify' && req.method === 'POST') {
-      const by = sameSecret(bearer(req), cfg.notifyToken) ? 'notify-token' : authorized(req, url) ? 'token' : null;
+      const notifyOk = sameSecret(bearer(req), cfg.notifyToken) && (cfg.auth !== 'proxy' || isLocal(req));
+      const by = notifyOk ? 'notify-token' : authorized(req, url) ? cfg.auth : null;
       if (!by) return send(res, 401, { error: 'unauthorized' });
       const item = inbox.add(parseNotify(await readNotifyBody(req)));
       notifyAutomation(item);
@@ -1141,13 +1197,18 @@ const server = http.createServer(async (req, res) => {
 
     const auth = authorized(req, url);
     if (!auth) return send(res, 401, { error: 'unauthorized' });
+    // Who did something, for logs and inbox entries: the paired device, the proxy's user or "token".
+    const actor = auth.device?.name || auth.user || auth.via;
 
     if (p === '/api/logout' && req.method === 'POST') {
       if (auth.device) { devices.revoke(auth.device.id); push?.removeDevice(auth.device.id); }
       return send(res, 200, { ok: true }, { 'Set-Cookie': deviceCookie(req, '', 0) });
     }
     if (p === '/api/remote' && req.method === 'GET') {
-      return send(res, 200, { remote: remoteView(), devices: devices.list(), local: isLocal(req), current: auth.device?.id || null });
+      return send(res, 200, { remote: remoteView(), devices: cfg.auth === 'proxy' ? [] : devices.list(), local: isLocal(req), current: auth.device?.id || null });
+    }
+    if (cfg.auth === 'proxy' && (p === '/api/pair' || p.startsWith('/api/devices/'))) {
+      return send(res, 403, { error: `Devices are paired by the proxy${cfg.pairingUrl ? ` (${cfg.pairingUrl})` : ''}` });
     }
     // Pairing codes are minted only from the Mac itself, so a leaked remote session cannot add devices.
     if (p === '/api/pair' && req.method === 'POST') {
@@ -1158,7 +1219,7 @@ const server = http.createServer(async (req, res) => {
         if (!st.endpointId) return send(res, 409, { error: 'iroh gateway is not online yet' });
         // The UI is a static PWA (any host, e.g. GitHub Pages); it learns where to connect from the fragment,
         // which never reaches a server.
-        const ui = cfg.uiUrl || `http://127.0.0.1:${PORT}`;
+        const ui = cfg.uiUrl || `http://127.0.0.1:${PORT}${cfg.basePath}`;
         ({ code, expiresAt } = devices.pairingCode());
         const frag = new URLSearchParams({ iroh: st.endpointId, ...(st.relayUrl ? { relay: st.relayUrl } : {}), pair: code });
         link = `${ui}/#${frag}`;
@@ -1200,7 +1261,7 @@ const server = http.createServer(async (req, res) => {
       const a = paseo.agents.get(agentId);
       if (!a || !(a.pendingPermissions || []).some((x) => x.id === rid)) return send(res, 409, { error: t('promptGone') });
       if (!inbox.has(`perm:${rid}`)) observeAgent(agentId);
-      const who = auth.device?.name || auth.via;
+      const who = actor;
       console.log(`paseo permission ${rid} of agent ${agentId}: ${decision} by ${who}`);
       const result = await paseo.respondPermission(agentId, rid, decision, decision === 'deny' ? String(message || '').slice(0, 500) || undefined : undefined);
       inbox.resolve(`perm:${rid}`, { by: 'ui', decision, device: who });
@@ -1211,8 +1272,8 @@ const server = http.createServer(async (req, res) => {
     // ---- web push ----
     if (p.startsWith('/api/push')) {
       if (!push) return send(res, 404, { error: 'push disabled (HERMES_UI_PUSH=off)' });
-      const deviceKey = auth.device?.id || auth.via;
-      const deviceName = auth.device?.name || 'Browser';
+      const deviceKey = auth.device?.id || (auth.user ? `proxy:${auth.user}` : auth.via);
+      const deviceName = auth.device?.name || auth.user || 'Browser';
       if (p === '/api/push' && req.method === 'GET') return send(res, 200, { publicKey: push.publicKey, subscriptions: push.forDevice(deviceKey) });
       const body = await readJson(req);
       if (p === '/api/push/subscribe' && req.method === 'POST') return send(res, 200, push.subscribe(deviceKey, deviceName, body.subscription, body.settings));
@@ -1438,7 +1499,7 @@ const server = http.createServer(async (req, res) => {
       if (!Object.keys(detached).length) delete board.data.detached[id];
       board.save();
       linksDirty = true;
-      console.log(`agent ${agentId} ${req.method === 'POST' ? 'attached to' : 'detached from'} ${id} by ${auth.device?.name || auth.via}`);
+      console.log(`agent ${agentId} ${req.method === 'POST' ? 'attached to' : 'detached from'} ${id} by ${actor}`);
       const card = cardById(id);
       if (card) { observeCard(card); broadcast('session', card); }
       return send(res, 200, { session: card, agents: agentsFor(id) });
@@ -1480,8 +1541,8 @@ const server = http.createServer(async (req, res) => {
       lv.activity = pr.kind === 'approval' ? (choice === 'deny' ? t('denied') : t('approved')) : t('answered');
       lv.at = Date.now();
       recordRequest(id, pr); // in case it was never recorded (e.g. answered right after a restart)
-      inbox.resolve(`req:${promptId}`, { by: 'ui', device: auth.device?.name || auth.via, ...(pr.kind === 'approval' ? { choice } : { answer: clip(Array.isArray(answers) ? answers.join(', ') : answer ?? '', 200) }) });
-      console.log(`hermes ${pr.kind} ${promptId} in ${id}: ${pr.kind === 'approval' ? choice : 'answered'} by ${auth.device?.name || auth.via}`);
+      inbox.resolve(`req:${promptId}`, { by: 'ui', device: actor, ...(pr.kind === 'approval' ? { choice } : { answer: clip(Array.isArray(answers) ? answers.join(', ') : answer ?? '', 200) }) });
+      console.log(`hermes ${pr.kind} ${promptId} in ${id}: ${pr.kind === 'approval' ? choice : 'answered'} by ${actor}`);
       pushCard(id, true);
       pushInbox();
       return send(res, 200, { ok: true, result, session: cardById(id) });
@@ -1502,7 +1563,9 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`Hermes UI API on http://${HOST}:${PORT}/api${cfg.ui ? ` · UI on http://${HOST}:${PORT}/` : ' (headless)'} · token: HERMES_UI_TOKEN in ${cfg.envFile}`);
+  const where = `http://${HOST.includes(':') ? `[${HOST}]` : HOST}:${PORT}${cfg.basePath}`;
+  const authInfo = cfg.auth === 'proxy' ? 'auth: proxy (X-Agentbox-User + X-Agentbox-Proxy-Secret)' : `token: HERMES_UI_TOKEN in ${cfg.envFile}`;
+  console.log(`Hermes UI API on ${where}/api${cfg.ui ? ` · UI on ${where}/` : ' (headless)'} · ${authInfo}`);
   gateway.connect();
   syncIrohAccess();
   remote.start();

@@ -1,8 +1,18 @@
-// Pairing links: <ui-url>/#iroh=<gateway endpoint id>&relay=<relay url>&pair=<one-time code>
-// (from `hermes-ui pair` or the remote dialog). The native app also accepts
-// hermesui://pair?iroh=…&relay=…&pair=… and the bare fragment.
+// Pairing links: <ui-url>/#iroh=<gateway endpoint id>&relay=<relay url>&pair=<one-time code>[&base=<path>]
+// (from `hermes-ui pair`, the remote dialog, or an agentbox's "Devices → Pair a device"). The native app
+// also accepts hermesui://pair?iroh=…&relay=…&pair=…[&base=…] and the bare fragment.
+//
+// `base` is the path prefix the backend lives under behind a reverse proxy, e.g. /hermes on an agentbox:
+// the pairing call and every later API call then go to {base}/api/…. Without it nothing changes.
 
-export type PairingLink = { endpointId: string; relayUrl?: string; code?: string }
+export type PairingLink = { endpointId: string; relayUrl?: string; code?: string; base?: string }
+
+/** '/hermes/' → '/hermes'; anything that is not a plain absolute path → ''. */
+export function cleanBasePath(raw: unknown): string {
+  const p = typeof raw === 'string' ? raw.trim().replace(/\/+$/, '') : ''
+  if (!p || !/^(\/[A-Za-z0-9._~-]+)+$/.test(p) || p.split('/').some((s) => s === '.' || s === '..')) return ''
+  return p
+}
 
 export function parsePairingLink(input: string): PairingLink | null {
   const text = input.trim()
@@ -15,5 +25,6 @@ export function parsePairingLink(input: string): PairingLink | null {
   else params = new URLSearchParams(text)
   const endpointId = (params.get('iroh') || '').toLowerCase()
   if (!/^[0-9a-f]{64}$/.test(endpointId)) return null
-  return { endpointId, relayUrl: params.get('relay') || undefined, code: params.get('pair') || undefined }
+  const base = cleanBasePath(params.get('base'))
+  return { endpointId, relayUrl: params.get('relay') || undefined, code: params.get('pair') || undefined, ...(base ? { base } : {}) }
 }

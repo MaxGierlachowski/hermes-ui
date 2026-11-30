@@ -6,7 +6,11 @@
 //   - desktop/local: plain HTTP to a backend on 127.0.0.1 (the Tauri app's sidecar or a running one),
 //   - demo mode:     a stand-in that answers from sample data (demo.ts).
 //
-// Everything above this file (store, screens) only sees paths like /api/sessions.
+// Everything above this file (store, screens) only sees paths like /api/sessions. Behind a reverse proxy
+// (an agentbox serves Hermes UI below /hermes) an iroh target carries `base`, and every path is sent as
+// {base}/api/… (withBase below); the pairing call too, which the agentbox answers itself.
+import { cleanBasePath } from '@shared/pairing'
+import { withBase } from './base-path'
 import {
   activeTarget, closeTransport, deviceName, forgetTarget, isTransportError, libraryInfo, openTransport,
   rememberTarget, savedTarget, startBuiltInBackend, type Target,
@@ -53,7 +57,8 @@ export { savedTarget, activeTarget }
 
 /** Opens the transport for a target (iroh endpoint or local HTTP backend) and makes it the backend. */
 export async function connect(target: Target, timeoutMs = 20_000) {
-  backend = await openTransport(target, timeoutMs)
+  const opened = await openTransport(target, timeoutMs)
+  backend = target.kind === 'http' ? opened : withBase(opened, cleanBasePath(target.base))
   return backend
 }
 
