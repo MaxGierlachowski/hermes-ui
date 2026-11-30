@@ -1,6 +1,7 @@
 // Read-only view of Hermes' session store (~/.hermes/state.db, SQLite WAL).
 // Writes never go through here: new turns go through the gateway WebSocket (see hermes-ws.mjs).
 
+import fs from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 const SESSION_COLS = `s.id, s.source, s.created_source, s.title, s.started_at, s.ended_at, s.end_reason,
@@ -23,11 +24,27 @@ const CARD_FACTS = `
   EXISTS (SELECT 1 FROM session_admissions a WHERE a.target_session_id = s.id AND a.status IN ('queued','started')) AS admitted,
   EXISTS (SELECT 1 FROM session_turn_leases l WHERE l.conversation_id = s.id AND l.expires_at > unixepoch('subsec')) AS leased`;
 
+// Stand-in while state.db does not exist: every statement returns no rows.
+const NO_DB = { prepare: () => ({ all: () => [], get: () => undefined }) };
+
 export class Store {
   constructor(path) {
     this.path = path;
-    this.db = new DatabaseSync(path, { readOnly: true });
-    this.db.exec('PRAGMA query_only = 1; PRAGMA busy_timeout = 3000;');
+    this.handle = null;
+    this.warned = false;
+  }
+
+  // Opened on first use: on a fresh install (e.g. a new box) Hermes may create state.db only after we
+  // started. Until it exists every query answers from an empty stand-in (empty board, nothing crashes).
+  get db() {
+    if (this.handle) return this.handle;
+    if (!fs.existsSync(this.path)) {
+      if (!this.warned) { console.log(`Hermes state not found yet: ${this.path} (the board stays empty until Hermes creates it)`); this.warned = true; }
+      return NO_DB;
+    }
+    this.handle = new DatabaseSync(this.path, { readOnly: true });
+    this.handle.exec('PRAGMA query_only = 1; PRAGMA busy_timeout = 3000;');
+    return this.handle;
   }
 
   // One page of the board, newest activity first. Filters run in SQL before the LIMIT, so a busy cron
@@ -107,6 +124,7 @@ export class Store {
       (SELECT max(seq) FROM session_admissions) AS adm,
       (SELECT count(*) FROM session_admissions WHERE status IN ('queued','started')) AS running,
       (SELECT count(*) FROM session_turn_leases) AS leases`).get();
+    if (!r) return 'none';
     return `${r.msg}|${r.act}|${r.n}|${r.adm}|${r.running}|${r.leases}`;
   }
 
@@ -304,6 +322,6 @@ export class Store {
 
   maxIds() {
     return this.db.prepare(`SELECT (SELECT COALESCE(max(id),0) FROM messages) AS msg,
-      (SELECT COALESCE(max(COALESCE(last_activity_at, started_at)),0) FROM sessions) AS act`).get();
+      (SELECT COALESCE(max(COALESCE(last_activity_at, started_at)),0) FROM sessions) AS act`).get() || { msg: 0, act: 0 };
   }
 }

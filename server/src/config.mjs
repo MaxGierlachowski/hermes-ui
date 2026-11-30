@@ -49,6 +49,18 @@ const ALIASES = {
   HERMES_UI_PASEO: 'KANBAN_PASEO',
 };
 
+/** '/hermes/' → '/hermes', '/' or '' → ''. Only plain path characters, no '..'. */
+export function normalizeBasePath(raw) {
+  let p = String(raw || '').trim();
+  if (!p || p === '/') return '';
+  if (!p.startsWith('/')) p = `/${p}`;
+  p = p.replace(/\/+$/, '');
+  if (!/^(\/[A-Za-z0-9._~-]+)+$/.test(p) || p.split('/').some((s) => s === '.' || s === '..')) {
+    throw new Error(`HERMES_UI_BASE_PATH must be a URL path like /hermes, not "${raw}"`);
+  }
+  return p;
+}
+
 export function loadConfig(argv = []) {
   const flags = parseFlags(argv);
   const fromEnv = (src, key) => src[key] ?? (ALIASES[key] ? src[ALIASES[key]] : undefined);
@@ -56,8 +68,29 @@ export function loadConfig(argv = []) {
   const fileEnv = readEnvFile(envFile);
   const get = (key, flag, def) => flags[flag] ?? fromEnv(process.env, key) ?? fromEnv(fileEnv, key) ?? def;
 
-  let token = get('HERMES_UI_TOKEN', 'token', '');
-  if (!token) {
+  // Auth: "token" (standalone, the default: board token, device cookies, pairing) or "proxy" (behind a
+  // reverse proxy such as agentbox's Caddy, which authenticates the user and adds X-Agentbox-User plus the
+  // shared secret X-Agentbox-Proxy-Secret). See docs/configuration.md "Behind a reverse proxy".
+  const auth = get('HERMES_UI_AUTH', 'auth', 'token');
+  if (!['token', 'proxy'].includes(auth)) throw new Error(`HERMES_UI_AUTH must be token or proxy, not "${auth}"`);
+  // The secret is read from the environment or the env file only, never from a command-line flag.
+  const proxySecret = fromEnv(process.env, 'HERMES_UI_PROXY_SECRET') ?? fromEnv(fileEnv, 'HERMES_UI_PROXY_SECRET') ?? '';
+  if (auth === 'proxy' && proxySecret.length < 16) throw new Error('HERMES_UI_AUTH=proxy needs HERMES_UI_PROXY_SECRET (at least 16 characters)');
+
+  // Unknown modes are reported by the remote itself (status "error"), as before.
+  let remote = get('HERMES_UI_REMOTE', 'remote', 'off');
+  if (auth === 'proxy' && remote !== 'off') {
+    // Remote access belongs to the proxy in front of us; a built-in gateway or tunnel would bypass it.
+    console.warn(`HERMES_UI_AUTH=proxy: ignoring HERMES_UI_REMOTE=${remote}, built-in remote access stays off`);
+    remote = 'off';
+  }
+
+  const host = get('HERMES_UI_HOST', 'host', '127.0.0.1');
+  if (!['127.0.0.1', '::1', 'localhost'].includes(host)) throw new Error(`HERMES_UI_HOST must be a loopback address (127.0.0.1, ::1 or localhost), not "${host}"`);
+
+  // In proxy mode there is no token login, so no token is generated (and nothing is written to the env file).
+  let token = auth === 'proxy' ? '' : get('HERMES_UI_TOKEN', 'token', '');
+  if (!token && auth !== 'proxy') {
     token = crypto.randomBytes(24).toString('base64url');
     fs.appendFileSync(envFile, `HERMES_UI_TOKEN=${token}\n`, { mode: 0o600 });
     console.log(`Generated HERMES_UI_TOKEN in ${envFile}`);
@@ -76,7 +109,14 @@ export function loadConfig(argv = []) {
     token,
     // Optional second token that may only call POST /api/notify (scripts, other Hermes profiles). Empty = off.
     notifyToken: get('HERMES_UI_NOTIFY_TOKEN', 'notify-token', ''),
-    host: '127.0.0.1', // never configurable: remote access goes through a tunnel, not an open port
+    auth,
+    proxySecret,
+    // Loopback only: remote access goes through the iroh gateway, a tunnel or a reverse proxy, never an open port.
+    host,
+    // URL prefix the browser sees (e.g. /hermes behind a proxy that strips it); '' = served at the root.
+    basePath: normalizeBasePath(get('HERMES_UI_BASE_PATH', 'base-path', '')),
+    // Proxy mode: where the "Pair device" button sends the user (the proxy's own device pairing page).
+    pairingUrl: get('HERMES_UI_PAIRING_URL', 'pairing-url', ''),
     port: Number(get('HERMES_UI_PORT', 'port', 8787)),
     dataDir,
     hermesHome,
@@ -101,7 +141,7 @@ export function loadConfig(argv = []) {
     // Extra origins (comma separated) whose pages may call the API with the token, e.g. a dev server
     // of the universal app. The desktop app (tauri://localhost) is always allowed. Bearer only: no cookies.
     corsOrigins: (get('HERMES_UI_CORS_ORIGINS', 'cors-origins', '') || '').split(',').map((x) => x.trim().replace(/\/$/, '')).filter(Boolean),
-    remote: get('HERMES_UI_REMOTE', 'remote', 'off'), // off | iroh | tailscale-funnel | tailscale-serve | cloudflare
+    remote, // off | iroh | tailscale-funnel | tailscale-serve | cloudflare (always off in proxy mode)
     iroh: {
       bin: expand(get('IROH_GATEWAY_BIN', 'iroh-gateway-bin', '')),
       version: get('IROH_GATEWAY_VERSION', 'iroh-gateway-version', 'v0.6.3'),
