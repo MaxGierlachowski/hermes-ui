@@ -12,7 +12,8 @@ import { SseParser } from '@shared/sse'
 import type { Backend, ConnectionPath } from './connection'
 import { invoke, isDesktop, localBackend } from './desktop.web'
 
-export type Target = { kind?: 'iroh'; endpointId: string; relayUrl?: string } | { kind: 'http'; baseUrl: string; token: string }
+/** base: path prefix of the backend behind a reverse proxy (e.g. /hermes on an agentbox), see connection.ts. */
+export type Target = { kind?: 'iroh'; endpointId: string; relayUrl?: string; base?: string } | { kind: 'http'; baseUrl: string; token: string }
 
 const KEY = 'hermes-ui.target'
 

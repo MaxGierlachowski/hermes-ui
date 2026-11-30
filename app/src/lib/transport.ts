@@ -10,7 +10,8 @@ import { Platform } from 'react-native'
 import type { Backend } from './connection'
 
 /** Where the backend is. Native apps only reach it over iroh. */
-export type Target = { kind?: 'iroh'; endpointId: string; relayUrl?: string } | { kind: 'http'; baseUrl: string; token: string }
+/** base: path prefix of the backend behind a reverse proxy (e.g. /hermes on an agentbox), see connection.ts. */
+export type Target = { kind?: 'iroh'; endpointId: string; relayUrl?: string; base?: string } | { kind: 'http'; baseUrl: string; token: string }
 
 const GATEWAY_KEY = 'hermes-ui.gateway'
 const SECRET_KEY = 'hermes-ui.iroh-secret-key'
