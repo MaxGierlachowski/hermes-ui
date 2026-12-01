@@ -347,5 +347,55 @@ class AdapterUnitTest(unittest.TestCase):
             adapters.payload({"ok": False, "error": "boom"})
 
 
+class SchemaArgsTest(unittest.TestCase):
+    """Servers with camelCase / other argument names get the preset's arguments under their own names."""
+
+    SCHEMAS = {
+        "search_threads": {"type": "object", "properties": {"query": {}, "pageSize": {}, "pageToken": {}}},
+        "get_thread": {"type": "object", "properties": {"threadId": {}, "messageFormat": {}}, "required": ["threadId"]},
+        "create_draft": {"type": "object", "properties": {"to": {}, "cc": {}, "subject": {}, "body": {}, "replyToMessageId": {}}},
+    }
+
+    def test_fit_args(self):
+        fit = adapters.fit_args
+        self.assertEqual(fit({"query": "in:inbox", "max_results": 5}, self.SCHEMAS["search_threads"]), {"query": "in:inbox", "pageSize": 5})
+        self.assertEqual(fit({"thread_id": "t1"}, self.SCHEMAS["get_thread"]), {"threadId": "t1"})
+        self.assertEqual(fit({"to": ["a@example.com"], "thread_id": "t1", "reply_to_message_id": "m2"}, self.SCHEMAS["create_draft"]),
+                         {"to": ["a@example.com"], "replyToMessageId": "m2"})
+        self.assertEqual(fit({"x": 1}, None), {"x": 1})  # no schema: unchanged
+
+    def test_service_uses_the_schema(self):
+        seen = []
+
+        def strict(tool, args):
+            allowed = set(self.SCHEMAS[tool]["properties"])
+            seen.append((tool, args))
+            if set(args) - allowed:
+                return {"ok": False, "error": f"unknown arguments {sorted(set(args) - allowed)}"}
+            if tool == "search_threads":
+                return {"ok": True, "result": {"threads": [{"id": "t1", "messages": [{"id": "m1", "sender": "Alex <alex@example.com>",
+                        "toRecipients": ["me@example.com"], "subject": "Lunch", "snippet": "Friday?", "date": ISO(60)}]}]}}
+            if tool == "get_thread":
+                return {"ok": True, "result": {"id": "t1", "messages": [{"id": "m1", "sender": "alex@example.com", "toRecipients": ["me@example.com"],
+                        "subject": "Lunch", "plaintextBody": "Lunch on Friday?", "date": ISO(60)}]}}
+            return {"ok": True, "result": {"id": "d1"}}
+
+        ctx = FakeCtx({"mail": strict}, ["mail"])
+        svc = MailService(call_mcp=lambda s, t, a, timeout: ctx.call_mcp(s, t, a, timeout=timeout), llm=lambda: ctx.llm,
+                          read_config=lambda: {}, tool_names=lambda server: ["mcp__mail__search_threads", "mcp__mail__get_thread", "mcp__mail__create_draft"],
+                          tool_schema=lambda server, tool: self.SCHEMAS.get(tool))
+        out = svc.list_threads({"server": "mail", "query": "in:inbox", "limit": 5})
+        self.assertTrue(out["ok"], out)
+        self.assertEqual(out["threads"][0]["id"], "t1")
+        self.assertIn("me@example.com", " ".join(out["threads"][0]["participants"]))
+        th = svc.get_thread({"server": "mail", "thread_id": "t1"})
+        self.assertEqual(th["thread"]["messages"][0]["text"], "Lunch on Friday?")
+        d = svc.create_draft({"server": "mail", "thread_id": "t1", "reply_to_message_id": "m1",
+                              "draft": {"to": "alex@example.com", "subject": "Re: Lunch", "body": "Yes"}})
+        self.assertEqual(d, {"ok": True, "id": "d1"})
+        self.assertEqual(seen[-1][1].get("replyToMessageId"), "m1")
+        self.assertFalse(svc.detect({"server": "mail"})["send"])  # no send tool: drafts only
+
+
 if __name__ == "__main__":
     unittest.main()
