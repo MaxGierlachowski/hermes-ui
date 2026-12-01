@@ -14,6 +14,7 @@ import { Icon } from '@/components/ui/icon'
 import { Kbd } from '@/components/ui/kbd'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
+import { TabPage } from '@/components/ui/page'
 import { DIALOG, DialogHeader, OVERLAY } from '@/components/ui/dialog'
 import { Inbox } from '@/components/Inbox'
 import { Library, focusLibrarySearch } from '@/components/library/Library'
@@ -74,7 +75,7 @@ function Header() {
       <View className="flex-row items-center gap-0.5 rounded-lg bg-muted p-0.5">
         {tabs.map((x, i) => <Tab key={x.id} {...x} n={i} />)}
       </View>
-      <Pressable onPress={showSearch} className="ml-2 h-8 w-64 flex-row items-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 web:transition-colors web:hover:bg-muted" accessibilityLabel={t('Suche')} {...({ dataSet: { tip: 'off' } } as object)}>
+      <Pressable onPress={showSearch} className="ml-2 h-8 w-64 min-w-32 shrink flex-row items-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 web:transition-colors web:hover:bg-muted" accessibilityLabel={t('Suche')} {...({ dataSet: { tip: 'off' } } as object)}>
         <Icon as={Search} size={14} tone="muted-foreground" />
         <Text className="flex-1 text-xs text-muted-foreground" numberOfLines={1}>{t('Suchen oder Befehl …')}</Text>
         <Kbd>⌘K</Kbd>
@@ -141,7 +142,6 @@ function Overlay() {
 }
 
 const SPLIT_KEY = 'hk_split'
-const HIDDEN = { display: 'none' } as const
 
 /** The line between board and chat; drag it to resize (mounted with the pane, so the hook sees it). */
 function SplitHandle({ onResize, onEnd }: { onResize: (dx: number) => void; onEnd: () => void }) {
@@ -228,11 +228,12 @@ export function DesktopHome() {
       <OfflineBanner />
       <View className="flex-1 flex-row">
         <View className="min-w-0 flex-1">
-          {/* The inbox stays mounted after its first visit: switching back is instant and keeps its scroll position. */}
-          <View className="flex-1" style={tab === 'board' ? undefined : HIDDEN}><BoardColumns lists={lists} visible={4} selection={sel} openId={openId} /></View>
-          {inboxSeen && <View className="mx-auto w-full max-w-[760px] flex-1" style={tab === 'inbox' ? undefined : HIDDEN}><Inbox /></View>}
-          {librarySeen && <View className="flex-1" style={tab === 'library' ? undefined : HIDDEN}><Library /></View>}
-          {seen.map((id) => <View key={id} className="flex-1" style={tab === id ? undefined : HIDDEN}><PluginTab tabId={id} layout="desktop" /></View>)}
+          {/* The inbox stays mounted after its first visit: switching back is instant and keeps its scroll position.
+              Every tab is a TabPage: it lays itself out for the width it has (the chat pane takes some). */}
+          <TabPage hidden={tab !== 'board'}><BoardColumns lists={lists} visible={4} selection={sel} openId={openId} /></TabPage>
+          {inboxSeen && <TabPage hidden={tab !== 'inbox'}><Inbox /></TabPage>}
+          {librarySeen && <TabPage hidden={tab !== 'library'}><Library /></TabPage>}
+          {seen.map((id) => <TabPage key={id} hidden={tab !== id}><PluginTab tabId={id} layout="desktop" /></TabPage>)}
         </View>
         {(openId || pluginPane) && (
           <>

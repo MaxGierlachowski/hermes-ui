@@ -1,13 +1,14 @@
-// The board as columns side by side: all four on the desktop, two at a time (with snap scrolling) on a
-// tablet or in a narrow window. Cards can be dragged between columns and have a right-click menu
-// (web / desktop); the keyboard selection is drawn as a ring.
+// The board as columns side by side: all four on the desktop (scrolling sideways when the tab is too narrow
+// for them), two at a time (with snap scrolling) on a tablet. Cards can be dragged between columns and have
+// a right-click menu (web / desktop); the keyboard selection is drawn as a ring.
 import { memo, useRef, type ComponentRef } from 'react'
-import { FlatList, ScrollView, View, useWindowDimensions } from 'react-native'
+import { FlatList, ScrollView, View } from 'react-native'
 import { COLUMNS, type Column, type Session } from '@shared/types'
 import { Text } from '@/components/ui/text'
 import { SessionCard } from '@/components/SessionCard'
 import { CARD_RADIUS } from '@/components/ui/card'
 import { EmptyBox } from '@/components/ui/empty'
+import { PAGE_GAP, boardColumnWidth, usePage } from '@/components/ui/page'
 import { LoadMoreFooter, onColumnScroll } from '@/components/LoadMore'
 import { COLUMN_COLOR } from '@/components/status'
 import { setColumn, prefetchThread } from '@/lib/store'
@@ -77,15 +78,20 @@ const BoardColumn = memo(function BoardColumn({ col, list, width, selected, open
   )
 })
 
-/** `visible` columns fit the width; more scroll horizontally with snap (tablet: 2). */
+/**
+ * `visible` 4 (desktop): the columns share the tab's width while each gets BOARD_COLUMN_MIN, else they keep
+ * that width and scroll sideways (a narrow window, a wide chat pane). 2 (tablet): two per screen, with snap.
+ */
 export function BoardColumns({ lists, visible, selection, openId }: { lists: Record<Column, Session[]>; visible: 2 | 4; selection: { col: number; idx: number } | null; openId: string | null }) {
-  const { width: win } = useWindowDimensions()
+  const page = usePage()
+  const width = boardColumnWidth(page, COLUMNS.length, visible === 2 ? 2 : undefined)
   const cols = COLUMNS.map((c, i) => (
-    <BoardColumn key={c.id} col={c.id} list={lists[c.id]} width={visible === 2 ? (win - 36) / 2 : undefined} selected={selection?.col === i ? selection.idx : -1} openId={openId} />
+    <BoardColumn key={c.id} col={c.id} list={lists[c.id]} width={width} selected={selection?.col === i ? selection.idx : -1} openId={openId} />
   ))
-  if (visible === 4) return <View className="flex-1 flex-row gap-3 p-3">{cols}</View>
+  const pad = { padding: page.pad, gap: PAGE_GAP }
+  if (!width) return <View className="flex-1 flex-row" style={pad}>{cols}</View>
   return (
-    <ScrollView horizontal snapToInterval={(win - 36) / 2 + 12} decelerationRate="fast" showsHorizontalScrollIndicator={false} contentContainerClassName="flex-grow gap-3 p-3">
+    <ScrollView horizontal snapToInterval={visible === 2 ? width + PAGE_GAP : undefined} decelerationRate="fast" showsHorizontalScrollIndicator={D} contentContainerClassName="flex-grow" contentContainerStyle={pad}>
       {cols}
     </ScrollView>
   )

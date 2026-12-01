@@ -9,6 +9,7 @@ import { COLUMNS, type Session } from '@shared/types'
 import { Text } from '@/components/ui/text'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
+import { TabPage } from '@/components/ui/page'
 import { SessionCard } from '@/components/SessionCard'
 import { LoadMoreFooter, onColumnScroll } from '@/components/LoadMore'
 import { ColumnTabs } from '@/components/board/ColumnTabs'
@@ -157,7 +158,6 @@ function BottomBar() {
   )
 }
 
-const HIDDEN = { display: 'none' } as const
 
 function Offline() {
   const auth = useStore((s) => s.auth)
@@ -217,10 +217,10 @@ export default function Home() {
         // Board and inbox stay mounted: switching is instant and keeps each one's scroll position. The library
         // mounts on its first visit (it loads its own data then).
         <View className="flex-1">
-          <View className="flex-1" style={tab !== 'board' ? HIDDEN : undefined}>{layout === 'tablet' ? <TwoColumnBoard /> : <Board />}</View>
-          <View className="flex-1" style={tab !== 'inbox' ? HIDDEN : undefined}><Inbox /></View>
-          {librarySeen && <View className="flex-1" style={tab !== 'library' ? HIDDEN : undefined}><Library /></View>}
-          {seen.map((id) => <View key={id} className="flex-1" style={tab !== id ? HIDDEN : undefined}><PluginTab tabId={id} layout={layout} /></View>)}
+          <TabPage hidden={tab !== 'board'}>{layout === 'tablet' ? <TwoColumnBoard /> : <Board />}</TabPage>
+          <TabPage hidden={tab !== 'inbox'}><Inbox /></TabPage>
+          {librarySeen && <TabPage hidden={tab !== 'library'}><Library /></TabPage>}
+          {seen.map((id) => <TabPage key={id} hidden={tab !== id}><PluginTab tabId={id} layout={layout} /></TabPage>)}
         </View>
       ) : auth === 'connecting' ? (
         <View className="flex-1 items-center justify-center gap-3"><ActivityIndicator size="large" /><Text className="text-muted-foreground">{t('Verbinde über iroh …')}</Text></View>

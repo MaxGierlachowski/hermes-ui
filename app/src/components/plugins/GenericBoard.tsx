@@ -3,13 +3,14 @@
 // not fit. Moving a card: drag it onto another column or use the right-click menu (desktop), long-press for
 // a sheet (touch); only the moves the view allows are offered.
 import { memo, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react'
-import { Animated, FlatList, Pressable, ScrollView, View, useWindowDimensions, type ScrollViewInstance } from 'react-native'
+import { Animated, FlatList, Pressable, ScrollView, View, type ScrollViewInstance } from 'react-native'
 import { Check } from 'lucide-react-native'
 import type { BoardColumnDef, BoardView, CardDef } from '@shared/plugins'
 import { Text } from '@/components/ui/text'
 import { Icon } from '@/components/ui/icon'
 import { CARD_RADIUS } from '@/components/ui/card'
 import { EmptyBox } from '@/components/ui/empty'
+import { PAGE_GAP, boardColumnWidth, usePage } from '@/components/ui/page'
 import { Pager, type PagerHandle } from '@/components/Pager'
 import { Sheet } from '@/components/Sheet'
 import { PluginCard, TONE_DOT, tone } from './PluginCard'
@@ -107,23 +108,19 @@ function Column({ col, list, width, plugin, view, openItem, onOpen, onMove, onLo
   )
 }
 
-/** Tablet / desktop: every column at least 240 px wide; more columns than fit scroll sideways. */
+/** Tablet / desktop: the board's columns (BoardColumns): side by side, scrolling sideways when they do not fit. */
 function Columns({ plugin, view, layout, openItem, onOpen, onMove }: Props) {
-  const { width: win } = useWindowDimensions()
-  const [avail, setAvail] = useState(0)
+  const page = usePage()
   const [sheet, setSheet] = useState<CardDef | null>(null)
   const lists = useMemo(() => byColumn(view), [view])
-  const n = view.columns.length || 1
-  const gap = 12
-  const space = (avail || win) - 24 - gap * (n - 1)
-  const min = layout === 'tablet' ? Math.max(240, (win - 36) / 2) : 240
-  const colWidth = space / n >= min ? undefined : min
+  const colWidth = boardColumnWidth(page, view.columns.length || 1, layout === 'tablet' ? 2 : undefined)
+  const pad = { padding: page.pad, gap: PAGE_GAP }
   const cols = view.columns.map((c) => <Column key={c.id} col={c} list={lists[c.id] || []} width={colWidth} plugin={plugin} view={view} openItem={openItem} onOpen={onOpen} onMove={onMove} onLongPress={(card) => { if (!D) setSheet(card) }} />)
   return (
-    <View className="flex-1" onLayout={(e) => setAvail(e.nativeEvent.layout.width)}>
+    <View className="flex-1">
       {colWidth
-        ? <ScrollView horizontal showsHorizontalScrollIndicator={!D} snapToInterval={layout === 'tablet' ? colWidth + gap : undefined} decelerationRate="fast" contentContainerClassName="flex-grow gap-3 p-3">{cols}</ScrollView>
-        : <View className="flex-1 flex-row gap-3 p-3">{cols}</View>}
+        ? <ScrollView horizontal showsHorizontalScrollIndicator={D} snapToInterval={layout === 'tablet' ? colWidth + PAGE_GAP : undefined} decelerationRate="fast" contentContainerClassName="flex-grow" contentContainerStyle={pad}>{cols}</ScrollView>
+        : <View className="flex-1 flex-row" style={pad}>{cols}</View>}
       <MoveSheet view={view} card={sheet} onClose={() => setSheet(null)} onMove={onMove} />
     </View>
   )
