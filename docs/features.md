@@ -5,7 +5,7 @@ What the board, the thread panel, the inbox and the Skills & MCPs library do, in
 
 - **Board:** drag & drop (dnd-kit). On a phone it switches to tabs per column.
 - **Column rules:**
-  - Doing: Hermes is running a turn, or an agent the session started is still running: a Paseo agent ("Paseo running (n)") or one of Hermes' own subagents / terminal runs ("Agents running (n)").
+  - Doing: Hermes is running a turn, or an agent the session started is still running: a Paseo agent ("Paseo running (n)"), a Paseo agent whose turn ended but whose background tasks still run ("2 background tasks running", see [below](#linking-agents-to-chats)) or one of Hermes' own subagents / terminal runs ("Agents running (n)").
   - Waiting: the turn has finished and nothing of the session runs any more, or there is an open approval or clarify prompt.
   - Done: **only you** set it, and it sticks until you write in that session again.
   - Finished cron, webhook and one-shot runs go to Done; they are visible behind the "Cron/system" filter.
@@ -63,7 +63,24 @@ A card counts every Paseo agent that belongs to its chat's work: while one runs,
 
 **Continued chats:** links to a child session (`parent_session_id`: a delegate_task subagent, or a chat Hermes continues in a new session row) count for the root session, the one the board shows as a card. A label may name either.
 
-**Waiting on background work:** an agent that ended its turn while its own background tasks still run (a `run_in_background` shell, a pipeline watcher) is reported as idle / finished by Paseo, and the card follows that. Paseo's protocol has no field for running background tasks yet; the board does not guess from the agent's text.
+**Background tasks:** an agent can end its turn while work it started keeps running: a subagent started
+with `run_in_background`, a background shell, a monitor on a command's output. Paseo then reports the
+agent as `idle` (or finished), but it is not done; it continues when that work reports back. Paseo tracks
+this work itself (its background-work inventory and its subagent track) and paseo-mcp (0.6 and later)
+joins both into `backgroundTasks` per agent. Such an agent has the state **background** ("working in the
+background (2)" in the agent list, with what runs: "Subagent: …", "Shell: …"), counts as busy like a
+running one, and keeps the card in Doing with the note "2 background tasks running: <agent>" (mixed
+with agents in their turn the note counts agents, as before). The inbox's "agent finished" entry comes
+when the last background task is done, not when the turn before it ended.
+
+- The count comes from Paseo, not from the agent's text. Agents without a live provider process have
+  none (nothing can run in the background without one).
+- paseo-mcp stops counting a task that showed no activity for 3 hours (`backgroundTasks.staleAfterHours`
+  in its config, or `PASEO_MCP_BACKGROUND_STALE_HOURS`), e.g. a dev server left running, or a subagent
+  whose end was never reported.
+- With an older paseo-mcp, or in the daemon source mode (`HERMES_UI_PASEO_SOURCE=daemon`), only background
+  shells and monitors count (Paseo's `backgroundWork` on the agent); background subagents need paseo-mcp.
+- Details: [ADR 0018](decisions/0018-background-tasks-keep-agents-busy.md).
 
 ## Push notifications
 

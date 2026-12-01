@@ -10,7 +10,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { cn } from '@/lib/utils'
 import { clock } from '@/lib/format'
 import { COLUMNS, type Attachment, type Column, type OutboxState, type OutgoingMessage, type PaseoChip, type ThreadMessage } from '@/lib/types'
-import { AGENT_STATE, AgentStateDot, AgentIcon, agentKindLabel } from '@/components/paseo/AgentChip'
+import { AGENT_STATE, AgentStateDot, AgentIcon, agentBusy, agentKindLabel, agentStateLabel } from '@/components/paseo/AgentChip'
 import { stripMediaTags } from '@/lib/media-tags'
 import { clearHighlight, dismissOutbox, getState, interrupt, openThread, retryOutbox, sendMessage, setColumn, useBoard } from '@/lib/store'
 import { useStickToBottomContext } from 'use-stick-to-bottom'
@@ -188,7 +188,7 @@ function PaseoInline({ m }: { m: ThreadMessage }) {
   const st = AGENT_STATE[state] || AGENT_STATE.unknown
   const title = chip?.title || p.title || p.ref.slice(0, 8)
   const who = chip ?? { provider: p.provider, kind: p.kind ?? null, account: p.account ?? null }
-  const running = state === 'running'
+  const running = agentBusy(state)
   const [, tick] = useState(0)
   useEffect(() => {
     if (!running) return
@@ -226,7 +226,7 @@ function PaseoInline({ m }: { m: ThreadMessage }) {
         <span className="block truncate text-[13px] font-medium leading-snug">{title}</span>
         <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-muted-foreground">
           {who.provider === 'hermes' && <span>{agentKindLabel(who)}</span>}
-          <span className={cn('inline-flex items-center gap-1.5', st.text)}><AgentStateDot state={state} />{chip ? st.label : t('unbekannt / gelöscht')}</span>
+          <span className={cn('inline-flex items-center gap-1.5', st.text)}><AgentStateDot state={state} />{chip ? agentStateLabel(chip) : t('unbekannt / gelöscht')}</span>
           {who.provider !== 'hermes' && (chip?.account || p.account) && <span>Account {chip?.account || p.account}</span>}
           {chip && <span className="tabular-nums">{duration(chip.createdAt, end, m.ts ? m.ts * 1000 : undefined)}</span>}
           {!!chip?.pendingCount && <span className="text-amber-700 dark:text-amber-300">{t('{n} Freigabe(n) offen', { n: chip.pendingCount })}</span>}
@@ -330,7 +330,7 @@ export function ThreadView({ onClose }: { onClose?: () => void }) {
     setAgentOpen(null)
     if (fromMsg != null) { setReturnTo(fromMsg); setFromMsg(null); setTab('chat') }
   }
-  const runningAgents = session.paseo?.filter((a) => a.state === 'running' && a.rel !== 'watches').length || 0
+  const runningAgents = session.paseo?.filter((a) => agentBusy(a.state) && a.rel !== 'watches').length || 0
 
   const confirmForeign = () => MESSAGING.has(session.source)
     || confirm(t('Diese Session gehört zu „{src}“. Hermes kann die Antwort auch dort posten. Trotzdem senden?', { src: session.source }))

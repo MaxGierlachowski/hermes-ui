@@ -31,9 +31,18 @@ function makeOpsInfo(file) {
 }
 
 const onPath = (bin) => (process.env.PATH || '').split(path.delimiter).some((d) => d && fs.existsSync(path.join(d, bin)));
+
+/**
+ * Background tasks the agent still runs after its turn (subagents, shells, monitors): paseo-mcp's
+ * backgroundTasks.count; in daemon mode the snapshot's backgroundWork (shells and monitors only, Paseo
+ * keeps subagents apart).
+ */
+export const backgroundCount = (a) => a?.backgroundTasks?.count ?? a?.backgroundWork?.runningCount ?? a?.backgroundWork?.count ?? 0;
+
 const same = (a, b) => a && b && a.status === b.status && a.title === b.title && a.archivedAt === b.archivedAt
   && a.requiresAttention === b.requiresAttention && a.attentionReason === b.attentionReason
-  && (a.pendingPermissions || []).length === (b.pendingPermissions || []).length && !!a.lastError === !!b.lastError;
+  && (a.pendingPermissions || []).length === (b.pendingPermissions || []).length && !!a.lastError === !!b.lastError
+  && backgroundCount(a) === backgroundCount(b);
 
 export class Paseo extends EventEmitter {
   constructor({ url, opsLoopFile, source = 'auto', mcp = {}, respond = true } = {}) {
@@ -176,18 +185,24 @@ export class Paseo extends EventEmitter {
     const pending = (a.pendingPermissions || []).length;
     // requiresAttention with reason "finished" only means "done, not looked at yet" in the Paseo app.
     const blocked = pending > 0 || (a.requiresAttention && a.attentionReason && a.attentionReason !== 'finished');
+    // Turn over, but background tasks still run: the agent is busy ('background'), not done.
+    const background = a.status === 'closed' ? 0 : backgroundCount(a);
     const state = a.archivedAt ? 'archived'
       : blocked ? 'needs-attention'
-        : a.status === 'error' || (a.lastError && a.status !== 'running') ? 'error'
-          : a.status === 'running' ? 'running'
-            : a.requiresAttention && a.attentionReason === 'finished' ? 'finished'
-              : a.status;
+        : a.status === 'running' ? 'running'
+          : background > 0 ? 'background'
+            : a.status === 'error' || a.lastError ? 'error'
+              : a.requiresAttention && a.attentionReason === 'finished' ? 'finished'
+                : a.status;
     return {
       id,
       known: true,
       title: a.title || ops.goal || id.slice(0, 8),
       status: a.status,
-      state, // running | idle | closed | error | needs-attention | archived
+      state, // running | background | idle | closed | error | needs-attention | finished | archived
+      backgroundTasks: background,
+      // What runs in the background (paseo-mcp only): kind agent | shell | monitor | other, the agent's own description.
+      backgroundTaskList: (a.backgroundTasks?.tasks || []).slice(0, 20).map(({ id, kind, description, startedAt }) => ({ id, kind, description: description ?? null, startedAt })),
       archived: !!a.archivedAt,
       pendingPermissions: (a.pendingPermissions || []).map((p) => permissionView(p, this.permDetail.get(p.id))),
       attentionReason: a.attentionReason || null,

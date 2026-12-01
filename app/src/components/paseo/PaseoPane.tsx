@@ -7,7 +7,7 @@ import { Text } from '@/components/ui/text'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { Markdown } from '@/components/Markdown'
-import { AGENT_STATE } from '@/components/status'
+import { AGENT_STATE, agentBusy, agentStateLabel, backgroundTaskText } from '@/components/status'
 import { cachedPaseoAgents, cachedPaseoTimeline, paseoAgents, paseoTimeline } from '@/lib/store'
 import { SyncBar } from '@/components/SyncBar'
 import { ThreadList } from '@/components/thread/ThreadList'
@@ -28,8 +28,9 @@ function AgentRow({ a, onPress }: { a: PaseoAgent; onPress: () => void }) {
         <Text className="text-touch font-medium" numberOfLines={1}>{a.title || a.id.slice(0, 8)}</Text>
         <View className="flex-row items-center gap-1.5">
           <View className={cn('h-1.5 w-1.5 rounded-full', st.dot)} />
-          <Text className={cn('text-xs text-muted-foreground', st.text)} numberOfLines={1}>{agentKindLabel(a)} · {st.label} · {t(REL[a.rel] || a.rel || '')}{a.provider !== 'hermes' && a.account ? ` · ${a.account}` : ''}{a.updatedAt ? ` · ${relTime(Date.parse(a.updatedAt) / 1000)}` : ''}</Text>
+          <Text className={cn('text-xs text-muted-foreground', st.text)} numberOfLines={1}>{agentKindLabel(a)} · {agentStateLabel(a)} · {t(REL[a.rel] || a.rel || '')}{a.provider !== 'hermes' && a.account ? ` · ${a.account}` : ''}{a.updatedAt ? ` · ${relTime(Date.parse(a.updatedAt) / 1000)}` : ''}</Text>
         </View>
+        {a.state === 'background' && !!backgroundTaskText(a) && <Text className="text-xs text-muted-foreground" numberOfLines={2}>{t('Im Hintergrund')}: {backgroundTaskText(a)}</Text>}
         {!!a.goal && <Text className="text-xs text-muted-foreground" numberOfLines={2}>{t('Ziel')}: {a.goal}</Text>}
         {!!agentMatchNote(a.match) && <Text className="text-meta italic text-muted-foreground">{agentMatchNote(a.match)}</Text>}
         {!!a.successorOf && <Text className="text-meta text-muted-foreground" numberOfLines={1}>{t('Nachfolger von {title}', { title: a.predecessorTitle || a.successorOf.slice(0, 8) })}</Text>}
@@ -94,7 +95,7 @@ export function PaseoPane({ id, agent: agentParam, embedded = false, onBack }: {
     const cached = cachedPaseoTimeline(agentId)
     setItems(cached)
     loadTimeline(agentId, !!cached)
-    const running = agents?.find((a) => a.id === agentId)?.state === 'running'
+    const running = agentBusy(agents?.find((a) => a.id === agentId)?.state)
     if (!running) return
     const timer = setInterval(() => loadTimeline(agentId, true), 3000)
     return () => clearInterval(timer)

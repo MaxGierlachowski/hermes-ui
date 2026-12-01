@@ -5,6 +5,7 @@ import { t } from '@/lib/i18n'
 
 export const AGENT_STATE: Record<AgentState, { label: string; dot: string; text?: string }> = {
   running: { label: t('läuft'), dot: 'bg-indigo-500 animate-pulse' },
+  background: { label: t('arbeitet im Hintergrund'), dot: 'bg-indigo-400' },
   'needs-attention': { label: t('wartet auf Freigabe'), dot: 'bg-amber-500', text: 'text-amber-700 dark:text-amber-300' },
   finished: { label: t('fertig'), dot: 'bg-emerald-500' },
   idle: { label: 'idle', dot: 'bg-zinc-400' },
@@ -13,6 +14,20 @@ export const AGENT_STATE: Record<AgentState, { label: string; dot: string; text?
   archived: { label: t('archiviert'), dot: 'bg-zinc-300 dark:bg-zinc-600' },
   unknown: { label: t('unbekannt'), dot: 'bg-zinc-300' },
 }
+
+/** The state label; an agent working in the background says how many tasks run. */
+export const agentStateLabel = (a: { state: AgentState; backgroundTasks?: number }) =>
+  a.state === 'background' && a.backgroundTasks ? t('arbeitet im Hintergrund ({n})', { n: a.backgroundTasks }) : (AGENT_STATE[a.state] || AGENT_STATE.unknown).label
+
+/** States in which the agent still works: in its turn, or on background tasks after it. */
+export const agentBusy = (state: AgentState | undefined) => state === 'running' || state === 'background'
+
+/** What an agent runs in the background, e.g. "Subagent: review docs · Shell: npm test" (paseo-mcp's task list). */
+export const backgroundTaskText = (a: { backgroundTaskList?: { kind: string; description: string | null }[] }) =>
+  (a.backgroundTaskList || []).map((x) => {
+    const kind = x.kind === 'agent' ? t('Subagent') : x.kind === 'shell' ? 'Shell' : x.kind === 'monitor' ? 'Monitor' : t('Aufgabe')
+    return x.description ? `${kind}: ${x.description}` : kind
+  }).join(' · ')
 
 // Paseo agents and the agents Hermes starts itself (provider 'hermes': delegate_task subagents, terminal
 // `hermes chat` runs, background processes) share one list and one look; only label and icon differ.
@@ -41,7 +56,7 @@ export function AgentChip({ a }: { a: PaseoChip }) {
   const st = AGENT_STATE[a.state] || AGENT_STATE.unknown
   return (
     <span
-      title={`${agentKindLabel(a)}: ${a.title || a.id} · ${st.label}${a.provider !== 'hermes' && a.account ? ` · Account ${a.account}` : ''}`}
+      title={`${agentKindLabel(a)}: ${a.title || a.id} · ${agentStateLabel(a)}${a.provider !== 'hermes' && a.account ? ` · Account ${a.account}` : ''}`}
       className={cn(
         'inline-flex max-w-full items-center gap-1 rounded-md border bg-muted/40 px-1.5 py-0.5 text-[11px] text-muted-foreground',
         a.archived && 'opacity-50',

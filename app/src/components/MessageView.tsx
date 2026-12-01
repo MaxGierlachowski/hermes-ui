@@ -9,7 +9,7 @@ import { Icon } from '@/components/ui/icon'
 import { Markdown } from './Markdown'
 import { MediaAudio, MediaImage } from './Media'
 import { FileCard } from './files/FileChip'
-import { AGENT_STATE } from './status'
+import { AGENT_STATE, agentStateLabel } from './status'
 import { retryOutbox } from '@/lib/store'
 import { cn } from '@/lib/utils'
 import { clock, t } from '@/lib/i18n'
@@ -83,7 +83,7 @@ function PaseoInline({ m, chips, sessionId }: { m: ThreadMessage; chips: PaseoCh
         <Text className="text-sm font-medium" numberOfLines={1}>{title}</Text>
         <View className="flex-row items-center gap-1.5">
           <View className={cn('h-1.5 w-1.5 rounded-full', st.dot)} />
-          <Text className={cn('text-xs text-muted-foreground', st.text)}>{agentKindLabel(who)} · {st.label}{who.provider !== 'hermes' && p.account ? ` · ${p.account}` : ''}</Text>
+          <Text className={cn('text-xs text-muted-foreground', st.text)}>{agentKindLabel(who)} · {chip ? agentStateLabel(chip) : st.label}{who.provider !== 'hermes' && p.account ? ` · ${p.account}` : ''}</Text>
         </View>
       </View>
       <Icon as={ChevronRight} size={16} tone="muted-foreground" />
