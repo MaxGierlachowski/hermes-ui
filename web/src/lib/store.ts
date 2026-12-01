@@ -32,6 +32,8 @@ type State = {
   inbox: { open: OpenItem[]; items: InboxItem[]; unread: number; loaded: boolean; paseo: { connected: boolean; canRespond: boolean } }
   confirm: { sessionId: string; promptId: string; choice: string } | null // approval from a notification action
   inboxFocus: string | null // inbox entry to expand and scroll to (#/inbox/item/<id>, a toast)
+  /** Tabs of switched-on plugins. The web UI shows them as a hint to use the app (ADR 0015: v1 renders plugin views in the app only). */
+  pluginTabs: { id: Tab; label: string }[]
 }
 
 let state: State = {
@@ -60,6 +62,7 @@ let state: State = {
   inbox: { open: [], items: [], unread: 0, loaded: false, paseo: { connected: false, canRespond: false } },
   confirm: null,
   inboxFocus: null,
+  pluginTabs: [],
 }
 const listeners = new Set<() => void>()
 const set = (patch: Partial<State> | ((s: State) => Partial<State>)) => {
@@ -196,7 +199,7 @@ function writeHash() {
   if (location.hash !== h) history.replaceState(null, '', location.pathname + location.search + h)
 }
 export function setTab(tab: Tab) {
-  localStorage.setItem('hk_tab', tab)
+  if (tab === 'board' || tab === 'inbox') localStorage.setItem('hk_tab', tab)
   set({ tab })
   writeHash()
   if (tab === 'inbox' && !state.inbox.loaded) loadInbox()
@@ -205,6 +208,8 @@ export function applyHash(hash = location.hash) {
   const raw = hash.replace(/^#/, '')
   if (!raw || /(^|&)iroh=/.test(raw)) { writeHash(); return }
   const [path, query] = raw.split('?')
+  const pm = path.match(/^\/(plugin:[a-z][a-z0-9-]{0,39}(?:\.[a-z][a-z0-9-]{0,39})?)(?:\/.*)?$/)
+  if (pm) { if (pm[1] !== state.tab) set({ tab: pm[1] as Tab }); return }
   const m = path.match(/^\/(board|inbox)(?:\/(.+))?$/)
   const tab: Tab = m ? (m[1] as Tab) : 'board'
   if (tab === 'inbox' && m?.[2]?.startsWith('item/')) { focusInbox(decodeURIComponent(m[2].slice(5))); return }
@@ -410,11 +415,21 @@ function deviceName() {
   return `${dev}${br ? ` · ${br}` : ''}`
 }
 
+// ---------- plugins ----------
+/** Tabs of switched-on plugins (an older backend without plugins: none). */
+export async function loadPluginTabs() {
+  try {
+    const r = await api<{ plugins?: { enabled: boolean; state: string; tabs: { id: Tab; label: string }[] }[] }>('/api/plugins')
+    set({ pluginTabs: (r.plugins || []).filter((p) => p.enabled && p.state !== 'off').flatMap((p) => p.tabs.map((x) => ({ id: x.id, label: x.label }))) })
+  } catch { set({ pluginTabs: [] }) }
+}
+
 // ---------- live events ----------
 let es: EventSource | null = null
 let reloadTimer: ReturnType<typeof setTimeout> | undefined
 export function connectEvents() {
   es?.close()
+  loadPluginTabs()
   es = new EventSource(apiUrl('/api/events'), { withCredentials: true })
   es.onopen = () => set({ live: true })
   es.onerror = () => set({ live: false })
@@ -427,6 +442,7 @@ export function connectEvents() {
   on<{ connected: boolean }>('gateway', ({ connected }) => set({ gateway: connected }))
   on<RemoteState>('remote', (remote) => set({ remote }))
   on<Device[]>('devices', (devices) => set({ devices }))
+  on<unknown>('plugins', () => loadPluginTabs())
   on<{ open: OpenItem[]; unread: number }>('inbox', ({ open, unread }) => set((st) => ({ inbox: { ...st.inbox, open, unread } })))
   on<InboxItem>('inbox-item', (item) => {
     const known = state.inbox.items.some((x) => x.id === item.id)

@@ -28,7 +28,7 @@ What the board, the thread panel and the inbox do, in detail. The mobile app: [a
   - A deep link (`paseo://h/<server>/agent/<id>`) opens the agent in the Paseo app.
   - Images that agents reference by local path (`file:///…`, `/Users/…`) are served read-only by `/api/file`: image types only, only below the allowed roots (see `HERMES_UI_IMAGE_ROOTS`), checked on the real path. Missing files show a placeholder; a click opens a lightbox.
   - Files Hermes attaches to a reply with `MEDIA:<path>` (what Slack shows as attachments) appear under the message: images, audio players, other files by name. Only exactly those referenced files become readable, the tags never show up in the text, not even while streaming.
-- **Tabs:** Board and Inbox, in the header on a desktop and as a bottom tab bar on a phone. The tab is part of the URL (`#/board`, `#/inbox`, `#/inbox/<session>`, `#/inbox/item/<entry>`), so a reload or a link keeps it. `g b` / `g i` switch.
+- **Tabs:** Board and Inbox (and the tabs of switched-on [plugins](#plugins)), in the header on a desktop and as a bottom tab bar on a phone. The tab is part of the URL (`#/board`, `#/inbox`, `#/inbox/<session>`, `#/inbox/item/<entry>`), so a reload or a link keeps it. `g b` / `g i` switch.
 - **Inbox (across all chats):**
   - *Needs you:* every open Hermes approval and clarify question of every followed session, answerable in place with the same controls and countdown as in the thread, and every Paseo agent with a pending permission (agent, tool, command or description), answerable with Allow / Deny via paseo-mcp's `paseo_respond_permission`. Each entry names its chat and links to the thread.
   - *History:* requests and how they were answered (here, elsewhere, expired), finished chats, errors, Paseo agents that finished, failed or hit a usage limit, and automations (below). Read/unread, "mark all read", filters by kind and by source (Chats / Agents / Automations), grouped by day. Stored in `<data-dir>/inbox.json` (30 days / 1000 entries by default).
@@ -111,10 +111,26 @@ Decision and details: [ADR 0014](decisions/0014-automations-in-the-inbox.md).
   default). Title = job / route / group, text = the entry's one-line title; a tap opens the chat, or the
   entry in the inbox.
 
+## Plugins
+
+Additions you switch on in Settings → Plugins get their own tab next to Board and Inbox (phone bottom
+bar, desktop header with ⌘5–⌘9, ⌘K palette). A plugin's board has its own columns and cards; a card opens a
+detail view with sections (summary, facts, messages, proposed actions, an editable draft, feedback,
+buttons). Moving cards: drag or right-click on the desktop, long-press on touch screens.
+
+- Plugins run on the backend and only send views; nothing of a plugin runs on the phone or in the browser.
+- Switching one on shows what it may do (capabilities) and needs a yes; settings come from the manifest,
+  secrets are write-only.
+- Anything that leaves the machine (sending a mail, …) needs a setting, a confirmation with the exact
+  summary and an approval bound to that state of the item; it is recorded in the inbox.
+- Board and Inbox are unchanged while no plugin is on. The web UI shows plugin tabs as "open in the app".
+- Writing one, the API and the security model: [plugins.md](plugins.md), [ADR 0015](decisions/0015-plugin-host.md).
+
 ## How it talks to Hermes
 
 - **Read:** `$HERMES_HOME/state.db`, opened read-only (`node:sqlite`) and polled every 1.5 s, plus the Hermes gateway's event stream.
   Also read-only, every 15 s: `$HERMES_HOME/cron/output/` (run archives) and `cron/jobs.json` (job names) for [automations](#automations-in-the-inbox).
 - **Write:** like the Hermes desktop app does it. The backend gets a single-use ticket from `gateway.sock`, then uses the gateway WebSocket with JSON-RPC `session.create`, `prompt.submit`, `session.resume`, `session.interrupt`, `approval.respond` and `clarify.respond`. Images go through `/api/chat/image-upload`, voice through `/api/audio/transcribe`.
+- **Plugins:** a plugin with the `hermes.rpc:<companion>` capability calls `plugin.<companion>.<method>` on the same WebSocket (methods a companion Hermes plugin registered with `ctx.register_rpc`); `hermes.chat` starts a visible chat like the board does.
 - **Never:** it writes nothing under `$HERMES_HOME`, never restarts the Hermes gateway, and sends no commands to the Paseo daemon. The one write to Paseo is your own answer to a permission request from the inbox, through paseo-mcp.
 
