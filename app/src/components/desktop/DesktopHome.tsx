@@ -31,7 +31,8 @@ import { useTabs, type TabDef } from '@/lib/tabs'
 import { PluginTab } from '@/components/plugins/PluginTab'
 import { PluginDetail } from '@/components/plugins/PluginDetail'
 import { groupSessions } from '@/lib/board'
-import { closePluginItem, closeThread, hasLayer, setOverlay, setPane, showNewChat, showSearch, showThread, useNav } from '@/lib/nav'
+import { closePluginItem, closeSettings, closeThread, hasLayer, setOverlay, setPane, showNewChat, showSearch, showSettings, showTab, showThread, useNav } from '@/lib/nav'
+import { SettingsShell } from '@/components/settings/SettingsShell'
 import { useKeydown, useSplitResize } from '@/lib/web-input'
 import { isDesktop, isMac, onShellAction } from '@/lib/desktop'
 import { cn } from '@/lib/utils'
@@ -48,12 +49,15 @@ const anim = (kind: 'overlay' | 'dialog' | 'menu') => ({ dataSet: { hkAnim: kind
 function Header() {
   const live = useStore((s) => s.live)
   const gateway = useStore((s) => s.gateway)
-  const tab = useStore((s) => s.tab)
+  const currentTab = useStore((s) => s.tab)
   const demo = useStore((s) => s.demo)
   const badge = useStore((s) => badgeCount(s))
   const tabs = useTabs()
+  const settings = useNav((n) => !!n.settings)
+  // While Settings are open no tab is selected; a tab goes back to it.
+  const tab = settings ? null : currentTab
   const Tab = ({ id, icon, label, plugin }: TabDef & { n: number }) => (
-    <Pressable testID={`tab-${id}`} onPress={() => setTab(id)} {...(plugin ? ({ dataSet: { tip: label } } as object) : {})} className={cn('h-7 flex-row items-center gap-1.5 rounded-md border border-transparent px-2.5 web:transition-colors', tab === id ? 'bg-background dark:border-input dark:bg-input/30' : 'web:hover:bg-background/50')} style={tab === id ? shadow('sm') : undefined} accessibilityRole="tab" accessibilityState={{ selected: tab === id }}>
+    <Pressable testID={`tab-${id}`} onPress={() => showTab(id)} {...(plugin ? ({ dataSet: { tip: label } } as object) : {})} className={cn('h-7 flex-row items-center gap-1.5 rounded-md border border-transparent px-2.5 web:transition-colors', tab === id ? 'bg-background dark:border-input dark:bg-input/30' : 'web:hover:bg-background/50')} style={tab === id ? shadow('sm') : undefined} accessibilityRole="tab" accessibilityState={{ selected: tab === id }}>
       <Icon as={icon} size={14} tone={tab === id ? 'foreground' : 'muted-foreground'} />
       <Text className={cn('text-dense font-medium', tab !== id && 'text-muted-foreground')}>{label}</Text>
       {id === 'inbox' && badge > 0 && <View className="h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1"><Text className="text-[10px] font-semibold tabular-nums text-primary-foreground">{badge > 99 ? '99+' : badge}</Text></View>}
@@ -81,7 +85,7 @@ function Header() {
         <Kbd>⌘K</Kbd>
       </Pressable>
       <View {...drag} className="flex-1 self-stretch" />
-      <Button variant="ghost" size="icon-sm" onPress={() => router.push('/settings')} accessibilityLabel={t('Einstellungen')} {...({ dataSet: { tip: `${t('Einstellungen')}  ⌘,` } } as object)}><Icon as={Settings} size={16} /></Button>
+      <Button variant="ghost" size="icon-sm" className={cn(settings && 'bg-muted')} onPress={() => (settings ? closeSettings() : showSettings())} accessibilityLabel={t('Einstellungen')} accessibilityState={{ selected: settings }} testID="header-settings" {...({ dataSet: { tip: `${t('Einstellungen')}  ⌘,` } } as object)}><Icon as={Settings} size={16} tone={settings ? 'foreground' : 'muted-foreground'} /></Button>
       <Button className="ml-1" onPress={showNewChat} accessibilityHint="⌘N"><Icon as={Plus} size={16} tone="primary-foreground" /><Text>{t('Neuer Chat')}</Text></Button>
     </View>
   )
@@ -131,8 +135,8 @@ function Overlay() {
             onCommand={(id) => {
               setOverlay(null)
               if (id === 'new-chat') showNewChat()
-              else if (id === 'board' || id === 'inbox' || id === 'library' || id.startsWith('plugin:')) setTab(id as TabId)
-              else if (id === 'settings') router.push('/settings')
+              else if (id === 'board' || id === 'inbox' || id === 'library' || id.startsWith('plugin:')) showTab(id as TabId)
+              else if (id === 'settings') showSettings()
             }}
           />
         </View>
@@ -142,6 +146,7 @@ function Overlay() {
 }
 
 const SPLIT_KEY = 'hk_split'
+const HIDDEN = { display: 'none' } as const
 
 /** The line between board and chat; drag it to resize (mounted with the pane, so the hook sees it). */
 function SplitHandle({ onResize, onEnd }: { onResize: (dx: number) => void; onEnd: () => void }) {
@@ -160,6 +165,7 @@ export function DesktopHome() {
   const openId = useStore((s) => s.openId)
   const pane = useNav((n) => n.pane)
   const overlay = useNav((n) => n.overlay)
+  const settings = useNav((n) => n.settings)
   const { width } = useWindowDimensions()
   const { lists } = useMemo(() => groupSessions(sessions), [sessions])
   const [sel, setSel] = useState<{ col: number; idx: number } | null>(null)
@@ -186,28 +192,28 @@ export function DesktopHome() {
   const act = (id: string) => {
     if (id === 'search') showSearch()
     else if (id === 'new-chat') showNewChat()
-    else if (id === 'board' || id === 'inbox' || id === 'library' || id.startsWith('plugin:')) setTab(id as TabId)
-    else if (id === 'settings') router.push('/settings')
-    else if (id === 'close') { if (overlay) setOverlay(null); else if (pluginPane) closePluginItem(); else if (openId) closeThread() }
-    else if (id.startsWith('column-')) { setTab('board'); move(Number(id.slice(7)) - 1, 0) }
+    else if (id === 'board' || id === 'inbox' || id === 'library' || id.startsWith('plugin:')) showTab(id as TabId)
+    else if (id === 'settings') { if (settings) closeSettings(); else showSettings() }
+    else if (id === 'close') { if (overlay) setOverlay(null); else if (settings) closeSettings(); else if (pluginPane) closePluginItem(); else if (openId) closeThread() }
+    else if (id.startsWith('column-')) { showTab('board'); move(Number(id.slice(7)) - 1, 0) }
   }
-  useEffect(() => onShellAction(act), [overlay, openId, lists, pluginPane])
+  useEffect(() => onShellAction(act), [overlay, openId, lists, pluginPane, settings])
 
   // KEYS: ⌘K or / search (in the library: its own search) · ⌘N or n new chat · ⌘B / ⌘I / ⌘L board / inbox / library · ⌘1–4 a column · ⌘5–9 the plugin tabs · ↑ ↓ ← → move
   // in the board · Enter open · Esc close the dialog, then the chat · ⌘, settings.
   useKeydown((e) => {
-    if (hasLayer()) return // a lightbox, sheet or menu is open: Esc and the keys are its own
+    if (hasLayer() || e.prevented) return // a lightbox, sheet, menu or dialog is open (or just closed on this key): the keys are its own
     if (e.meta && e.key.toLowerCase() === 'k') { e.preventDefault(); setOverlay(overlay === 'search' ? null : 'search'); return }
     if (e.meta && e.key.toLowerCase() === 'n') { e.preventDefault(); act('new-chat'); return }
     if (e.meta && e.key === ',') { e.preventDefault(); act('settings'); return }
-    if (e.meta && (e.key === 'b' || e.key === 'i' || e.key === 'l')) { e.preventDefault(); setTab(e.key === 'b' ? 'board' : e.key === 'i' ? 'inbox' : 'library'); return }
+    if (e.meta && (e.key === 'b' || e.key === 'i' || e.key === 'l')) { e.preventDefault(); showTab(e.key === 'b' ? 'board' : e.key === 'i' ? 'inbox' : 'library'); return }
     if (e.meta && /^[1-4]$/.test(e.key)) { e.preventDefault(); act(`column-${e.key}`); return }
-    if (e.meta && /^[5-9]$/.test(e.key) && pluginTabIds[Number(e.key) - 5]) { e.preventDefault(); setTab(pluginTabIds[Number(e.key) - 5]); return }
+    if (e.meta && /^[5-9]$/.test(e.key) && pluginTabIds[Number(e.key) - 5]) { e.preventDefault(); showTab(pluginTabIds[Number(e.key) - 5]); return }
     if (e.key === 'Escape') {
-      if (overlay) { e.preventDefault(); setOverlay(null) } else if (pluginPane && !e.typing) { e.preventDefault(); closePluginItem() } else if (openId && !e.typing) { e.preventDefault(); closeThread() } else if (sel && !e.typing) setSel(null)
+      if (overlay) { e.preventDefault(); setOverlay(null) } else if (settings && !e.typing) { e.preventDefault(); closeSettings() } else if (pluginPane && !e.typing) { e.preventDefault(); closePluginItem() } else if (openId && !e.typing) { e.preventDefault(); closeThread() } else if (sel && !e.typing) setSel(null)
       return
     }
-    if (e.typing || overlay || e.meta) return
+    if (e.typing || overlay || e.meta || settings) return
     if (e.key === '/') { e.preventDefault(); if (tab === 'library') focusLibrarySearch(); else showSearch(); return }
     if (e.key === 'n') { e.preventDefault(); showNewChat(); return }
     if (tab !== 'board') return
@@ -226,7 +232,9 @@ export function DesktopHome() {
       <Header />
       <SyncBar />
       <OfflineBanner />
-      <View className="flex-1 flex-row">
+      {/* Settings take the area under the header; board, inbox and the open chat stay mounted behind them. */}
+      {settings && <SettingsShell nav={settings} />}
+      <View className="flex-1 flex-row" style={settings ? HIDDEN : undefined}>
         <View className="min-w-0 flex-1">
           {/* The inbox stays mounted after its first visit: switching back is instant and keeps its scroll position.
               Every tab is a TabPage: it lays itself out for the width it has (the chat pane takes some). */}

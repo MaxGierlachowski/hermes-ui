@@ -83,7 +83,9 @@ What others do (research before this record):
   `ctx.every` / `ctx.after`, which catch. The rest of the backend keeps running.
 - Expressiveness is limited to the primitives. New needs mean a host release (versioned views).
 - Bundled plugins are reviewed code with full backend authority; the import check is a tripwire, not a
-  sandbox. Third-party plugins need the child-process runner first.
+  sandbox. Third-party plugins need the child-process runner first. *Update:* installing plugins from a
+  ZIP or a URL (staged, checked, confirmed, switched off by default) came with
+  [ADR 0017](0017-installing-plugins-and-settings-layout.md); the runner is still open.
 
 ## Alternatives considered
 

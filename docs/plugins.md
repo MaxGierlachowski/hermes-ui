@@ -5,14 +5,23 @@ desktop app, the app's web build) renders the views they return with its own com
 runs in a client. Design and reasons: [ADR 0015](decisions/0015-plugin-host.md).
 
 - [Using plugins](#using-plugins)
+- [Installing a plugin](#installing-a-plugin): ZIP or URL, confirmation, update, remove
 - [Writing a plugin](#writing-a-plugin): files, manifest, `ctx`, views, actions, tests, demo
 - [HTTP API](#http-api)
 
 ## Using plugins
 
-Settings → **Plugins** lists every plugin the backend offers. Switching one on shows what it may do
-(its capabilities) and needs a yes. **Configure** opens its settings, a form generated from the manifest.
-Secret fields are write-only: the app shows "set" or "not set", never the value.
+Settings → **Plugins** lists every plugin the backend offers, installed ones first, then the bundled
+ones: icon, name, version, source (*installiert* / *gebündelt*), state and a switch. Switching one on shows
+what it may do (its capabilities) and needs a yes. The **gear** opens its settings, a form generated from
+the manifest, in the same place (on the desktop under the app's normal header, *Plugins › Name*; on a
+phone as a screen). Secret fields are write-only: the app shows "set" or "not set", never the value. The
+**⋯ menu** has *Einstellungen*, *Neu laden* (stop, load the code again, start; no backend restart),
+*Logs anzeigen* (the last 200 lines: install, start, errors, the plugin's own `ctx.log`) and, for installed
+plugins, *Entfernen*.
+
+Deep links: `/settings?section=plugins`, `/settings/plugins/<id>` (also in the desktop app, where they open
+inside the home screen); in the demo `/demo?settings=plugins/<id>`.
 
 A switched-on plugin's tab appears in the phone's bottom bar, in the desktop header (⌘5 … ⌘9, in header
 order) and in the ⌘K palette. A card opens its detail: on a phone as a screen, on the desktop next to the
@@ -29,6 +38,31 @@ Plugins can be switched off for the whole backend with `HERMES_UI_PLUGINS=off`
 `HERMES_UI_PLUGINS_DEV=on` (and in the demo).
 
 The web UI (`web/`) shows plugin tabs as a hint to open them in the app.
+
+## Installing a plugin
+
+Settings → Plugins → **Plugin installieren**, two ways:
+
+- **ZIP-Datei:** pick a `.zip` or drop it on the dialog (desktop). The package is a plugin folder
+  (`plugin.json`, `server.mjs`, more `.mjs`), either at the root of the ZIP or in one top-level folder (as
+  GitHub's "Download ZIP" makes it). At most 10 MB packed, 50 MB unpacked, 500 files.
+- **Von URL:** an https address of a `.zip`, a GitHub repository (`https://github.com/owner/repo`, its
+  default branch), a tree (`…/tree/<ref>`) or a release (`…/releases/latest`, `…/releases/tag/<tag>`: its
+  first `.zip` asset, else the source code).
+
+**Prüfen** sends it to the backend, which unpacks and checks it without running anything (paths, no
+symlinks, sizes, `plugin.json`, the import rules of [`server.mjs`](#servermjs)). The confirmation shows
+name, version, id, source (as entered and as downloaded), size, tabs and the capabilities it asks for,
+with the warning that plugins run with the backend's rights. **Installieren** puts it into
+`<data>/plugin-packages/<id>/` and loads it at once, **switched off**; switching it on is the normal
+consent. Installing a plugin that is already installed is an **update** (the dialog says which version
+it replaces); it keeps its switch, settings and grants, and asks again if the new version wants more.
+**Entfernen** deletes an installed plugin with its code, settings, secrets and storage. Bundled plugins
+can only be switched off.
+
+Errors come back as the backend's message: a broken ZIP or manifest (400), too big (413), an id that a
+bundled plugin uses (409), a download that failed (502). Design and checks:
+[ADR 0017](decisions/0017-installing-plugins-and-settings-layout.md).
 
 ## Writing a plugin
 
@@ -186,7 +220,11 @@ not possible (`prepare()` should refuse them too).
 - `server/test/plugins.test.mjs`: the host over HTTP with the example plugin, and the core with
   in-memory adapters. Copy its `core()` helper to test a plugin without a server: `createPluginCore`
   with a memory `storage`, a fake `hermes.call` and `handle(method, path, body)`.
+- `server/test/plugins-install.test.mjs`: install from a ZIP and a URL (GitHub forms), broken archives,
+  Zip-Slip, symlinks, limits and zip bombs, ids, the lint, update, remove, reload, logs, restart.
 - `app/e2e/plugins.spec.ts`: the clients in demo mode, Chromium and WebKit, desktop and phone.
+- `app/e2e/settings.spec.ts`: Settings navigation (desktop shell, phone screens, deep links) and the
+  install flow in the demo (ZIP, URL, update, errors, remove).
 
 ### Demo mode
 
@@ -194,7 +232,9 @@ not possible (`prepare()` should refuse them too).
 (`app/src/lib/demo-plugins.ts`, add the plugin to `BUNDLED` there): the app runs the plugin's
 `server.mjs` with the backend's core in memory, `rpc(method, params)` answers `ctx.hermes.rpc` calls in
 place of the companion. Open it with `/demo?tab=plugin:<id>` (and `&open=<item>` for a detail);
-`/demo?plugins=off` is the demo without plugins. Fictional data only (`@example.com`).
+`/demo?plugins=off` is the demo without plugins. Fictional data only (`@example.com`). Installing is
+simulated in the demo: any ZIP or https URL stages the fictional plugin *Lesezeichen* (a second install is
+an update to 1.1.0); file names or URLs with `broken` or `fail` show the error paths.
 
 ## HTTP API
 
@@ -210,10 +250,19 @@ Views take `?v=<viewVersion>&lang=de|en`.
 | GET | `/api/plugins/:id/items/:item` | – | detail view |
 | POST | `/api/plugins/:id/items/:item/move` | `{ to }` | `{ ok }` |
 | POST | `/api/plugins/:id/items/:item/actions/:action` | `{ input?, approval? }` | `{ ok, message?, chat?, view? }` or `{ ok: false, needsApproval, approval }` |
+| POST | `/api/plugins/install` | `{ file: { name, data } }` (base64 ZIP, ≤ 15 MB request) or `{ url }` | `PluginStaged` (token, manifest summary, source, size, `existing`) |
+| POST | `/api/plugins/install/confirm` | `{ token, replace? }` | `{ plugin: PluginInfo }` (switched off) |
+| DELETE | `/api/plugins/:id` | – | `{ ok }` (installed plugins only; bundled: 409) |
+| POST | `/api/plugins/:id/reload` | – | `PluginInfo` |
+| GET | `/api/plugins/:id/logs` | – | `{ logs: { at, level, message }[] }` (newest last, ≤ 200) |
 
-Status codes: 404 unknown or switched off, 409 refused (needs consent, capability not granted, approval
-invalid, expired or stale; never 401/403, which clients read as "device not authorized"), 426 client too
-old for the view version, 502 the plugin failed, 504 it timed out.
+`PluginInfo.source` is `bundled` or `installed` (with `installed: { from, kind, at }`).
+
+Status codes: 404 unknown or switched off (install: unknown or expired token), 409 refused (needs consent,
+capability not granted, approval invalid, expired or stale; install: an id of a bundled plugin, or already
+installed without `replace`; never 401/403, which clients read as "device not authorized"), 400 a broken
+package or request, 413 a package over the limits, 426 client too old for the view version, 502 the
+plugin failed (install: the download failed), 504 it timed out.
 
 SSE: `plugins` (the catalog changed: refetch `/api/plugins`) and `plugin` (`{ plugin, type, ids? }`:
 refetch that plugin's views).

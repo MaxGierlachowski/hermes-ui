@@ -2,8 +2,8 @@
 // flow of external actions. The app renders views with its own components (components/plugins/); no
 // plugin code runs here. Views are cached like the board, so a plugin tab opens with the last state.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Blocks, BookOpen, Bug, Calendar, CheckSquare, FileText, Folder, GitBranch, Globe, Inbox, ListTodo, Mail, Puzzle, Rss, Star, type LucideIcon } from 'lucide-react-native'
-import { VIEW_VERSION, type ActionResult, type Approval, type BoardView, type ButtonDef, type DetailView, type PluginCapability, type PluginInfo, type PluginUpdate } from '@shared/plugins'
+import { Blocks, BookOpen, Bookmark, Bug, Calendar, CheckSquare, FileText, Folder, GitBranch, Globe, Inbox, ListTodo, Mail, Puzzle, Rss, Star, type LucideIcon } from 'lucide-react-native'
+import { VIEW_VERSION, type ActionResult, type Approval, type BoardView, type ButtonDef, type DetailView, type PluginCapability, type PluginInfo, type PluginInstallRequest, type PluginLogEntry, type PluginStaged, type PluginUpdate } from '@shared/plugins'
 import { api, ApiError } from './connection'
 import { loadPlugins, putPlugin, toast, useStore } from './store'
 import { readCache, writeCache } from './cache'
@@ -12,7 +12,7 @@ import { lang, t } from './i18n'
 /** Icons a manifest may name (lucide); anything else is a puzzle piece. */
 const ICONS: Record<string, LucideIcon> = {
   puzzle: Puzzle, mail: Mail, inbox: Inbox, calendar: Calendar, 'list-todo': ListTodo, 'check-square': CheckSquare,
-  'file-text': FileText, folder: Folder, globe: Globe, star: Star, rss: Rss, 'git-branch': GitBranch, bug: Bug, 'book-open': BookOpen, blocks: Blocks,
+  'file-text': FileText, folder: Folder, globe: Globe, star: Star, rss: Rss, 'git-branch': GitBranch, bug: Bug, 'book-open': BookOpen, blocks: Blocks, bookmark: Bookmark,
 }
 export const pluginIcon = (name?: string | null): LucideIcon => (name && ICONS[name]) || Puzzle
 
@@ -130,4 +130,57 @@ export async function updatePlugin(id: string, body: PluginUpdate): Promise<Plug
     if (err instanceof ApiError) loadPlugins()
     return null
   }
+}
+
+// ---------- install, remove, reload, logs (Settings → Plugins) ----------
+
+const message = (err: unknown) => (err instanceof Error ? err.message : String(err))
+
+/** Step 1 of an install: the backend unpacks and checks the ZIP (or downloads the URL); nothing runs yet. Throws with the backend's message. */
+export const stagePlugin = (req: PluginInstallRequest) => api<PluginStaged>('/api/plugins/install', { method: 'POST', json: req, timeoutMs: 120_000 })
+
+/** Step 2: install what was staged (switched off). `replace` confirms an update of an installed plugin. Throws with the backend's message. */
+export async function confirmPluginInstall(token: string, replace = false) {
+  const r = await api<{ plugin: PluginInfo }>('/api/plugins/install/confirm', { method: 'POST', json: { token, replace }, timeoutMs: 60_000 })
+  putPlugin(r.plugin)
+  return r.plugin
+}
+
+/** Removes an installed plugin with its settings, secrets and data; bundled ones can only be switched off. */
+export async function removePlugin(id: string) {
+  try {
+    await api(`/api/plugins/${enc(id)}`, { method: 'DELETE' })
+    await loadPlugins()
+    return true
+  } catch (err) {
+    toast(message(err), 'error')
+    return false
+  }
+}
+
+/** Stops the plugin, loads its code again and starts it (when switched on). */
+export async function reloadPlugin(id: string) {
+  try {
+    const p = await api<PluginInfo>(`/api/plugins/${enc(id)}/reload`, { method: 'POST', timeoutMs: 60_000 })
+    putPlugin(p)
+    toast(p.state === 'error' ? t('Neu geladen, mit Fehler') : t('Neu geladen'), p.state === 'error' ? 'error' : 'success')
+    return p
+  } catch (err) {
+    toast(message(err), 'error')
+    return null
+  }
+}
+
+/** The plugin's last log lines (newest last). */
+export const pluginLogs = (id: string) => api<{ logs: PluginLogEntry[] }>(`/api/plugins/${enc(id)}/logs`).then((r) => r.logs)
+
+/** Web and desktop: a .zip from a file dialog, as base64 (max. 10 MB, as the backend). */
+export const MAX_PLUGIN_ZIP = 10 * 1024 * 1024
+export async function fileToUpload(f: File): Promise<{ name: string; data: string } | { error: string }> {
+  if (!/\.zip$/i.test(f.name) && f.type !== 'application/zip' && f.type !== 'application/x-zip-compressed') return { error: t('Keine ZIP-Datei') }
+  if (f.size > MAX_PLUGIN_ZIP) return { error: t('Zu groß (max. 10 MB)') }
+  const u = new Uint8Array(await f.arrayBuffer())
+  let s = ''
+  for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000))
+  return { name: f.name, data: btoa(s) }
 }

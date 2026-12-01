@@ -95,7 +95,45 @@ export type PluginInfo = {
   /** Current values; secret keys appear as { configured: boolean }, never with their value. */
   values: Record<string, unknown>
   requires: { hermesPlugins: string[] }
+  /** bundled: shipped in server/plugins/ (can only be switched off); installed: added by the user (ZIP or URL), removable. */
+  source: PluginSource
+  /** Installed plugins: where from (file name or URL) and when (ms). */
+  installed?: { from: string; kind: 'zip' | 'url'; at: number } | null
 }
+
+export type PluginSource = 'bundled' | 'installed'
+
+/** One line of a plugin's log (GET /api/plugins/:id/logs, newest last, at most 200). */
+export type PluginLogEntry = { at: number; level: 'info' | 'warn' | 'error'; message: string }
+
+/**
+ * POST /api/plugins/install: `{ file: { name, data } }` (a ZIP, base64) or `{ url }` (https: a ZIP, a GitHub
+ * repository, release or tag page). Nothing runs yet: the package is unpacked into a staging folder and
+ * checked; the answer describes it for the confirmation dialog. POST /api/plugins/install/confirm
+ * `{ token, replace? }` installs it (switched off) and loads it without a restart.
+ */
+export type PluginInstallRequest = { file: { name: string; data: string } } | { url: string }
+export type PluginStaged = {
+  token: string
+  expiresAt: number
+  id: string
+  name: string
+  version: string
+  description: string
+  icon: string
+  capabilities: PluginCapability[]
+  requires: { hermesPlugins: string[] }
+  tabs: { id: string; label: string }[]
+  settings: number
+  /** Where it comes from: the file name, or the URL as entered and the URL actually downloaded. */
+  source: { kind: 'zip'; name: string } | { kind: 'url'; url: string; resolved: string }
+  /** Packed size in bytes, number of files. */
+  size: number
+  files: number
+  /** An installed plugin with the same id: confirming replaces it (an update). */
+  existing: { version: string; enabled: boolean } | null
+}
+export type PluginInstallConfirm = { token: string; replace?: boolean }
 
 export type PluginList = { plugins: PluginInfo[]; viewVersion: number; enabled: boolean }
 
