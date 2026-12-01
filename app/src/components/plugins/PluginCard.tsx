@@ -3,6 +3,8 @@
 import { memo } from 'react'
 import { View } from 'react-native'
 import type { CardDef, Tone } from '@shared/plugins'
+import type { Column } from '@shared/types'
+import { StatusDot } from '@/components/status'
 import { Text } from '@/components/ui/text'
 import { Badge, type BadgeVariant } from '@/components/ui/badge'
 import { CardShell } from '@/components/ui/card'
@@ -16,11 +18,14 @@ export { TONE_DOT, TONE_SURFACE as TONE_BADGE, TONE_TEXT, tone } from '@/compone
 
 const BADGE: Record<Tone, BadgeVariant> = { default: 'muted', info: 'info', success: 'success', warning: 'warning', danger: 'danger', muted: 'outline' }
 
-export const PluginCard = memo(function PluginCard({ card, dot, onPress, onLongPress }: { card: CardDef; dot?: Tone; onPress: () => void; onLongPress?: () => void }) {
+/** `board`: the card sits on the board's columns and gets the board's status dot (pulsing in Doing). */
+export const PluginCard = memo(function PluginCard({ card, dot, board, onPress, onLongPress }: { card: CardDef; dot?: Tone; board?: boolean; onPress: () => void; onLongPress?: () => void }) {
   return (
     <CardShell onPress={onPress} onLongPress={onLongPress} className="gap-1.5" accessibilityLabel={card.title} testID="plugin-card">
       <View className={cn('flex-row items-start', D ? 'gap-2' : 'gap-2.5')}>
-        <View className={cn('rounded-full', D ? 'mt-[5px] h-2 w-2' : 'mt-1.5 h-2.5 w-2.5', card.unread ? 'bg-primary' : TONE_DOT[dot || 'default'])} />
+        {board
+          ? <StatusDot column={card.column as Column} running={card.column === 'doing'} className={D ? 'mt-[5px]' : 'mt-1.5'} />
+          : <View className={cn('rounded-full', D ? 'mt-[5px] h-2 w-2' : 'mt-1.5 h-2.5 w-2.5', card.unread ? 'bg-primary' : TONE_DOT[dot || 'default'])} />}
         <Text className={cn('flex-1', card.unread ? 'font-semibold' : 'font-medium', D ? 'text-dense leading-[18px]' : 'text-touch leading-snug')} numberOfLines={2}>{card.title}</Text>
       </View>
       {!!card.subtitle && <Text className={cn('text-muted-foreground', D ? 'text-xs' : 'text-dense')} numberOfLines={1}>{card.subtitle}</Text>}

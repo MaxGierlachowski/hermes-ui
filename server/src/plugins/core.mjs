@@ -4,7 +4,7 @@
 // crypto, the gateway, inbox and push; the app's demo mode wires it to memory (app/src/lib/demo-plugins.ts).
 // ADR 0015, docs/plugins.md.
 
-import { PluginError, VIEW_VERSION, PLUGIN_API_VERSION } from './api.mjs';
+import { PluginError, VIEW_VERSION, PLUGIN_API_VERSION, BOARD_COLUMNS } from './api.mjs';
 
 const ID_RE = /^[a-z][a-z0-9-]{0,39}$/;
 const CAP_RE = /^(storage|inbox|push|hermes\.chat|hermes\.rpc:[a-z0-9_-]{1,64})$/;
@@ -35,7 +35,10 @@ export function validateManifest(m, dirName) {
   if (m.apiVersion !== PLUGIN_API_VERSION) errors.push(`apiVersion must be ${PLUGIN_API_VERSION}`);
   if (m.icon != null && !ICON_RE.test(m.icon)) errors.push('icon must be a lucide icon name');
   if (!Array.isArray(m.capabilities) || m.capabilities.some((c) => !CAP_RE.test(String(c)))) errors.push('capabilities must be a list of storage, inbox, push, hermes.chat, hermes.rpc:<id>');
-  if (!Array.isArray(m.tabs) || m.tabs.length > 4 || m.tabs.some((t) => !t || !ID_RE.test(t.id || '') || typeof t.label !== 'string' || !t.label || t.view !== 'board')) errors.push('tabs must be at most 4 of { id, label, view: "board" }');
+  if (!Array.isArray(m.tabs) || m.tabs.length > 4 || m.tabs.some((t) => !t || !ID_RE.test(t.id || '') || typeof t.label !== 'string' || !t.label || t.view !== 'board')) errors.push('tabs must be at most 4 of { id, label, view: "board", columns? }');
+  for (const t of Array.isArray(m.tabs) ? m.tabs : []) {
+    if (t?.columns != null && (!Array.isArray(t.columns) || !t.columns.length || t.columns.length > 12 || t.columns.some((c) => !c || !ID_RE.test(c.id || '') || typeof c.label !== 'string' || !c.label))) errors.push(`tab ${t.id}: columns must be 1–12 of { id, label, tone? }`);
+  }
   const keys = new Set();
   for (const s of m.settings || []) {
     if (!s || !/^[a-zA-Z][\w]{0,39}$/.test(s.key || '') || keys.has(s.key)) { errors.push(`setting ${s?.key}: invalid or duplicate key`); continue; }
@@ -324,9 +327,15 @@ export function createPluginCore({ plugins, deps }) {
   }
 
   // ---------- views, moves, actions ----------
-  function checkView(p, v, kind) {
+  function checkView(p, v, kind, tab) {
     if (!v || typeof v !== 'object' || v.kind !== kind) throw fail(`Plugin ${p.id}: ${kind} returned no ${kind} view`, 502);
-    if (kind === 'board' && (!Array.isArray(v.columns) || !Array.isArray(v.cards) || v.cards.length > 5000)) throw fail(`Plugin ${p.id}: invalid board view`, 502);
+    if (kind === 'board') {
+      if ((v.columns != null && !Array.isArray(v.columns)) || !Array.isArray(v.cards) || v.cards.length > 5000) throw fail(`Plugin ${p.id}: invalid board view`, 502);
+      // Columns: the view's own, else the manifest tab's, else the board's (which move freely, like the board).
+      const own = v.columns?.length ? v.columns : p.manifest.tabs.find((t) => t.id === tab)?.columns;
+      if (!own?.length) return { ...v, viewVersion: v.viewVersion || VIEW_VERSION, columns: BOARD_COLUMNS.map((c) => ({ ...c })), boardColumns: true, moves: v.moves || Object.fromEntries(BOARD_COLUMNS.map((c) => [c.id, '*'])) };
+      return { ...v, viewVersion: v.viewVersion || VIEW_VERSION, columns: own };
+    }
     if (kind === 'detail' && !Array.isArray(v.sections)) throw fail(`Plugin ${p.id}: invalid detail view`, 502);
     return { ...v, viewVersion: v.viewVersion || VIEW_VERSION };
   }
@@ -345,7 +354,7 @@ export function createPluginCore({ plugins, deps }) {
     const p = running(id);
     tabOf(p, tab);
     if (!p.def.board) throw fail('this plugin has no board', 404);
-    return checkView(p, await call(p, 'board', () => p.def.board(p.ctx, { tab, lang })), 'board');
+    return checkView(p, await call(p, 'board', () => p.def.board(p.ctx, { tab, lang })), 'board', tab);
   }
 
   async function detail(id, item, lang) {

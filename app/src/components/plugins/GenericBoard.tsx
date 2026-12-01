@@ -8,9 +8,12 @@ import { Check } from 'lucide-react-native'
 import type { BoardColumnDef, BoardView, CardDef } from '@shared/plugins'
 import { Text } from '@/components/ui/text'
 import { Icon } from '@/components/ui/icon'
+import { CARD_RADIUS } from '@/components/ui/card'
+import { EmptyBox } from '@/components/ui/empty'
 import { Pager, type PagerHandle } from '@/components/Pager'
 import { Sheet } from '@/components/Sheet'
 import { PluginCard, TONE_DOT, tone } from './PluginCard'
+import { ColumnTabs } from '@/components/board/ColumnTabs'
 import { moveTargets } from '@/lib/plugins'
 import { useCardDrag, useColumnDrop, isWebDesktop as D } from '@/lib/web-input'
 import { openMenu } from '@/lib/menu'
@@ -73,8 +76,8 @@ const DragCard = memo(function DragCard({ card, plugin, view, dot, open, onOpen,
   const ref = useRef<ComponentRef<typeof View>>(null)
   useCardDrag(ref, card.id, (at) => menuFor(view, card, at, onOpen, onMove), `application/x-hermes-plugin-${plugin}`)
   return (
-    <View ref={ref} {...({ dataSet: { hkCard: open ? 'open' : '' } } as object)} className={D ? 'rounded-lg' : 'rounded-xl'}>
-      <PluginCard card={card} dot={tone(dot)} onPress={() => onOpen(card.id)} onLongPress={() => onLongPress(card)} />
+    <View ref={ref} {...({ dataSet: { hkCard: open ? 'open' : '' } } as object)} className={CARD_RADIUS}>
+      <PluginCard card={card} dot={tone(dot)} board={view.boardColumns} onPress={() => onOpen(card.id)} onLongPress={() => onLongPress(card)} />
     </View>
   )
 })
@@ -97,7 +100,7 @@ function Column({ col, list, width, plugin, view, openItem, onOpen, onMove, onLo
         keyExtractor={(c) => c.id}
         contentContainerClassName="gap-2 px-2 pb-2"
         renderItem={({ item }) => <DragCard card={item} plugin={plugin} view={view} dot={col.tone} open={item.id === openItem} onOpen={onOpen} onMove={onMove} onLongPress={onLongPress} />}
-        ListEmptyComponent={<View className="rounded-lg border border-dashed border-border px-3 py-6"><Text className="text-center text-xs text-muted-foreground/70">{t('Keine Karten')}</Text></View>}
+        ListEmptyComponent={<EmptyBox textClassName="text-muted-foreground/70">{t('Keine Karten')}</EmptyBox>}
         removeClippedSubviews={false}
       />
     </View>
@@ -126,7 +129,10 @@ function Columns({ plugin, view, layout, openItem, onOpen, onMove }: Props) {
   )
 }
 
-/** Phone: a row of column pills (scrolls when there are many) over a pager with one list per column. */
+/**
+ * Phone: over a pager with one list per column, the board's own column tabs when the view uses the board's
+ * columns, else a row of column pills that scrolls when there are many.
+ */
 function PhoneBoard({ view, onOpen, onMove }: Props) {
   const lists = useMemo(() => byColumn(view), [view])
   const firstFilled = Math.max(0, view.columns.findIndex((c) => (lists[c.id] || []).length))
@@ -138,8 +144,13 @@ function PhoneBoard({ view, onOpen, onMove }: Props) {
   const position = useRef(new Animated.Value(firstFilled)).current
   const offset = useRef(new Animated.Value(0)).current
   useEffect(() => { pills.current?.scrollTo({ x: Math.max(0, (pillX.current[page] || 0) - 24), animated: true }) }, [page])
+  const progress = useMemo(() => Animated.add(position, offset), [])
+  const counts = useMemo(() => Object.fromEntries(view.columns.map((c) => [c.id, (lists[c.id] || []).length])), [view, lists])
   return (
     <View className="flex-1">
+      {view.boardColumns ? (
+        <ColumnTabs columns={view.columns.map((c) => ({ id: c.id, label: c.label, dot: TONE_DOT[tone(c.tone)] }))} counts={counts} pending={{}} page={page} progress={progress} onPick={(i) => { haptic('select'); setPage(i); pager.current?.setPage(i) }} />
+      ) : (
       <View className="border-b border-border py-1.5">
         <ScrollView ref={pills} horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="gap-1 px-2">
           {view.columns.map((c, i) => {
@@ -154,6 +165,7 @@ function PhoneBoard({ view, onOpen, onMove }: Props) {
           })}
         </ScrollView>
       </View>
+      )}
       <Pager ref={pager} initialPage={firstFilled} position={position} offset={offset} onPageSelected={(i) => { if (i !== page) { setPage(i); haptic('select') } }}>
         {view.columns.map((c) => (
           <View key={c.id} collapsable={false} className="flex-1">
@@ -162,7 +174,7 @@ function PhoneBoard({ view, onOpen, onMove }: Props) {
               keyExtractor={(x) => x.id}
               contentContainerStyle={{ paddingTop: 12, paddingBottom: 96 }}
               ItemSeparatorComponent={Gap}
-              renderItem={({ item }) => <View className="px-4"><PluginCard card={item} dot={tone(c.tone)} onPress={() => onOpen(item.id)} onLongPress={() => { haptic('select'); setSheet(item) }} /></View>}
+              renderItem={({ item }) => <View className="px-4"><PluginCard card={item} dot={tone(c.tone)} board={view.boardColumns} onPress={() => onOpen(item.id)} onLongPress={() => { haptic('select'); setSheet(item) }} /></View>}
               ListEmptyComponent={<Text className="py-16 text-center text-muted-foreground">{t('Keine Karten in dieser Spalte.')}</Text>}
             />
           </View>

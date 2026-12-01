@@ -6,8 +6,9 @@ All notable changes. The backend + web UI and the app share one repository; app 
 ## Unreleased – universal spike
 
 ### Mails plugin
-- **Mails** tab (`server/plugins/mails/`): one card per mail thread in *New → Proposed → Revising → Draft
-  created → Sent → Done / Ignored*; per thread a summary of the whole thread, proposed actions and an editable
+- **Mails** tab (`server/plugins/mails/`): one card per mail thread on the board's own columns *New, Doing,
+  Waiting, Done* (same meaning as the board; the finer status *Vorschlag, Überarbeitet, Entwurf angelegt,
+  Gesendet, Fehler, Ignoriert* is a badge); per thread a summary of the whole thread, proposed actions and an editable
   reply draft; create as draft, send (setting + confirmation + approval, only if the server can send),
   feedback and propose again, open as chat (draft chat), the original messages. Recipients outside the
   thread are flagged; pushes carry only the number of new threads.
@@ -31,6 +32,8 @@ All notable changes. The backend + web UI and the app share one repository; app 
   `HERMES_UI_HERMES_BIN`. [ADR 0016](docs/decisions/0016-library-skills-and-mcp-servers.md).
 
 ### Plugins
+- Plugin boards use the **board's columns** (New, Doing, Waiting, Done) and the board's look by default;
+  own columns only when the manifest tab or the view brings them.
 - **Plugin host** ([ADR 0015](docs/decisions/0015-plugin-host.md), [docs/plugins.md](docs/plugins.md)):
   bundled backend plugins add tabs next to Board and Inbox. Settings → Plugins: switch on with consent
   to the plugin's capabilities, a settings form from its manifest, write-only secrets.
