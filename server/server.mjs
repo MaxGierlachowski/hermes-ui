@@ -36,6 +36,8 @@ import { linkRel, mergeLink, outputIds, paseoTerminal, REL_RANK } from './src/pa
 import { HermesAgents } from './src/hermes-agents.mjs';
 import { agentColumn, agentsBusy, sortAgents } from './src/agent-column.mjs';
 import { extraLinks, mergeCardLinks } from './src/agent-links.mjs';
+import { Library } from './src/library/index.mjs';
+import { handleLibrary } from './src/library/routes.mjs';
 import { createPluginHost } from './src/plugins/host.mjs';
 import QRCode from 'qrcode';
 
@@ -88,6 +90,10 @@ const syncIrohAccess = () => {
 };
 setInterval(syncIrohAccess, 30000);
 const board = new Board(cfg.dataDir);
+// Skills and MCP servers of every target; changes reach the clients as `library` events (they refetch).
+const library = cfg.library.enabled
+  ? new Library({ dataDir: cfg.dataDir, hermesHome: HERMES_HOME, paseoHome: cfg.paseoHome, env: cfg.library.env, hermesBin: cfg.library.hermesBin, intervalS: cfg.library.intervalS })
+  : null;
 const outbox = new Outbox(board);
 const gateway = new HermesGateway({ hermesHome: HERMES_HOME });
 
@@ -1293,6 +1299,9 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true, result });
     }
 
+    // ---- library (skills, MCP servers) ----
+    if (await handleLibrary(library, { req, res, p, url, send, readJson, actor })) return;
+
     // ---- web push ----
     if (p.startsWith('/api/push')) {
       if (!push) return send(res, 404, { error: 'push disabled (HERMES_UI_PUSH=off)' });
@@ -1584,6 +1593,7 @@ server.listen(PORT, HOST, () => {
   syncIrohAccess();
   remote.start();
   hermesAgents.scan();
+  if (library) { library.on('change', (d) => broadcast('library', d)); library.start(); }
   plugins.startAll().catch((err) => console.error('plugins', err));
   if (PASEO_ON) {
     scanPaseoRefs();

@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, FlatList, Pressable, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { ArrowLeft, Bot, Inbox, LayoutGrid, MessagesSquare, Plus, Search as SearchIcon, Settings, type LucideIcon } from 'lucide-react-native'
+import { ArrowLeft, Blocks, Bot, Inbox, LayoutGrid, MessagesSquare, Plus, Search as SearchIcon, Settings, type LucideIcon } from 'lucide-react-native'
 import { COLUMNS } from '@shared/types'
 import { Input } from '@/components/ui/input'
 import { Text } from '@/components/ui/text'
@@ -23,6 +23,7 @@ export const PALETTE_COMMANDS: Command[] = [
   { id: 'new-chat', label: 'Neuer Chat', icon: Plus, hint: '⌘N' },
   { id: 'board', label: 'Board', icon: LayoutGrid, hint: '⌘B' },
   { id: 'inbox', label: 'Inbox', icon: Inbox, hint: '⌘I' },
+  { id: 'library', label: 'Skills & MCPs', icon: Blocks, hint: '⌘L' },
   { id: 'settings', label: 'Einstellungen', icon: Settings, hint: '⌘,' },
 ]
 
@@ -104,7 +105,7 @@ export function SearchPanel({ palette = false, onClose, onPick, onCommand }: { p
   const sessions = useStore((st) => st.sessions)
   const plugins = useStore((st) => st.plugins)
   // Plugin tabs join the actions (⌘5 … ⌘9 in the order of the header).
-  const commands = useMemo(() => [...PALETTE_COMMANDS.slice(0, 3), ...pluginTabs(plugins).map((tb, i) => ({ id: tb.id, label: tb.label, icon: tb.icon, hint: i < 5 ? `⌘${i + 5}` : undefined })), ...PALETTE_COMMANDS.slice(3)], [plugins])
+  const commands = useMemo(() => [...PALETTE_COMMANDS.slice(0, 4), ...pluginTabs(plugins).map((tb, i) => ({ id: tb.id, label: tb.label, icon: tb.icon, hint: i < 5 ? `⌘${i + 5}` : undefined })), ...PALETTE_COMMANDS.slice(4)], [plugins])
   const recent = useMemo(() => (palette ? Object.values(sessions).filter((x) => !x.system).sort((x, y) => y.updatedAt - x.updatedAt).slice(0, 5) : []), [sessions, palette])
   const groups: Item[] = []
   if (palette && q.trim().length < 2) {

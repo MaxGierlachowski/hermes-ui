@@ -10,7 +10,7 @@ export const PLUGIN_API_VERSION = 1
 
 // ---------- tabs ----------
 
-export type BuiltinTab = 'board' | 'inbox'
+export type BuiltinTab = 'board' | 'inbox' | 'library'
 /** A tab of the home screen: the built-in board and inbox, or a plugin's tab (`plugin:<id>` or `plugin:<id>.<tab>`). */
 export type TabId = BuiltinTab | `plugin:${string}`
 

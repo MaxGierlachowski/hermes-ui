@@ -12,15 +12,15 @@ Apache-2.0 (backend only, optional integration).
 
 | License | Packages |
 |---|---|
-| MIT | 1116 |
+| MIT | 1121 |
 | MIT OR Apache-2.0 | 317 |
 | Apache-2.0 OR MIT | 79 |
-| ISC | 47 |
+| ISC | 48 |
 | Zlib OR Apache-2.0 OR MIT | 22 |
 | MPL-2.0 | 21 |
 | MIT/Apache-2.0 | 21 |
-| BSD-3-Clause | 19 |
-| Apache-2.0 | 19 |
+| BSD-3-Clause | 20 |
+| Apache-2.0 | 20 |
 | Unicode-3.0 | 18 |
 | BSD-2-Clause | 16 |
 | Unlicense OR MIT | 10 |
@@ -196,6 +196,8 @@ Apache-2.0 (backend only, optional integration).
 - @jsamr/counter-style 2.0.2 (app)
 - @jsamr/react-native-li 2.3.1 (app)
 - @modelcontextprotocol/sdk 1.32.2 (server)
+- @napi-rs/canvas 1.2.0 (app)
+- @napi-rs/canvas-darwin-arm64 1.2.0 (app)
 - @napi-rs/wasm-runtime 1.2.2 (web)
 - @noble/ciphers 2.4.0 (server)
 - @noble/curves 2.4.0 (server)
@@ -317,6 +319,7 @@ Apache-2.0 (backend only, optional integration).
 - @types/ms 2.1.0 (web)
 - @types/node 24.19.2 (web)
 - @types/node 26.6.6 (app)
+- @types/prismjs 1.26.6 (app)
 - @types/react 19.3.0 (web, app)
 - @types/react-dom 19.3.0 (web)
 - @types/react-test-renderer 19.3.1 (app)
@@ -903,6 +906,8 @@ Apache-2.0 (backend only, optional integration).
 - precomputed-hash 0.1.1 (desktop-app (Rust))
 - pretty-format 29.7.0 (app)
 - pretty-ms 9.3.1 (web)
+- prism-react-renderer 2.4.1 (app)
+- prismjs 1.30.0 (app)
 - progress 2.0.3 (app)
 - promise 7.3.1 (app)
 - promise 8.3.0 (app)
@@ -1628,6 +1633,7 @@ Apache-2.0 (backend only, optional integration).
 - y18n 4.0.3 (server)
 - y18n 5.0.8 (app)
 - yallist 3.1.1 (web, app)
+- yaml 2.9.1 (server, web)
 - yargs-parser 18.1.3 (server)
 - yargs-parser 21.1.1 (app)
 - zod-to-json-schema 3.25.2 (server)
@@ -1721,6 +1727,7 @@ Apache-2.0 (backend only, optional integration).
 - makeerror 1.0.12 (app)
 - qs 6.17.1 (server)
 - sha1_smol 1.0.1 (app (Rust))
+- smol-toml 1.9.1 (server)
 - source-map 0.6.1 (web, app)
 - source-map 0.5.7 (app)
 - source-map-js 1.2.3 (web, app)
@@ -1913,7 +1920,7 @@ Apache-2.0 (backend only, optional integration).
 
 ## OFL-1.1
 
-- @fontsource-variable/geist 5.3.0 (web)
+- @fontsource-variable/geist 5.3.0 (web, app)
 
 ## CC-BY-4.0
 

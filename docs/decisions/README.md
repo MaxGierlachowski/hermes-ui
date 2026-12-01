@@ -21,6 +21,7 @@ supersedes it and says so.
 | [0013](0013-hermes-child-agents.md) | Hermes' own subagents and terminal `hermes chat` runs shown like Paseo agents | Proposed |
 | [0014](0014-automations-in-the-inbox.md) | Cron runs, webhook runs and script messages in the inbox | Accepted |
 | [0015](0015-plugin-host.md) | Plugins: bundled backend modules, declarative views, capabilities and approvals | Accepted |
+| [0016](0016-library-skills-and-mcp-servers.md) | Skills and MCP servers of Hermes and Paseo's agents managed in one place | Proposed |
 
 ## Adding a record
 

@@ -42,6 +42,12 @@ Settings come from CLI flags, then environment variables, then `.env`, then the 
 | `HERMES_UI_AUTOMATIONS_BACKFILL_HOURS` | `--automations-backfill-hours` | `0` | First start only: also add the runs of the last N hours. Later starts continue where the last one stopped. |
 | `HERMES_UI_AUTOMATIONS_IGNORE` | `--automations-ignore` | – | Job names, job ids or webhook routes (comma separated, case-insensitive) that never go into the inbox. |
 | `HERMES_UI_AUTOMATIONS_INTERVAL` | `--automations-interval` | `15` | Seconds between scans of `$HERMES_HOME/cron/output` and the webhook sessions (minimum 5). |
+| `HERMES_UI_LIBRARY` | `--library` | `on` | `off` = no Skills & MCPs tab (the API answers 404). See [Library](#library-skills--mcps). |
+| `HERMES_UI_LIBRARY_TARGETS` | `--library-targets` | – | Extra library targets, separated by `:`: `kind=path[=label]` with kind `hermes`, `claude` or `codex`. |
+| `HERMES_UI_LIBRARY_INTERVAL` | `--library-interval` | `10` | Seconds between scans for outside changes to skills and MCP configs (minimum 2). |
+| `HERMES_UI_CLAUDE_DIR` | `--claude-dir` | `~/.claude` | The default Claude Code config dir (user MCPs then in `<dir>/.claude.json` instead of `~/.claude.json`). |
+| `CODEX_HOME` | `--codex-home` | `~/.codex` | Codex home (a library target when it exists). |
+| `HERMES_UI_HERMES_BIN` | `--hermes-bin` | `hermes` | The Hermes CLI, for *Test connection* of Hermes servers and the skills registry. `off` = never call it. |
 | `HERMES_UI_PLUGINS` | `--plugins` | `on` | `off` = no plugin is loaded and `/api/plugins` answers with an empty list ([plugins.md](plugins.md)). Which plugins are on and their settings live in `data/plugins/config.json`, set in Settings → Plugins. |
 | `HERMES_UI_PLUGINS_DEV` | `--plugins-dev` | `off` | `on` = also list developer plugins (the example plugin). |
 | `HERMES_UI_PLUGIN_<ID>_<KEY>` | – | – | A plugin's secret setting from the environment (wins over the one saved in Settings), e.g. `HERMES_UI_PLUGIN_EXAMPLE_TOKEN`. |
@@ -53,6 +59,27 @@ Settings come from CLI flags, then environment variables, then `.env`, then the 
 | `IROH_RELAY_URL` / `IROH_RELAY_TOKEN` | `--iroh-relay` | n0 public relays | Your own [iroh-relay](https://github.com/irohkit/iroh-bridge/blob/main/deploy/relay/README.md). |
 | `TS_AUTHKEY`, `TS_HOSTNAME` | `--ts-authkey` | – / `hermes-ui` | Tailscale modes. |
 | `CLOUDFLARED_BIN`, `TAILSCALE_BIN`, `TAILSCALED_BIN` | – | from `PATH` | Tunnel binaries. |
+
+## Library (Skills & MCPs)
+
+The library tab finds its targets itself ([ADR 0016](decisions/0016-library-skills-and-mcp-servers.md)):
+
+| Target | Found at | Skills | MCP servers |
+|---|---|---|---|
+| Hermes (id `hermes`) | `HERMES_HOME` (default `~/.hermes`) | `skills/[<category>/]<name>/SKILL.md`, off: `skills.disabled` | `mcp_servers:` in `config.yaml` |
+| Hermes profile (`hermes:<name>`) | `<home>/profiles/<name>/` | same | same |
+| Claude Code (`claude`) | `HERMES_UI_CLAUDE_DIR` or `~/.claude` | `<dir>/skills/<name>/SKILL.md` | `mcpServers` in `~/.claude.json` |
+| Claude per Paseo provider (`claude:<provider>`) | `agents.providers.<id>.env.CLAUDE_CONFIG_DIR` in `PASEO_HOME/config.json`, for providers with `extends: "claude"` | `<dir>/skills/` | `mcpServers` in `<dir>/.claude.json` |
+| Codex (`codex`) | `CODEX_HOME` or `~/.codex`, if it exists | `skills/` | `[mcp_servers.*]` in `config.toml` |
+| Extra | `HERMES_UI_LIBRARY_TARGETS=claude=/srv/claude-ci=CI:hermes=/opt/hermes-lab` | by kind | by kind |
+
+Disabled Paseo providers are listed as optional targets (not preselected). A target whose folder is not
+writable is read-only in the UI. What Hermes UI keeps for the library, in `HERMES_UI_DATA_DIR`:
+
+- `library.json` (`0600`): per item the target set ("always synced"), the hash of the last edit, copy or link, auto-sync.
+- `library/disabled-mcp.json` (`0600`): Claude servers switched off (Claude Code has no off switch), with their values.
+- `library/disabled/<target>/`: Claude and Codex skills switched off.
+- `library/trash/`: removed or replaced skill folders (for undo; delete it whenever you like).
 
 ## Remote modes compared
 

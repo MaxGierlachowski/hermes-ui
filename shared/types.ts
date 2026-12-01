@@ -137,8 +137,8 @@ export type Device = { id: string; name: string; via: string; remote: boolean; i
 export type Upload = { name?: string; type: string; data: string }
 export type OutgoingMessage = { text: string; title?: string; test?: boolean; draft?: boolean; images: Upload[]; audio: Upload | null }
 
-/** A home tab: board, inbox or a plugin's tab (`plugin:<id>`, shared/plugins.ts). */
-export type Tab = 'board' | 'inbox' | `plugin:${string}`
+/** A home tab: board, inbox, the Skills & MCPs library or a plugin's tab (`plugin:<id>`, shared/plugins.ts). */
+export type Tab = 'board' | 'inbox' | 'library' | `plugin:${string}`
 
 export type PaseoPermission = {
   id: string

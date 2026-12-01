@@ -9,6 +9,7 @@ import type { Backend } from './connection'
 import { lang } from './i18n'
 import { DEMO_IMAGE_URI } from './demo-image'
 import { DEMO_FILES_SESSION, demoFileBytes, demoFileMessages, demoFileText, demoFileUrl } from './demo-files'
+import { DemoLibrary } from './demo-library'
 import { createDemoPlugins, type DemoPlugins } from './demo-plugins'
 
 const L = (en: string, de: string) => (lang === 'de' ? de : en)
@@ -254,6 +255,8 @@ export class DemoBackend implements Backend {
   private listeners = new Set<(event: string, data: string) => void>()
   private timers = new Set<ReturnType<typeof setTimeout>>()
   private nextId = 1000
+  /** The Skills & MCPs tab's sample data (demo-library.ts). */
+  private library = new DemoLibrary((event, data) => this.emit(event, data))
 
   private plugins: DemoPlugins
 
@@ -329,6 +332,8 @@ export class DemoBackend implements Backend {
     const d = this.data
     let m: RegExpMatchArray | null
 
+    const lib = this.library.handle(p, method, body, params)
+    if (lib) return reply(lib.status, lib.body)
     if (p === '/api/plugins' || p.startsWith('/api/plugins/')) {
       const r = await this.plugins.handle(method, p, init.json ?? null, params)
       return reply(r.status, r.body)
