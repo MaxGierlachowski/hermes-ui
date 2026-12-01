@@ -1,13 +1,18 @@
 // The building blocks of Settings: a group (section label + card of rows), a row with its label and
 // description on the left and the control on the right, a read-only value row, and the page head of a
-// section. Desktop is dense (mouse); touch screens get the app's touch sizes and, for wide controls
+// section, and a phone screen's header. Desktop is dense (mouse); touch screens get the app's touch sizes and, for wide controls
 // (segments), the control under its label.
 import { Children, Fragment, isValidElement, type ReactNode } from 'react'
 import { View } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { ArrowLeft } from 'lucide-react-native'
 import { Text } from '@/components/ui/text'
+import { Button } from '@/components/ui/button'
+import { Icon } from '@/components/ui/icon'
 import { Card } from '@/components/ui/card'
 import { SectionLabel } from '@/components/ui/section-label'
 import { cn } from '@/lib/utils'
+import { t } from '@/lib/i18n'
 import { isWebDesktop as D } from '@/lib/web-input'
 
 /** A titled group of rows in one card, hairlines between the rows. */
@@ -61,6 +66,18 @@ export function SectionHead({ title, description, right }: { title: string; desc
         <Text className="text-lg font-semibold tracking-tight">{title}</Text>
         {!!description && <Text className="text-sm text-muted-foreground">{description}</Text>}
       </View>
+      {right}
+    </View>
+  )
+}
+
+/** A phone screen's header in Settings: back and the title, like the other screens of the app. */
+export function ScreenHeader({ title, onBack, right }: { title: string; onBack: () => void; right?: ReactNode }) {
+  const insets = useSafeAreaInsets()
+  return (
+    <View className="flex-row items-center gap-1 border-b border-border bg-background px-1 pb-1" style={{ paddingTop: insets.top + 2 }}>
+      <Button variant="ghost" size="icon" onPress={onBack} accessibilityLabel={t('Zurück')} testID="settings-back"><Icon as={ArrowLeft} /></Button>
+      <Text className="flex-1 text-title font-semibold" numberOfLines={1}>{title}</Text>
       {right}
     </View>
   )

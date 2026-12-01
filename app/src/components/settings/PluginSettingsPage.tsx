@@ -79,7 +79,7 @@ function Field({ def, value, onChange, secret, onSecret, configured }: { def: Se
       multiline={multiline}
       placeholder={def.placeholder || (def.type === 'string[]' ? t('Ein Eintrag pro Zeile') : undefined)}
       autoCapitalize="none"
-      className={cn(multiline ? 'min-h-[88px] py-2' : D && (def.type === 'number' ? 'w-24' : 'w-64'))}
+      className={cn(multiline ? 'min-h-24 py-2' : D && (def.type === 'number' ? 'w-24' : 'w-64'))}
       style={multiline ? { textAlignVertical: 'top' } : undefined}
       accessibilityLabel={def.label}
     />

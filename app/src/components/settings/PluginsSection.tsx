@@ -129,7 +129,7 @@ export function PluginsSection() {
       {!plugins.length && <EmptyBox>{t('Dieses Backend bietet noch keine Plugins an. Installiere eines aus einer ZIP-Datei oder von einer URL.')}</EmptyBox>}
       {installed.length > 0 && <SettingsGroup title={t('Installiert')} testID="plugins-installed">{rows(installed)}</SettingsGroup>}
       {bundled.length > 0 && <SettingsGroup title={t('Gebündelt')} description={t('Kommen mit dem Backend; lassen sich aus-, aber nicht entfernen.')} testID="plugins-bundled">{rows(bundled)}</SettingsGroup>}
-      {install && <InstallDialog onClose={() => setInstall(false)} />}
+      {install && <InstallDialog onClose={() => setInstall(false)} onEnable={ask} />}
       <LogsDialog plugin={logs} onClose={() => setLogs(null)} />
       {node}
     </View>

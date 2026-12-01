@@ -45,7 +45,7 @@ export function LogsDialog({ plugin, onClose }: { plugin: PluginInfo | null; onC
     <Modal transparent visible animationType="fade" onRequestClose={onClose}>
       <View className="flex-1 items-center justify-center p-4" style={{ paddingTop: insets.top + 16, paddingBottom: insets.bottom + 16 }}>
         <Pressable className={OVERLAY} onPress={onClose} accessibilityRole="none" />
-        <View className={cn(DIALOG, 'max-h-full w-[640px] max-w-full')} style={shadow('lg')} testID="plugin-logs-dialog">
+        <View className={cn(DIALOG, 'max-h-full w-dialog-lg max-w-full')} style={shadow('lg')} testID="plugin-logs-dialog">
           <DialogHeader title={t('Logs von {name}', { name: plugin.name })} subtitle={plugin.message && plugin.state !== 'ok' ? plugin.message : t('Die letzten 200 Einträge, neueste unten.')} onClose={onClose} />
           <ScrollView className="shrink" contentContainerClassName="p-4"><LogLines plugin={plugin} /></ScrollView>
           <View className="flex-row justify-end border-t border-border px-4 py-3"><Button variant="outline" onPress={onClose}><Text>{t('Schließen')}</Text></Button></View>

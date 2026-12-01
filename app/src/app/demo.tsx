@@ -3,12 +3,12 @@ import { View } from 'react-native'
 import { router, useLocalSearchParams } from 'expo-router'
 import { requestRecordingPermissionsAsync } from 'expo-audio'
 import { setTab, startDemo, toast, useStore } from '@/lib/store'
-import { showInboxItem, showPluginItem, showThread } from '@/lib/nav'
+import { isSettingsSection, showInboxItem, showPluginItem, showSettings, showThread } from '@/lib/nav'
 import { parsePluginTab } from '@shared/plugins'
 
 /**
  * <scheme>://demo starts the demo mode without the pairing screen (for reviewers and screenshots).
- * Optional: ?tab=inbox|library|plugin:<id>, ?open=<plugin item> (with a plugin tab), ?plugins=off (no plugins), ?enable=<plugin,…> (switch on plugins the demo leaves off), ?thread=<demo chat id>, ?item=<inbox entry id> (the inbox at that entry, like a notification's tap), ?long=<n> (adds a chat with n messages, id demo-long), ?board=<n> (n chats in Done),
+ * Optional: ?tab=inbox|library|plugin:<id>, ?open=<plugin item> (with a plugin tab), ?plugins=off (no plugins), ?enable=<plugin,…> (switch on plugins the demo leaves off), ?thread=<demo chat id>, ?item=<inbox entry id> (the inbox at that entry, like a notification's tap), ?long=<n> (adds a chat with n messages, id demo-long), ?board=<n> (n chats in Done), ?settings=<section>[/<plugin>] (Settings at a section or a plugin's settings, e.g. plugins/example),
  * ?selftest=microphone|camera (asks for the device at once; checks a build's permission setup). Ignored while the app is paired with a backend.
  */
 async function selfTest(kind: 'microphone' | 'camera') {
@@ -19,7 +19,7 @@ async function selfTest(kind: 'microphone' | 'camera') {
 }
 
 export default function DemoRoute() {
-  const { tab, thread, item, long, board, selftest, plugins, open, enable } = useLocalSearchParams<{ tab?: string; thread?: string; item?: string; long?: string; board?: string; selftest?: string; plugins?: string; open?: string; enable?: string }>()
+  const { tab, thread, item, long, board, selftest, plugins, open, enable, settings } = useLocalSearchParams<{ tab?: string; thread?: string; item?: string; long?: string; board?: string; selftest?: string; plugins?: string; open?: string; enable?: string; settings?: string }>()
   const auth = useStore((s) => s.auth)
   const demo = useStore((s) => s.demo)
   useEffect(() => {
@@ -32,6 +32,8 @@ export default function DemoRoute() {
       if (pluginTab && open) showPluginItem(pluginTab.plugin, open)
       if (thread) showThread(thread)
       if (item) showInboxItem(item)
+      const [section, plugin] = String(settings || '').split('/')
+      if (isSettingsSection(section)) showSettings(section, plugin || undefined)
       // Permission check of a build: ask for the device at once, so the system dialog shows without
       // clicking (desktop-app: HERMES_UI_DESKTOP_ROUTE='/demo?selftest=microphone').
       if (selftest === 'microphone' || selftest === 'camera') selfTest(selftest)

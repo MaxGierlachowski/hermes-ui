@@ -45,7 +45,7 @@ const demoInstallDefinition = definePlugin({
     return boardView({ cards: [
       { id: 'b1', title: 'Ein Artikel über ruhige Interfaces', subtitle: 'example.com', column: 'new', time: now - 3600 },
       { id: 'b2', title: 'Notizen zur Release-Planung', subtitle: 'example.org', column: 'waiting', time: now - 7200 },
-    ] })
+    ] as never[] }) // api.mjs infers `cards = []` as never[]
   },
 })
 

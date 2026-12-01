@@ -125,7 +125,7 @@ export function InstallDialog({ onClose, onEnable }: { onClose: () => void; onEn
     <Modal transparent visible animationType="fade" onRequestClose={onClose}>
       <View className="flex-1 items-center justify-center p-4" style={{ paddingTop: insets.top + 16, paddingBottom: insets.bottom + 16 }}>
         <Pressable className={OVERLAY} onPress={busy ? undefined : onClose} accessibilityRole="none" />
-        <View className={cn(DIALOG, 'max-h-full w-[560px] max-w-full')} style={shadow('lg')} testID="plugin-install-dialog" accessibilityRole="alert">
+        <View className={cn(DIALOG, 'max-h-full w-dialog max-w-full')} style={shadow('lg')} testID="plugin-install-dialog" accessibilityRole="alert">
           <DialogHeader title={title} subtitle={subtitle} onClose={onClose} closeTestID="plugin-install-close" />
           <ScrollView className="shrink" contentContainerClassName="gap-4 p-4" keyboardShouldPersistTaps="handled">
             {done ? (

@@ -36,7 +36,7 @@ export function SettingsShell({ nav }: { nav: SettingsNav }) {
         <Text className="px-2.5 pb-2 text-label font-semibold text-muted-foreground">{t('Einstellungen')}</Text>
         {SETTINGS_SECTIONS.map((s) => <NavItem key={s} id={s} active={nav.section === s} count={s === 'plugins' ? plugins : undefined} />)}
       </View>
-      <ScrollView className="flex-1" contentContainerClassName="mx-auto w-full max-w-[720px] px-8 pb-16 pt-8" keyboardShouldPersistTaps="handled">
+      <ScrollView className="flex-1" contentContainerClassName="mx-auto w-full max-w-content px-8 pb-16 pt-8" keyboardShouldPersistTaps="handled">
         {nav.plugin
           ? <PluginSettingsPage key={nav.plugin} id={nav.plugin} />
           : <SectionContent key={nav.section} section={nav.section} />}
