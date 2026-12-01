@@ -13,9 +13,15 @@ export type Layout = 'phone' | 'tablet' | 'desktop'
 export const layoutFor = (width: number): Layout => (width >= 1024 ? 'desktop' : width >= 700 ? 'tablet' : 'phone')
 
 export type Pane = { kind: 'thread' } | { kind: 'paseo'; agent?: string } | { kind: 'plugin'; plugin: string; item: string }
-type Nav = { pane: Pane; overlay: 'search' | 'new' | null }
+/** Settings' sections (components/settings/): the left column on the desktop, the list on a phone. */
+export const SETTINGS_SECTIONS = ['general', 'board', 'notifications', 'connection', 'plugins', 'about'] as const
+export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]
+export const isSettingsSection = (s: unknown): s is SettingsSection => SETTINGS_SECTIONS.includes(s as SettingsSection)
+/** Settings open in the wide layout: a section, or one plugin's settings inside Plugins. */
+export type SettingsNav = { section: SettingsSection; plugin?: string }
+type Nav = { pane: Pane; overlay: 'search' | 'new' | null; settings: SettingsNav | null }
 
-let nav: Nav = { pane: { kind: 'thread' }, overlay: null }
+let nav: Nav = { pane: { kind: 'thread' }, overlay: null, settings: null }
 const listeners = new Set<() => void>()
 const set = (patch: Partial<Nav>) => { nav = { ...nav, ...patch }; listeners.forEach((l) => l()) }
 export const getNav = () => nav
@@ -46,7 +52,7 @@ const threadHref = (id: string) => `/thread/${encodeURIComponent(id)}` as const
 export function showThread(id: string, opts: { replace?: boolean } = {}) {
   openThread(id)
   if (isWide()) {
-    set({ pane: { kind: 'thread' }, overlay: null })
+    set({ pane: { kind: 'thread' }, overlay: null, settings: null })
     if (router.canGoBack()) router.dismissTo('/')
     return
   }
@@ -56,8 +62,40 @@ export function showThread(id: string, opts: { replace?: boolean } = {}) {
 
 /** The Paseo agents of a chat (and optionally one agent's transcript). */
 export function showPaseo(sessionId: string, agent?: string) {
-  if (isWide()) { openThread(sessionId); set({ pane: { kind: 'paseo', agent } }); return }
+  if (isWide()) { openThread(sessionId); set({ pane: { kind: 'paseo', agent }, settings: null }); return }
   router.push({ pathname: '/paseo/[id]', params: agent ? { id: sessionId, agent } : { id: sessionId } })
+}
+
+/**
+ * Settings: in the wide layout an area of the home screen under the same header as Board and Inbox
+ * (components/desktop/DesktopHome.tsx), on a phone screens on the stack (/settings, /settings?section=…,
+ * /settings/plugins/<id>). Without a section the phone shows the list of sections, the desktop General.
+ */
+export function showSettings(section?: SettingsSection, plugin?: string) {
+  if (isWide()) {
+    set({ settings: { section: section || 'general', ...(plugin ? { plugin } : {}) }, overlay: null })
+    if (router.canGoBack()) router.dismissTo('/')
+    return
+  }
+  if (plugin) router.push({ pathname: '/settings/plugins/[id]', params: { id: plugin } })
+  else router.push(section ? { pathname: '/settings', params: { section } } : '/settings')
+}
+/** A tab of the home screen (Board, Inbox, …); closes Settings in the wide layout. */
+export function showTab(tab: Parameters<typeof setTab>[0]) {
+  if (nav.settings) set({ settings: null })
+  setTab(tab)
+}
+export const showPluginSettings = (id: string) => showSettings('plugins', id)
+
+/** Back in Settings: one plugin's settings → the plugin list, a section → the board (wide) / the previous screen (phone). */
+export function closeSettings() {
+  if (isWide()) {
+    const s = nav.settings
+    set({ settings: s?.plugin ? { section: s.section } : null })
+    return
+  }
+  if (router.canGoBack()) router.back()
+  else router.replace('/')
 }
 
 export function showSearch() {
@@ -80,7 +118,7 @@ export function closeThread() {
 /** A plugin item's detail: in the split pane (wide) or as a screen (phone). */
 export function showPluginItem(plugin: string, item: string) {
   if (isWide()) {
-    set({ pane: { kind: 'plugin', plugin, item }, overlay: null })
+    set({ pane: { kind: 'plugin', plugin, item }, overlay: null, settings: null })
     if (router.canGoBack()) router.dismissTo('/')
     return
   }
@@ -96,6 +134,7 @@ export function closePluginItem() {
 
 /** The inbox at one entry (expanded, scrolled to, marked read); on a phone the screens above the home screen close. */
 export function showInboxItem(id: string) {
+  if (nav.settings) set({ settings: null })
   focusInboxItem(id)
   if (!isWide() && router.canGoBack()) router.dismissTo('/')
 }
@@ -111,13 +150,13 @@ export function openTarget(target: NotifyTarget | string | null | undefined) {
   if (!to) return false
   if (to.itemId) { showInboxItem(to.itemId); return true }
   if (to.tab.startsWith('plugin:')) {
-    setTab(to.tab)
+    showTab(to.tab)
     const plugin = to.tab.slice(7).split('.')[0]
     if (to.pluginItem) showPluginItem(plugin, to.pluginItem)
     return true
   }
-  if (to.tab === 'inbox') setTab('inbox')
+  if (to.tab === 'inbox') showTab('inbox')
   if (to.sessionId) showThread(to.sessionId)
-  else if (to.tab === 'board') setTab('board')
+  else if (to.tab === 'board') showTab('board')
   return true
 }

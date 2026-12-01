@@ -179,3 +179,40 @@ export function useKeydown(fn: (e: { key: string; meta: boolean; shift: boolean;
     return () => window.removeEventListener('keydown', onKey, true)
   }, [])
 }
+
+/** Files dropped onto an element (the plugin install dialog). `active` while a file is dragged over it. */
+export function useFileDrop(ref: RefObject<unknown>, onFile: (f: File) => void): boolean {
+  const [active, setActive] = useState(false)
+  const latest = useRef(onFile)
+  latest.current = onFile
+  useEffect(() => {
+    const node = ref.current as HTMLElement | null
+    if (!node) return
+    const over = (e: DragEvent) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); setActive(true) } }
+    const leave = (e: DragEvent) => { if (!node.contains(e.relatedTarget as Node | null)) setActive(false) }
+    const drop = (e: DragEvent) => {
+      setActive(false)
+      const f = e.dataTransfer?.files?.[0]
+      if (!f) return
+      e.preventDefault()
+      latest.current(f)
+    }
+    node.addEventListener('dragover', over)
+    node.addEventListener('dragleave', leave)
+    node.addEventListener('drop', drop)
+    return () => { node.removeEventListener('dragover', over); node.removeEventListener('dragleave', leave); node.removeEventListener('drop', drop) }
+  }, [ref])
+  return active
+}
+
+/** A file dialog for one file (web and desktop). */
+export function pickFile(accept: string): Promise<File | null> {
+  return new Promise((resolve) => {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = accept
+    input.onchange = () => resolve(input.files?.[0] ?? null)
+    input.addEventListener('cancel', () => resolve(null))
+    input.click()
+  })
+}

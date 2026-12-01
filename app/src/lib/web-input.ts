@@ -11,3 +11,5 @@ export function useSplitResize(_ref: RefObject<unknown>, _onResize: (dx: number)
 export const isWebDesktop = false
 /** Window-wide key handler (web); return true when the key was handled. */
 export function useKeydown(_fn: (e: { key: string; meta: boolean; shift: boolean; alt: boolean; typing: boolean; preventDefault(): void }) => boolean | void) {}
+export function useFileDrop(_ref: RefObject<unknown>, _onFile: (f: File) => void): boolean { return false }
+export const pickFile = async (_accept: string): Promise<File | null> => null

@@ -14,6 +14,8 @@ const RPC_METHOD_RE = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/;
 // One approval is good for this long, for exactly one run of the action it was issued for.
 export const APPROVAL_TTL_MS = 5 * 60 * 1000;
 const MAX_INPUT_CHARS = 200_000;
+// Per-plugin log ring (GET /api/plugins/:id/logs).
+const LOG_MAX = 200;
 
 const fail = (message, status = 400, extra) => Object.assign(new Error(message), { status, ...(extra ? { extra } : {}) });
 
@@ -90,10 +92,12 @@ const isClientError = (err) => (err?.name === 'PluginError' || err instanceof Pl
 
 /**
  * @param {object} o
- * @param {{ manifest: object, definition?: object, error?: string }[]} o.plugins  loaded plugins (error = could not load)
+ * @param {{ manifest: object, definition?: object, error?: string, source?: 'bundled' | 'installed', installed?: { from: string, kind: string, at: number } | null }[]} o.plugins
+ *   loaded plugins (error = could not load)
  * @param {object} o.deps  adapters: config {load, save}, secrets {get, set, has}, storage(id), broadcast(event, data),
  *   inbox(entry), push(msg), audit(entry), hermes {connected(), chat({title,text}), call(method, params, timeoutMs)},
- *   hash(string) → hex, token() → string, now() → ms, log(level, id, msg), timers?, dev?, hookTimeoutMs?, actionTimeoutMs?
+ *   hash(string) → hex, token() → string, now() → ms, log(level, id, msg), timers?, dev?, hookTimeoutMs?, actionTimeoutMs?,
+ *   reload?(id) → a freshly loaded plugin (POST /api/plugins/:id/reload; without it: stop + start)
  */
 export function createPluginCore({ plugins, deps }) {
   const timers = deps.timers || { setTimeout: (f, ms) => setTimeout(f, ms), clearTimeout: (t) => clearTimeout(t), setInterval: (f, ms) => setInterval(f, ms), clearInterval: (t) => clearInterval(t) };
@@ -102,7 +106,21 @@ export function createPluginCore({ plugins, deps }) {
   const actionMs = deps.actionTimeoutMs || 180_000;
   const reg = new Map(); // id -> entry
   const approvals = new Map(); // token -> { plugin, item, action, hash, expiresAt }
+  const logs = new Map(); // id -> [{ at, level, message }]
   let config = normalizeConfig(deps.config.load());
+
+  /** Kept for the plugin (last LOG_MAX lines) and passed on to the host's log. */
+  function remember(level, id, msg) {
+    const lv = ['info', 'warn', 'error'].includes(level) ? level : 'info';
+    const ring = logs.get(id) || [];
+    ring.push({ at: now(), level: lv, message: String(msg).slice(0, 4000) });
+    if (ring.length > LOG_MAX) ring.splice(0, ring.length - LOG_MAX);
+    logs.set(id, ring);
+  }
+  function log(level, id, msg) {
+    if (ID_RE.test(id || '')) remember(level, id, msg);
+    deps.log(level, id, msg);
+  }
 
   function normalizeConfig(c) {
     const out = { version: 1, plugins: {} };
@@ -115,10 +133,16 @@ export function createPluginCore({ plugins, deps }) {
   const entryOf = (id) => (config.plugins[id] ||= { enabled: false, granted: [], settings: {} });
   const save = () => deps.config.save(config);
 
+  function record(p) {
+    const id = p.manifest.id;
+    // The host has logged a load error already; the plugin's own log gets it too.
+    if (p.error) remember('error', id, `could not load: ${p.error}`);
+    return { id, manifest: p.manifest, def: p.definition || null, loadError: p.error || null, source: p.source === 'installed' ? 'installed' : 'bundled', installed: p.installed || null, running: false, state: 'off', message: null, timers: new Set(), ctx: null };
+  }
   for (const p of plugins) {
     const id = p.manifest?.id;
-    if (!ID_RE.test(id || '') || reg.has(id)) { deps.log('error', id || '?', 'skipped: invalid or duplicate id'); continue; }
-    reg.set(id, { id, manifest: p.manifest, def: p.definition || null, loadError: p.error || null, running: false, state: 'off', message: null, timers: new Set(), ctx: null });
+    if (!ID_RE.test(id || '') || reg.has(id)) { log('error', id || '?', 'skipped: invalid or duplicate id'); continue; }
+    reg.set(id, record(p));
   }
   const visible = (p) => !p.manifest.dev || deps.dev;
   const missingCaps = (p) => p.manifest.capabilities.filter((c) => !entryOf(p.id).granted.includes(c));
@@ -146,6 +170,8 @@ export function createPluginCore({ plugins, deps }) {
       settings: (p.manifest.settings || []).map((s) => ({ ...s })),
       values,
       requires: { hermesPlugins: [...(p.manifest.requires?.hermesPlugins || [])] },
+      source: p.source,
+      installed: p.installed ? { ...p.installed } : null,
     };
   }
 
@@ -164,10 +190,10 @@ export function createPluginCore({ plugins, deps }) {
     const need = (cap) => {
       if (!p.manifest.capabilities.includes(cap) || !entryOf(p.id).granted.includes(cap)) throw new PluginError(`capability ${cap} not granted to plugin ${p.id}`, 403);
     };
-    const log = (level) => (msg) => deps.log(level, p.id, String(msg));
+    const ctxLog = (level) => (msg) => log(level, p.id, String(msg));
     const guarded = (fn, what) => async () => {
       if (!p.running) return;
-      try { await fn(); } catch (err) { deps.log('error', p.id, `${what}: ${err?.message || err}`); }
+      try { await fn(); } catch (err) { log('error', p.id, `${what}: ${err?.message || err}`); }
     };
     const track = (t, clear) => { const h = { t, clear }; p.timers.add(h); return () => { clear(t); p.timers.delete(h); }; };
     let store = null;
@@ -220,7 +246,7 @@ export function createPluginCore({ plugins, deps }) {
       },
       every: (ms, fn) => track(timers.setInterval(guarded(fn, 'every'), Math.max(1000, ms)), timers.clearInterval),
       after: (ms, fn) => track(timers.setTimeout(guarded(fn, 'after'), Math.max(0, ms)), timers.clearTimeout),
-      log: Object.freeze({ info: log('info'), warn: log('warn'), error: log('error') }),
+      log: Object.freeze({ info: ctxLog('info'), warn: ctxLog('warn'), error: ctxLog('error') }),
     });
   }
 
@@ -238,7 +264,7 @@ export function createPluginCore({ plugins, deps }) {
       if (p.def.start) await withTimeout(p.def.start(p.ctx), hookMs, `${p.id}.start`, timers);
       if (p.state === 'starting') setState(p, 'ok');
     } catch (err) {
-      deps.log('error', p.id, `start failed: ${err?.message || err}`);
+      log('error', p.id, `start failed: ${err?.message || err}`);
       await stop(p);
       setState(p, 'error', `start failed: ${err?.message || err}`);
     }
@@ -249,7 +275,7 @@ export function createPluginCore({ plugins, deps }) {
     p.timers.clear();
     if (!p.running) return;
     p.running = false;
-    try { if (p.def?.stop) await withTimeout(p.def.stop(p.ctx), hookMs, `${p.id}.stop`, timers); } catch (err) { deps.log('warn', p.id, `stop failed: ${err?.message || err}`); }
+    try { if (p.def?.stop) await withTimeout(p.def.stop(p.ctx), hookMs, `${p.id}.stop`, timers); } catch (err) { log('warn', p.id, `stop failed: ${err?.message || err}`); }
     for (const [tok, a] of approvals) if (a.plugin === p.id) approvals.delete(tok);
   }
 
@@ -259,8 +285,8 @@ export function createPluginCore({ plugins, deps }) {
       return await withTimeout(fn(), ms, `${p.id}.${what}`, timers);
     } catch (err) {
       if (isClientError(err)) throw fail(err.message, err.status);
-      if (err?.status === 504) { deps.log('error', p.id, err.message); throw err; }
-      deps.log('error', p.id, `${what} failed: ${err?.stack || err?.message || err}`);
+      if (err?.status === 504) { log('error', p.id, err.message); throw err; }
+      log('error', p.id, `${what} failed: ${err?.stack || err?.message || err}`);
       throw fail(`Plugin ${p.id}: ${what} failed: ${err?.message || err}`, 502);
     }
   }
@@ -315,7 +341,7 @@ export function createPluginCore({ plugins, deps }) {
     const wasEnabled = e.enabled;
     if (typeof body.enabled === 'boolean') e.enabled = body.enabled;
     save();
-    deps.log('info', id, `settings updated by ${actor || 'unknown'}${typeof body.enabled === 'boolean' ? ` (enabled: ${body.enabled})` : ''}`);
+    log('info', id, `settings updated by ${actor || 'unknown'}${typeof body.enabled === 'boolean' ? ` (enabled: ${body.enabled})` : ''}`);
     if (!e.enabled) { await stop(p); setState(p, 'off'); }
     else if (!wasEnabled || !p.running) await start(p);
     else if (settingsChanged) {
@@ -373,7 +399,7 @@ export function createPluginCore({ plugins, deps }) {
   }
 
   function audit(p, { item, action, summary, actor, ok, error }) {
-    try { deps.audit({ plugin: p.id, pluginName: p.manifest.name, item, action, summary, actor, ok, error: error || null }); } catch (err) { deps.log('error', p.id, `audit failed: ${err.message}`); }
+    try { deps.audit({ plugin: p.id, pluginName: p.manifest.name, item, action, summary, actor, ok, error: error || null }); } catch (err) { log('error', p.id, `audit failed: ${err.message}`); }
   }
 
   async function action(id, item, name, body, actor, lang) {
@@ -447,6 +473,54 @@ export function createPluginCore({ plugins, deps }) {
     return { status: 200, body: out };
   }
 
+  // ---------- registry: install, update, remove, reload ----------
+  /** Registers a plugin; one with the same id is stopped and replaced (its config stays unless `fresh`). */
+  async function add(l, { fresh = false } = {}) {
+    const id = l?.manifest?.id;
+    if (!ID_RE.test(id || '')) throw fail('invalid plugin id');
+    const old = reg.get(id);
+    if (old) await stop(old);
+    if (fresh) { config.plugins[id] = { enabled: false, granted: [], settings: {} }; save(); }
+    const p = record(l);
+    reg.set(id, p);
+    if (visible(p)) await start(p);
+    broadcastList();
+    return info(p);
+  }
+
+  /** Stops and unregisters a plugin and drops its config entry (secrets and files are the host's). */
+  async function remove(id) {
+    const p = reg.get(id);
+    if (!p) return false;
+    await stop(p);
+    reg.delete(id);
+    logs.delete(id);
+    if (config.plugins[id]) { delete config.plugins[id]; save(); }
+    broadcastList();
+    return true;
+  }
+
+  async function reload(id, actor) {
+    const p = reg.get(id);
+    if (!p || !visible(p)) throw fail('plugin not found', 404);
+    await stop(p);
+    if (deps.reload) {
+      let l;
+      try { l = await deps.reload(id); } catch (err) { l = { manifest: p.manifest, error: err?.message || String(err) }; }
+      if (l) {
+        if (l.manifest?.id === id) p.manifest = l.manifest;
+        p.def = l.definition || null;
+        p.loadError = l.manifest?.id === id ? l.error || null : `reload returned plugin ${l.manifest?.id}`;
+        if (l.installed !== undefined) p.installed = l.installed || null;
+      }
+    }
+    log('info', id, `reloaded by ${actor || 'unknown'}`);
+    if (p.loadError) remember('error', id, `could not load: ${p.loadError}`);
+    await start(p);
+    broadcastList();
+    return info(p);
+  }
+
   // ---------- routes ----------
   const seg = (s) => {
     let v;
@@ -458,6 +532,8 @@ export function createPluginCore({ plugins, deps }) {
   /**
    * GET  /api/plugins                                     catalog
    * PUT  /api/plugins/:id                                 enable/disable, consent, settings, secrets
+   * GET  /api/plugins/:id/logs                            the plugin's last log lines
+   * POST /api/plugins/:id/reload                          stop, load again (host), start when enabled
    * GET  /api/plugins/:id/tabs/:tab[?v=<viewVersion>]     board view
    * POST /api/plugins/:id/tabs/:tab/actions/:action       tab action
    * GET  /api/plugins/:id/items/:item                     detail view
@@ -482,6 +558,13 @@ export function createPluginCore({ plugins, deps }) {
         if (method === 'GET') { const p = reg.get(id); if (!p || !visible(p)) throw fail('plugin not found', 404); return { status: 200, body: info(p) }; }
         if (method === 'PUT') return { status: 200, body: await update(id, body, actor) };
       }
+      if ((m = path.match(/^\/api\/plugins\/([^/]+)\/logs$/)) && method === 'GET') {
+        const id = seg(m[1]);
+        const p = reg.get(id);
+        if (!p || !visible(p)) throw fail('plugin not found', 404);
+        return { status: 200, body: { logs: (logs.get(id) || []).map((e) => ({ ...e })) } };
+      }
+      if ((m = path.match(/^\/api\/plugins\/([^/]+)\/reload$/)) && method === 'POST') return { status: 200, body: await reload(seg(m[1]), actor) };
       if ((m = path.match(/^\/api\/plugins\/([^/]+)\/tabs\/([^/]+)$/)) && method === 'GET') return { status: 200, body: await board(seg(m[1]), seg(m[2]), lang) };
       if ((m = path.match(/^\/api\/plugins\/([^/]+)\/tabs\/([^/]+)\/actions\/([^/]+)$/)) && method === 'POST') return await tabAction(seg(m[1]), seg(m[2]), seg(m[3]), body, actor, lang);
       if ((m = path.match(/^\/api\/plugins\/([^/]+)\/items\/([^/]+)$/)) && method === 'GET') return { status: 200, body: await detail(seg(m[1]), seg(m[2]), lang) };
@@ -504,5 +587,12 @@ export function createPluginCore({ plugins, deps }) {
     async stopAll() { for (const p of reg.values()) await stop(p); },
     /** For tests and the demo: the live entry of a plugin. */
     get: (id) => reg.get(id) || null,
+    /** The catalog entry of one plugin, also a hidden one (null when unknown). */
+    info: (id) => (reg.has(id) ? info(reg.get(id)) : null),
+    add,
+    remove,
+    reload: (id, actor) => reload(id, actor),
+    /** A line in the plugin's log (and the host's): install, update, remove. */
+    log,
   };
 }
