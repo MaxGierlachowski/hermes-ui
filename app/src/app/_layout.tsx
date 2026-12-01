@@ -76,7 +76,8 @@ export default function RootLayout() {
                 <Stack.Screen name="scan" options={{ presentation: 'fullScreenModal', animation: 'fade_from_bottom' }} />
                 <Stack.Screen name="new" options={{ presentation: 'modal', animation: 'fade_from_bottom' }} />
                 <Stack.Screen name="thread/[id]" />
-                <Stack.Screen name="settings" />
+                <Stack.Screen name="settings/index" />
+                <Stack.Screen name="settings/plugins/[id]" />
                 <Stack.Screen name="search" options={{ animation: 'fade' }} />
                 <Stack.Screen name="paseo/[id]" />
                 <Stack.Screen name="plugin/[id]/[item]" />

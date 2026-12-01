@@ -163,8 +163,11 @@ export function useSplitResize(ref: RefObject<unknown>, onResize: (dx: number) =
   }, [ref])
 }
 
-/** Window-wide key handler; `typing` is true while a text field has the focus. */
-export function useKeydown(fn: (e: { key: string; meta: boolean; shift: boolean; alt: boolean; typing: boolean; preventDefault(): void }) => boolean | void) {
+/**
+ * Window-wide key handler; `typing` is true while a text field has the focus. `prevented`: an earlier
+ * handler took the key (a dialog closed on Esc and, with it, its layer: the screen behind must not close too).
+ */
+export function useKeydown(fn: (e: { key: string; meta: boolean; shift: boolean; alt: boolean; typing: boolean; prevented: boolean; preventDefault(): void }) => boolean | void) {
   const latest = useRef(fn)
   latest.current = fn
   useEffect(() => {
@@ -172,10 +175,47 @@ export function useKeydown(fn: (e: { key: string; meta: boolean; shift: boolean;
       if (e.isComposing) return
       const t = e.target as HTMLElement | null
       const typing = !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)
-      latest.current({ key: e.key, meta: e.metaKey || e.ctrlKey, shift: e.shiftKey, alt: e.altKey, typing, preventDefault: () => e.preventDefault() })
+      latest.current({ key: e.key, meta: e.metaKey || e.ctrlKey, shift: e.shiftKey, alt: e.altKey, typing, prevented: e.defaultPrevented, preventDefault: () => e.preventDefault() })
     }
     // Capture phase: RN-web's TextInput stops the propagation of some keys (Escape) in the field.
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
   }, [])
+}
+
+/** Files dropped onto an element (the plugin install dialog). `active` while a file is dragged over it. */
+export function useFileDrop(ref: RefObject<unknown>, onFile: (f: File) => void): boolean {
+  const [active, setActive] = useState(false)
+  const latest = useRef(onFile)
+  latest.current = onFile
+  useEffect(() => {
+    const node = ref.current as HTMLElement | null
+    if (!node) return
+    const over = (e: DragEvent) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); setActive(true) } }
+    const leave = (e: DragEvent) => { if (!node.contains(e.relatedTarget as Node | null)) setActive(false) }
+    const drop = (e: DragEvent) => {
+      setActive(false)
+      const f = e.dataTransfer?.files?.[0]
+      if (!f) return
+      e.preventDefault()
+      latest.current(f)
+    }
+    node.addEventListener('dragover', over)
+    node.addEventListener('dragleave', leave)
+    node.addEventListener('drop', drop)
+    return () => { node.removeEventListener('dragover', over); node.removeEventListener('dragleave', leave); node.removeEventListener('drop', drop) }
+  }, [ref])
+  return active
+}
+
+/** A file dialog for one file (web and desktop). */
+export function pickFile(accept: string): Promise<File | null> {
+  return new Promise((resolve) => {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = accept
+    input.onchange = () => resolve(input.files?.[0] ?? null)
+    input.addEventListener('cancel', () => resolve(null))
+    input.click()
+  })
 }

@@ -3,7 +3,6 @@
 // Waiting for consent, failed to start or switched off elsewhere: says so, with the way to Settings.
 import { useState } from 'react'
 import { ActivityIndicator, View } from 'react-native'
-import { router } from 'expo-router'
 import { AlertTriangle, Puzzle, RefreshCw } from 'lucide-react-native'
 import { parsePluginTab, type BoardView, type ButtonDef } from '@shared/plugins'
 import { Text } from '@/components/ui/text'
@@ -12,7 +11,7 @@ import { Icon } from '@/components/ui/icon'
 import { GenericBoard } from './GenericBoard'
 import { ConfirmDialog, NoticeBox } from './PluginDetail'
 import { boardPath, movePluginItem, runPluginAction, usePluginView } from '@/lib/plugins'
-import { showPluginItem, useNav, type Layout } from '@/lib/nav'
+import { showPluginItem, showPluginSettings, useNav, type Layout } from '@/lib/nav'
 import { setTab, useStore, type Tab } from '@/lib/store'
 import { relTime, t } from '@/lib/i18n'
 
@@ -82,14 +81,14 @@ export function PluginTab({ tabId, layout }: { tabId: Tab; layout: Layout }) {
   if (info.state === 'consent') {
     return (
       <Empty icon={Puzzle} title={t('{name} braucht deine Zustimmung', { name: info.name })} text={t('Die neue Version möchte mehr dürfen. Bestätige das in den Einstellungen unter Plugins.')}>
-        <Button onPress={() => router.push(`/plugins/${info.id}`)}><Text>{t('Einstellungen öffnen')}</Text></Button>
+        <Button onPress={() => showPluginSettings(info.id)}><Text>{t('Einstellungen öffnen')}</Text></Button>
       </Empty>
     )
   }
   if (info.state === 'error') {
     return (
       <Empty icon={AlertTriangle} title={t('{name} läuft nicht', { name: info.name })} text={info.message}>
-        <Button variant="outline" onPress={() => router.push(`/plugins/${info.id}`)}><Text>{t('Einstellungen öffnen')}</Text></Button>
+        <Button variant="outline" onPress={() => showPluginSettings(info.id)}><Text>{t('Einstellungen öffnen')}</Text></Button>
       </Empty>
     )
   }

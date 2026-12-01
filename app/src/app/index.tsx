@@ -19,7 +19,7 @@ import { badgeCount, bootstrap, exitDemo, loadSessions, prefetchThread, setPrefs
 import { useTabs, type TabDef } from '@/lib/tabs'
 import { PluginTab } from '@/components/plugins/PluginTab'
 import { groupSessions } from '@/lib/board'
-import { layoutFor, showNewChat, showSearch, showThread } from '@/lib/nav'
+import { layoutFor, showNewChat, showSearch, showSettings, showThread } from '@/lib/nav'
 import { DesktopHome } from '@/components/desktop/DesktopHome'
 import { BoardColumns } from '@/components/desktop/BoardColumns'
 import { cn } from '@/lib/utils'
@@ -40,10 +40,10 @@ function Header() {
       <View className="flex-1 flex-row items-center gap-2 pl-2">
         {/* The web UI's brand: logo tile + name; the inbox and plugin tabs show their own title. */}
         {tab !== 'board'
-          ? <Text className="text-[17px] font-semibold" numberOfLines={1}>{tab === 'inbox' ? 'Inbox' : tabs.find((x) => x.id === tab)?.label || 'Plugin'}</Text>
+          ? <Text className="text-title font-semibold" numberOfLines={1}>{tab === 'inbox' ? 'Inbox' : tabs.find((x) => x.id === tab)?.label || 'Plugin'}</Text>
           : <>
             <View className="h-7 w-7 items-center justify-center rounded-lg bg-primary"><Text className="text-dense font-bold text-primary-foreground">H</Text></View>
-            <Text className="text-[17px] font-semibold tracking-tight">Hermes UI</Text>
+            <Text className="text-title font-semibold tracking-tight">Hermes UI</Text>
           </>}
         <View className={cn('h-2 w-2 rounded-full', live && gateway ? 'bg-success' : live ? 'bg-warning' : 'bg-neutral')} accessibilityLabel={live ? 'live' : 'offline'} />
         {demo && (
@@ -54,7 +54,7 @@ function Header() {
         )}
       </View>
       <Button variant="ghost" size="icon" onPress={showSearch} accessibilityLabel={t('Suche')}><Icon as={Search} /></Button>
-      <Button variant="ghost" size="icon" onPress={() => router.push('/settings')} accessibilityLabel={t('Einstellungen')}><Icon as={Settings} /></Button>
+      <Button variant="ghost" size="icon" onPress={() => showSettings()} accessibilityLabel={t('Einstellungen')} testID="header-settings"><Icon as={Settings} /></Button>
     </View>
   )
 }
