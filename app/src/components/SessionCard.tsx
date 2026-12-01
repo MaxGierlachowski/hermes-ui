@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils'
 import { relTime, t } from '@/lib/i18n'
 import { isWebDesktop as D } from '@/lib/web-input'
 import { agentIcon } from '@/lib/agents'
+import { LimitBadge } from './LimitIndicator'
 
 // Desktop: the web UI's card density (13 px title, 12 px text, 11 px meta); phones: a size up for touch.
 const ICON = D ? 12 : 13
@@ -45,6 +46,8 @@ export const SessionCard = memo(function SessionCard({ s, onPress, onLongPress }
             {pending.kind === 'approval' ? pending.description || pending.command : pending.question}
           </Text>
         </View>
+      ) : s.limit ? (
+        <LimitBadge limit={s.limit} dense={D} />
       ) : s.activity ? (
         <Text className={cn('text-muted-foreground', D ? 'text-xs leading-4' : 'text-dense', s.running && 'text-foreground/80')} numberOfLines={2}>{s.activity.replace(/^💬\s*/, '')}</Text>
       ) : null}

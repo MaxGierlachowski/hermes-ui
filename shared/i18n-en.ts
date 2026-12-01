@@ -1,6 +1,28 @@
 // English translations of the UI strings. The German source strings are the keys (used by web and mobile).
 
 export const EN: Record<string, string> = {
+  // Usage limit (components/LimitIndicator.tsx)
+  'morgen {time}': 'tomorrow {time}',
+  '{d} Tagen': '{d} days',
+  '{time} (in {left})': '{time} (in {left})',
+  ' auf {account}': ' on {account}',
+  'Limit · wechselt zu {target}': 'Limit · switching to {target}',
+  'Limit · wird gewechselt': 'Limit · switching account',
+  'Limit erreicht, wechselt zu {target}': 'Limit reached, switching to {target}',
+  'Limit erreicht, wird gewechselt': 'Limit reached, switching account',
+  '„{agent}“ ist{account} ins Nutzungslimit gelaufen. Ein anderer Account ist frei, die Arbeit geht dort weiter. Bis dahin bleibt die Karte in Doing, du musst nichts tun.': '"{agent}" hit the usage limit{account}. Another account is free and the work continues there. Until then the card stays in Doing; nothing to do for you.',
+  'Wechsel': 'Switching',
+  'Alle im Limit · {when}': 'All limited · {when}',
+  'Alle im Limit · gleich frei': 'All limited · free any moment',
+  'Alle Accounts im Limit': 'All accounts limited',
+  'Hermes im Limit, wieder frei um {when}': 'Hermes is limited, free again at {when}',
+  'Hermes im Limit, gleich wieder frei': 'Hermes is limited, free again any moment',
+  'Hermes im Limit': 'Hermes is limited',
+  'Alle Accounts im Limit, übernimmt um {when}': 'All accounts limited, takes over at {when}',
+  'Alle Accounts im Limit, übernimmt gleich': 'All accounts limited, takes over any moment',
+  'Alle Modell-Zugänge von Hermes sind im Nutzungslimit. Sobald einer wieder frei ist, kannst du hier weiterschreiben.': "All of Hermes' model credentials hit their usage limit. As soon as one is free again you can continue here.",
+  '„{agent}“ ist{account} ins Nutzungslimit gelaufen und gerade ist kein anderer Account frei. Sobald der nächste frei wird, übernimmt er. Bis dahin bleibt die Karte in Doing, du musst nichts tun.': '"{agent}" hit the usage limit{account} and no other account is free right now. The next account to become free takes over. Until then the card stays in Doing; nothing to do for you.',
+  'Limit': 'Limit',
   'Suche': 'Search',
   'Chats und Inhalte durchsuchen oder Befehl ausführen': 'Search chats and their content or run a command',
   'Chats, Inhalte oder Befehle suchen …': 'Search chats, content or commands …',

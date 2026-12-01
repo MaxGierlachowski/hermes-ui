@@ -5,6 +5,19 @@ All notable changes. The backend + web UI and the app share one repository; app 
 
 ## Unreleased – universal spike
 
+### Usage limits: cards stay in Doing, with when the next account takes over
+- **An agent that hit its account's session/usage limit no longer drops its card to Waiting.** The card
+  stays in Doing and shows either *switching* ("Limit · switching to <account>", info tone) when another
+  account is free, or *waiting* ("All limited · 15:00 (in 2 h 10 min)", warning tone, live countdown)
+  when every account is limited. Same indicator above the composer (what happened, which account, what
+  happens next and when) and minimal in the chat header (tooltip with details). DE/EN, phone and desktop.
+- Detection from the agent's `lastError` (else the end of its timeline), reset times parsed with IANA
+  zones and dates; the account pool from paseo-multi-account (`paseo-claude-accounts list --usage`).
+  Ends when a successor (`predecessor` label) exists, after 15 min without one, or at reset + 10 min.
+  Hermes' own turns ending on a provider limit (`error_surface`) show *waiting* too.
+- New settings `HERMES_UI_ACCOUNTS_CMD`, `HERMES_UI_LIMIT_SWITCH_MINUTES`, `HERMES_UI_LIMIT_GRACE_MINUTES`.
+  **Backend changed.** See [features.md, Usage limits](docs/features.md#usage-limits).
+
 ### One responsive layout for every tab
 - Board, Inbox, Skills & MCPs and plugin tabs share one layout (`app/src/components/ui/page.tsx`): they lay
   out for the width the tab area has (the chat pane next to it takes some), *compact* < 720, *medium*
