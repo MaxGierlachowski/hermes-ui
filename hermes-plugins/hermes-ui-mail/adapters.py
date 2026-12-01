@@ -31,7 +31,7 @@ PRESETS: dict[str, dict[str, Any]] = {
     # search_threads / get_thread / create_draft (+ send_message): a thread-based API.
     "threads": {
         "kind": "threads",
-        "list_threads": {"tools": ["search_threads", "list_threads"], "args": {"query": "{query}", "max_results": "{limit}"},
+        "list_threads": {"tools": ["search_threads", "list_threads"], "args": {"query": "{query}", "max_results": "{limit}", "page_token": "{page_token}"},
                          "items": ["threads", "results", "items", "data"]},
         "get_thread": {"tools": ["get_thread", "read_thread"], "args": {"thread_id": "{thread_id}"},
                        "messages": ["messages", "thread.messages", "items"]},
@@ -98,7 +98,21 @@ ARG_ALIASES: list[set[str]] = [
     {"reply_to_message_id", "in_reply_to", "reply_to", "reply_to_id"},
     {"query", "q", "search", "filter"},
     {"folder", "mailbox", "label"},
+    {"page_token", "cursor", "next_page_token", "page_cursor"},
 ]
+
+# Where a list result says there is another page.
+NEXT_PAGE = ["nextPageToken", "next_page_token", "nextCursor", "next_cursor", "next_page", "cursor"]
+
+
+def next_page(data: Any) -> Optional[str]:
+    """The token for the next page of a list result, if it names one."""
+    if isinstance(data, dict):
+        for key in NEXT_PAGE:
+            v = data.get(key)
+            if isinstance(v, (str, int)) and str(v):
+                return str(v)
+    return None
 
 
 def _snake(name: str) -> str:

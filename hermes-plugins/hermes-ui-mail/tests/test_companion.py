@@ -397,5 +397,34 @@ class SchemaArgsTest(unittest.TestCase):
         self.assertFalse(svc.detect({"server": "mail"})["send"])  # no send tool: drafts only
 
 
+class PagingTest(unittest.TestCase):
+    """Large list results: Hermes cuts them (truncated), so the companion pages and halves the page size."""
+
+    def test_halves_on_truncation_and_follows_next_page(self):
+        calls = []
+        all_threads = [{"id": f"t{i}", "subject": f"S{i}", "from": "a@example.com", "date": ISO(60 * i)} for i in range(1, 31)]
+
+        def server(tool, args):
+            calls.append(dict(args))
+            size = args.get("pageSize", 20)
+            if size > 8:  # too large for Hermes' cap
+                return {"ok": True, "result": "{\"threads\": [ ... [truncated]", "truncated": True}
+            start = int(args.get("pageToken") or 0)
+            page = all_threads[start:start + size]
+            nxt = start + size
+            return {"ok": True, "result": {"threads": page, **({"nextPageToken": str(nxt)} if nxt < len(all_threads) else {})}}
+
+        schema = {"type": "object", "properties": {"query": {}, "pageSize": {}, "pageToken": {}}}
+        ctx = FakeCtx({"mail": server}, ["mail"])
+        svc = MailService(call_mcp=lambda s, t, a, timeout: ctx.call_mcp(s, t, a, timeout=timeout), llm=lambda: ctx.llm, read_config=lambda: {},
+                          tool_names=lambda server: ["search_threads", "get_thread", "create_draft"], tool_schema=lambda server, tool: schema)
+        out = svc.list_threads({"server": "mail", "limit": 20, "days": 7})
+        self.assertTrue(out["ok"], out)
+        self.assertEqual([t["id"] for t in out["threads"]], [f"t{i}" for i in range(1, 21)])
+        self.assertEqual(calls[0]["pageSize"], 15)
+        self.assertTrue(all(c["pageSize"] <= 8 for c in calls[2:]))
+        self.assertIn("pageToken", calls[-1])
+
+
 if __name__ == "__main__":
     unittest.main()
