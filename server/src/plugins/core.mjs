@@ -385,9 +385,9 @@ export function createPluginCore({ plugins, deps }) {
     if (body?.approval) {
       const tok = String(body.approval);
       ap = approvals.get(tok);
-      if (!ap || ap.plugin !== p.id || ap.item !== item || ap.action !== name) throw fail('approval is not valid for this action', 403);
+      if (!ap || ap.plugin !== p.id || ap.item !== item || ap.action !== name) throw fail('approval is not valid for this action', 409);
       approvals.delete(tok); // one try per approval, also when it fails below
-      if (ap.expiresAt <= now()) throw fail('approval expired, confirm again', 403);
+      if (ap.expiresAt <= now()) throw fail('approval expired, confirm again', 409);
     }
     const prepared = await call(p, `action ${name} (prepare)`, () => a.prepare(p.ctx, { item, input, actor, lang }), actionMs);
     if (!prepared || typeof prepared.summary !== 'string') throw fail(`Plugin ${p.id}: prepare() returned no summary`, 502);
@@ -453,6 +453,11 @@ export function createPluginCore({ plugins, deps }) {
    * GET  /api/plugins/:id/items/:item                     detail view
    * POST /api/plugins/:id/items/:item/move                { to }
    * POST /api/plugins/:id/items/:item/actions/:action     { input, approval? }
+   * @param {string} method
+   * @param {string} path
+   * @param {any} body
+   * @param {{ actor?: string | null, query?: URLSearchParams | null }} [opts]
+   * @returns {Promise<{ status: number, body: any }>}
    */
   async function handle(method, path, body, { actor = null, query = null } = {}) {
     try {
@@ -474,7 +479,10 @@ export function createPluginCore({ plugins, deps }) {
       if ((m = path.match(/^\/api\/plugins\/([^/]+)\/items\/([^/]+)\/actions\/([^/]+)$/)) && method === 'POST') return await action(seg(m[1]), seg(m[2]), seg(m[3]), body, actor, lang);
       return { status: 404, body: { error: 'not found' } };
     } catch (err) {
-      const status = err.status && err.status >= 400 && err.status < 600 ? err.status : 500;
+      let status = err.status && err.status >= 400 && err.status < 600 ? err.status : 500;
+      // Clients treat 401/403 as "this device is not authorized" (and drop to pairing): a refusal by a
+      // plugin or the approval check (capability not granted, approval invalid or expired) is a 409.
+      if (status === 401 || status === 403) status = 409;
       return { status, body: { error: err.message, ...(err.extra || {}) } };
     }
   }

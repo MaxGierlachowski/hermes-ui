@@ -6,8 +6,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import type { InboxItem, PushSettings } from '@shared/types'
 import { api } from './connection'
 
-export type AutomationPush = Pick<PushSettings, 'automations' | 'automationErrors' | 'notify'>
-export const DEFAULT_AUTOMATION_PUSH: AutomationPush = { automations: true, automationErrors: true, notify: true }
+export type AutomationPush = Pick<PushSettings, 'automations' | 'automationErrors' | 'notify' | 'plugins'>
+export const DEFAULT_AUTOMATION_PUSH: AutomationPush = { automations: true, automationErrors: true, notify: true, plugins: true }
 
 const KEY = 'hk_push'
 const ENDPOINT_KEY = 'hk_push_endpoint'
@@ -41,7 +41,7 @@ export function rememberPushEndpoint(e: string | null | undefined) {
 export function pushCategory(item: Pick<InboxItem, 'kind' | 'source' | 'status'>): keyof AutomationPush | null {
   if (item.kind !== 'automation') return null
   if (item.status === 'error') return 'automationErrors'
-  return item.source === 'notify' ? 'notify' : 'automations'
+  return item.source === 'notify' ? 'notify' : item.source === 'plugin' ? 'plugins' : 'automations'
 }
 export const wantsNotification = (item: Pick<InboxItem, 'kind' | 'source' | 'status'>) => {
   const c = pushCategory(item)

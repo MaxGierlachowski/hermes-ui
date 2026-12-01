@@ -115,7 +115,7 @@ describe('plugin host over HTTP', () => {
   test('a capability the plugin did not ask for is refused', async () => {
     await enable();
     const r = await req('POST', '/api/plugins/example/items/item-1/actions/notify', {});
-    assert.equal(r.status, 403);
+    assert.equal(r.status, 409); // never 403: clients read that as "device not authorized"
     assert.match(r.json.error, /capability push not granted/);
   });
 
@@ -152,20 +152,20 @@ describe('plugin host over HTTP', () => {
     assert.ok(first.json.approval.expiresAt > Date.now());
     assert.ok(!(await board()).cards.find((c) => c.id === 'item-3').badges.some((b) => b.label === 'Published'));
     // A wrong token.
-    assert.equal((await req('POST', url, { input, approval: 'not-a-token' })).status, 403);
+    assert.equal((await req('POST', url, { input, approval: 'not-a-token' })).status, 409);
     // A token for another item.
-    assert.equal((await req('POST', '/api/plugins/example/items/item-1/actions/publish', { input, approval: first.json.approval.token })).status, 403);
+    assert.equal((await req('POST', '/api/plugins/example/items/item-1/actions/publish', { input, approval: first.json.approval.token })).status, 409);
     // Different content than approved: refused, and the token is used up.
     const changed = await req('POST', url, { input: { draft: { ...input.draft, body: 'Other text' } }, approval: first.json.approval.token });
     assert.equal(changed.status, 409);
-    assert.equal((await req('POST', url, { input, approval: first.json.approval.token })).status, 403);
+    assert.equal((await req('POST', url, { input, approval: first.json.approval.token })).status, 409);
     // The right one runs once.
     const third = await req('POST', url, { input });
     const ok = await req('POST', url, { input, approval: third.json.approval.token });
     assert.equal(ok.status, 200);
     assert.equal(ok.json.ok, true);
     assert.equal((await board()).cards.find((c) => c.id === 'item-3').column, 'done');
-    assert.equal((await req('POST', url, { input, approval: third.json.approval.token })).status, 403);
+    assert.equal((await req('POST', url, { input, approval: third.json.approval.token })).status, 409);
     // The audit entry in the inbox.
     const inbox = (await req('GET', '/api/inbox')).json;
     const entry = inbox.items.find((x) => x.source === 'plugin' && x.plugin === 'example' && /Publish "Hello"/.test(x.title));
@@ -192,7 +192,7 @@ describe('plugin host over HTTP', () => {
     await req('PUT', '/api/plugins/example', { settings: { allowPublish: false } });
     const d = (await req('GET', '/api/plugins/example/items/item-1')).json;
     assert.ok(!d.sections.find((s) => s.type === 'buttons').buttons.some((b) => b.action === 'publish'));
-    assert.equal((await req('POST', '/api/plugins/example/items/item-1/actions/publish', {})).status, 403);
+    assert.equal((await req('POST', '/api/plugins/example/items/item-1/actions/publish', {})).status, 409);
     await req('PUT', '/api/plugins/example', { settings: { allowPublish: true } });
   });
 
@@ -360,7 +360,7 @@ describe('plugin core with in-memory adapters', () => {
     assert.equal(a.body.needsApproval, true);
     t += 5 * 60 * 1000 + 1;
     const r = await c.handle('POST', url, { approval: a.body.approval.token });
-    assert.equal(r.status, 403);
+    assert.equal(r.status, 409);
     assert.match(r.body.error, /expired/);
   });
 

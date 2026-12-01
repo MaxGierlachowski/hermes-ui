@@ -41,3 +41,15 @@ test('the route of an entry matches the backend and parses back', () => {
   assert.equal(targetUrl({ id: 'done:s1:4', kind: 'done', sessionId: 's1' }), '#/board/s1')
   assert.equal(targetUrl({ id: 'perm:x', kind: 'permission', sessionId: null }), '#/inbox')
 })
+
+test('plugin routes: a plugin tab and one of its items', () => {
+  assert.deepEqual(parseTarget('#/plugin:mails'), { tab: 'plugin:mails', sessionId: null, itemId: null, pluginItem: null })
+  assert.deepEqual(parseTarget('#/plugin:mails/thread%2F42'), { tab: 'plugin:mails', sessionId: null, itemId: null, pluginItem: 'thread/42' })
+  assert.deepEqual(parseTarget('#/plugin:tools.second/x'), { tab: 'plugin:tools.second', sessionId: null, itemId: null, pluginItem: 'x' })
+  // Malformed plugin ids are no route.
+  assert.equal(parseTarget('#/plugin:Bad!'), null)
+  assert.equal(parseTarget('#/plugin:'), null)
+  // An inbox entry of a plugin that names an item opens that item; without one it is an inbox entry.
+  assert.equal(targetUrl({ id: 'plugin:mails:1', kind: 'automation', sessionId: null, source: 'plugin', plugin: 'mails', pluginItem: 't/1' }), '#/plugin:mails/t%2F1')
+  assert.equal(targetUrl({ id: 'plugin:mails:1', kind: 'automation', sessionId: null, source: 'plugin', plugin: 'mails' }), '#/inbox/item/plugin%3Amails%3A1')
+})

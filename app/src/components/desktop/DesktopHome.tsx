@@ -1,11 +1,12 @@
 // The wide layout (desktop app, browser window, large tablet): header with the window's drag region,
 // the board as four columns, the chat in a resizable split pane next to it, search as the ⌘K palette
-// and "new chat" as a dialog. Keyboard: ⌘K / ⌘N / ⌘1–4 / ↑↓←→ / Enter / Esc / ⌘, (see KEYS below).
+// and "new chat" as a dialog. Keyboard: ⌘K / ⌘N / ⌘1–4 / ⌘5–9 / ↑↓←→ / Enter / Esc / ⌘, (see KEYS below).
+// Plugin tabs (ADR 0015) sit next to Board and Inbox; a plugin item opens in the same pane as a chat.
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react'
 import { Pressable, View, useWindowDimensions } from 'react-native'
 import { router } from 'expo-router'
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import { Inbox as InboxIcon, LayoutGrid, Plus, Search, Settings, X } from 'lucide-react-native'
+import { Plus, Search, Settings, X } from 'lucide-react-native'
 import { COLUMNS } from '@shared/types'
 import { Text } from '@/components/ui/text'
 import { Button } from '@/components/ui/button'
@@ -21,9 +22,12 @@ import { MenuHost } from '@/components/MenuHost'
 import { ThreadPane } from '@/components/thread/ThreadPane'
 import { PaseoPane } from '@/components/paseo/PaseoPane'
 import { BoardColumns, cardMenu } from './BoardColumns'
-import { badgeCount, createChat, exitDemo, setTab, toast, useStore } from '@/lib/store'
+import { badgeCount, createChat, exitDemo, setTab, toast, useStore, type Tab as TabId } from '@/lib/store'
+import { useTabs, type TabDef } from '@/lib/tabs'
+import { PluginTab } from '@/components/plugins/PluginTab'
+import { PluginDetail } from '@/components/plugins/PluginDetail'
 import { groupSessions } from '@/lib/board'
-import { closeThread, hasLayer, setOverlay, setPane, showNewChat, showSearch, showThread, useNav } from '@/lib/nav'
+import { closePluginItem, closeThread, hasLayer, setOverlay, setPane, showNewChat, showSearch, showThread, useNav } from '@/lib/nav'
 import { useKeydown, useSplitResize } from '@/lib/web-input'
 import { isDesktop, isMac, onShellAction } from '@/lib/desktop'
 import { cn } from '@/lib/utils'
@@ -43,8 +47,9 @@ function Header() {
   const tab = useStore((s) => s.tab)
   const demo = useStore((s) => s.demo)
   const badge = useStore((s) => badgeCount(s))
-  const Tab = ({ id, icon, label }: { id: 'board' | 'inbox'; icon: typeof LayoutGrid; label: string }) => (
-    <Pressable onPress={() => setTab(id)} className={cn('h-7 flex-row items-center gap-1.5 rounded-md border border-transparent px-2.5 web:transition-colors', tab === id ? 'bg-background dark:border-input dark:bg-input/30' : 'web:hover:bg-background/50')} style={tab === id ? shadow('sm') : undefined} accessibilityRole="tab" accessibilityState={{ selected: tab === id }}>
+  const tabs = useTabs()
+  const Tab = ({ id, icon, label, plugin }: TabDef & { n: number }) => (
+    <Pressable onPress={() => setTab(id)} {...(plugin ? ({ dataSet: { tip: label } } as object) : {})} className={cn('h-7 flex-row items-center gap-1.5 rounded-md border border-transparent px-2.5 web:transition-colors', tab === id ? 'bg-background dark:border-input dark:bg-input/30' : 'web:hover:bg-background/50')} style={tab === id ? shadow('sm') : undefined} accessibilityRole="tab" accessibilityState={{ selected: tab === id }}>
       <Icon as={icon} size={14} tone={tab === id ? 'foreground' : 'muted-foreground'} />
       <Text className={cn('text-[13px] font-medium', tab !== id && 'text-muted-foreground')}>{label}</Text>
       {id === 'inbox' && badge > 0 && <View className="h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1"><Text className="text-[10px] font-semibold tabular-nums text-primary-foreground">{badge > 99 ? '99+' : badge}</Text></View>}
@@ -64,8 +69,7 @@ function Header() {
         )}
       </View>
       <View className="flex-row items-center gap-0.5 rounded-lg bg-muted p-0.5">
-        <Tab id="board" icon={LayoutGrid} label="Board" />
-        <Tab id="inbox" icon={InboxIcon} label="Inbox" />
+        {tabs.map((x, i) => <Tab key={x.id} {...x} n={i} />)}
       </View>
       <Pressable onPress={showSearch} className="ml-2 h-8 w-64 flex-row items-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 web:transition-colors web:hover:bg-muted" accessibilityLabel={t('Suche')} {...({ dataSet: { tip: 'off' } } as object)}>
         <Icon as={Search} size={14} tone="muted-foreground" />
@@ -129,7 +133,7 @@ function Overlay() {
             onCommand={(id) => {
               setOverlay(null)
               if (id === 'new-chat') showNewChat()
-              else if (id === 'board' || id === 'inbox') setTab(id)
+              else if (id === 'board' || id === 'inbox' || id.startsWith('plugin:')) setTab(id as TabId)
               else if (id === 'settings') router.push('/settings')
             }}
           />
@@ -164,6 +168,12 @@ export function DesktopHome() {
   const [sel, setSel] = useState<{ col: number; idx: number } | null>(null)
   const [inboxSeen, setInboxSeen] = useState(tab === 'inbox')
   useEffect(() => { if (tab === 'inbox') setInboxSeen(true) }, [tab])
+  // Plugin tabs mount on their first visit and stay mounted, like the inbox.
+  const tabs = useTabs()
+  const [seen, setSeen] = useState<TabId[]>([])
+  useEffect(() => { if (tab.startsWith('plugin:') && !seen.includes(tab)) setSeen((s) => [...s, tab]) }, [tab])
+  const pluginTabIds = tabs.filter((x) => x.plugin).map((x) => x.id)
+  const pluginPane = pane.kind === 'plugin' ? pane : null
 
   // Split view: thread width in px, remembered; the board keeps at least 520 px.
   const [split, setSplit] = useState(Math.round(width * 0.42))
@@ -178,14 +188,14 @@ export function DesktopHome() {
   const act = (id: string) => {
     if (id === 'search') showSearch()
     else if (id === 'new-chat') showNewChat()
-    else if (id === 'board' || id === 'inbox') setTab(id)
+    else if (id === 'board' || id === 'inbox' || id.startsWith('plugin:')) setTab(id as TabId)
     else if (id === 'settings') router.push('/settings')
-    else if (id === 'close') { if (overlay) setOverlay(null); else if (openId) closeThread() }
+    else if (id === 'close') { if (overlay) setOverlay(null); else if (pluginPane) closePluginItem(); else if (openId) closeThread() }
     else if (id.startsWith('column-')) { setTab('board'); move(Number(id.slice(7)) - 1, 0) }
   }
-  useEffect(() => onShellAction(act), [overlay, openId, lists])
+  useEffect(() => onShellAction(act), [overlay, openId, lists, pluginPane])
 
-  // KEYS: ⌘K or / search · ⌘N or n new chat · ⌘B / ⌘I board / inbox · ⌘1–4 a column · ↑ ↓ ← → move
+  // KEYS: ⌘K or / search · ⌘N or n new chat · ⌘B / ⌘I board / inbox · ⌘1–4 a column · ⌘5–9 the plugin tabs · ↑ ↓ ← → move
   // in the board · Enter open · Esc close the dialog, then the chat · ⌘, settings.
   useKeydown((e) => {
     if (hasLayer()) return // a lightbox, sheet or menu is open: Esc and the keys are its own
@@ -194,8 +204,9 @@ export function DesktopHome() {
     if (e.meta && e.key === ',') { e.preventDefault(); act('settings'); return }
     if (e.meta && (e.key === 'b' || e.key === 'i')) { e.preventDefault(); setTab(e.key === 'b' ? 'board' : 'inbox'); return }
     if (e.meta && /^[1-4]$/.test(e.key)) { e.preventDefault(); act(`column-${e.key}`); return }
+    if (e.meta && /^[5-9]$/.test(e.key) && pluginTabIds[Number(e.key) - 5]) { e.preventDefault(); setTab(pluginTabIds[Number(e.key) - 5]); return }
     if (e.key === 'Escape') {
-      if (overlay) { e.preventDefault(); setOverlay(null) } else if (openId && !e.typing) { e.preventDefault(); closeThread() } else if (sel && !e.typing) setSel(null)
+      if (overlay) { e.preventDefault(); setOverlay(null) } else if (pluginPane && !e.typing) { e.preventDefault(); closePluginItem() } else if (openId && !e.typing) { e.preventDefault(); closeThread() } else if (sel && !e.typing) setSel(null)
       return
     }
     if (e.typing || overlay || e.meta) return
@@ -222,14 +233,17 @@ export function DesktopHome() {
           {/* The inbox stays mounted after its first visit: switching back is instant and keeps its scroll position. */}
           <View className="flex-1" style={tab === 'board' ? undefined : HIDDEN}><BoardColumns lists={lists} visible={4} selection={sel} openId={openId} /></View>
           {inboxSeen && <View className="mx-auto w-full max-w-[760px] flex-1" style={tab === 'inbox' ? undefined : HIDDEN}><Inbox /></View>}
+          {seen.map((id) => <View key={id} className="flex-1" style={tab === id ? undefined : HIDDEN}><PluginTab tabId={id} layout="desktop" /></View>)}
         </View>
-        {openId && (
+        {(openId || pluginPane) && (
           <>
             <SplitHandle onResize={(dx) => setSplit((w) => Math.max(380, Math.min(w, width - 520)) - dx)} onEnd={() => setSplit((w) => { AsyncStorage.setItem(SPLIT_KEY, String(Math.round(w))); return w })} />
             <View style={{ width: threadWidth }} className="min-w-0">
-              {pane.kind === 'paseo'
+              {pluginPane
+                ? <PluginDetail key={`${pluginPane.plugin}:${pluginPane.item}`} plugin={pluginPane.plugin} item={pluginPane.item} embedded />
+                : pane.kind === 'paseo' && openId
                 ? <PaseoPane key={`${openId}:${pane.agent ?? ''}`} id={openId} agent={pane.agent} embedded onBack={() => setPane({ kind: 'thread' })} />
-                : <ThreadPane key={openId} sessionId={openId} embedded />}
+                : openId ? <ThreadPane key={openId} sessionId={openId} embedded /> : null}
             </View>
           </>
         )}
