@@ -6,6 +6,8 @@ const deviceLocale = (() => { try { return Intl.DateTimeFormat().resolvedOptions
 export const lang: Lang = deviceLocale.toLowerCase().startsWith('de') ? 'de' : 'en'
 
 export function t(key: string, vars: Record<string, string | number> = {}) {
+  // A missing key (e.g. a lookup for a value the app does not know yet) must not take the screen down.
+  if (typeof key !== 'string') return ''
   const s = lang === 'de' ? key : (EN[key] ?? key)
   return s.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? ''))
 }

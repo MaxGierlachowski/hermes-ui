@@ -23,6 +23,7 @@ import { Composer } from '@/components/Composer'
 import { MenuHost } from '@/components/MenuHost'
 import { ThreadPane } from '@/components/thread/ThreadPane'
 import { PaseoPane } from '@/components/paseo/PaseoPane'
+import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { BoardColumns, cardMenu } from './BoardColumns'
 import { badgeCount, createChat, exitDemo, setTab, toast, useStore, type Tab as TabId } from '@/lib/store'
 import { useTabs, type TabDef } from '@/lib/tabs'
@@ -237,11 +238,14 @@ export function DesktopHome() {
           <>
             <SplitHandle onResize={(dx) => setSplit((w) => Math.max(380, Math.min(w, width - 520)) - dx)} onEnd={() => setSplit((w) => { AsyncStorage.setItem(SPLIT_KEY, String(Math.round(w))); return w })} />
             <View style={{ width: threadWidth }} className="min-w-0">
-              {pluginPane
-                ? <PluginDetail key={`${pluginPane.plugin}:${pluginPane.item}`} plugin={pluginPane.plugin} item={pluginPane.item} embedded />
-                : pane.kind === 'paseo' && openId
-                ? <PaseoPane key={`${openId}:${pane.agent ?? ''}`} id={openId} agent={pane.agent} embedded onBack={() => setPane({ kind: 'thread' })} />
-                : openId ? <ThreadPane key={openId} sessionId={openId} embedded /> : null}
+              {/* A render error in the pane stays in the pane: the board stays usable (it used to take the whole window down). */}
+              <ErrorBoundary resetKey={pluginPane ? `plugin:${pluginPane.plugin}:${pluginPane.item}` : `${pane.kind}:${openId}:${pane.kind === 'paseo' ? pane.agent ?? '' : ''}`} onClose={() => (pluginPane ? closePluginItem() : closeThread())}>
+                {pluginPane
+                  ? <PluginDetail key={`${pluginPane.plugin}:${pluginPane.item}`} plugin={pluginPane.plugin} item={pluginPane.item} embedded />
+                  : pane.kind === 'paseo' && openId
+                  ? <PaseoPane key={`${openId}:${pane.agent ?? ''}`} id={openId} agent={pane.agent} embedded onBack={() => setPane({ kind: 'thread' })} />
+                  : openId ? <ThreadPane key={openId} sessionId={openId} embedded /> : null}
+              </ErrorBoundary>
             </View>
           </>
         )}

@@ -1,7 +1,7 @@
 import '../global.css'
 import { useEffect } from 'react'
 import { LogBox, View } from 'react-native'
-import { Stack, router, DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router'
+import { Stack, router, DarkTheme, DefaultTheme, ThemeProvider, type ErrorBoundaryProps } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
 import * as SplashScreen from 'expo-splash-screen'
 import * as SystemUI from 'expo-system-ui'
@@ -16,6 +16,7 @@ import { startKeepAlivePolicy } from '@/lib/keepalive'
 import { THEME } from '@/lib/theme'
 import { applyTheme } from '@/lib/theme-mode'
 import { Toast } from '@/components/Toast'
+import { ErrorView } from '@/components/ErrorBoundary'
 
 SplashScreen.preventAutoHideAsync()
 
@@ -33,6 +34,11 @@ async function demoTour() {
 }
 // Dev builds only: library deprecation warnings would cover the composer and tab bar.
 if (__DEV__) LogBox.ignoreAllLogs(true)
+
+/** A render error in a screen shows a message with a retry instead of an empty window (expo-router route boundary). */
+export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  return <ErrorView error={error} onRetry={retry} />
+}
 
 const navTheme = (dark: boolean) => {
   const c = THEME[dark ? 'dark' : 'light']

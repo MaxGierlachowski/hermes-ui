@@ -5,6 +5,12 @@ All notable changes. The backend + web UI and the app share one repository; app 
 
 ## Unreleased – universal spike
 
+### Fixes
+- **Agents button no longer greys out the app** (desktop): the agents list threw on an agent linked
+  `via: "transcript"` (the usual case: the chat started it), and the render error unmounted the whole app.
+  The list now ignores links it has no note for, `t()` tolerates a missing key, and render errors stay in
+  the split pane (message + retry) or the screen (route error boundary) instead of taking the window down.
+
 ### One design system: Skills & MCPs on the app's tokens and primitives
 - The Skills & MCPs tab now looks like the rest of the app: cards on the board's card shell with its status
   dot and type, target chips as the board's chips (`ui/badge`), notices, dialogs, side sheet, empty states
