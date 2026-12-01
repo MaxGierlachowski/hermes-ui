@@ -14,7 +14,7 @@ import { t } from '@/lib/i18n'
 import { MediaImage } from '@/components/common/Media'
 
 const REL_LABEL = { created: t('gestartet'), steers: t('gesteuert'), watches: t('beobachtet') } as const
-const VIA_LABEL = { label: t('per Label verknüpft'), manual: t('von Hand angehängt'), successor: null } as const
+const VIA_LABEL: Record<NonNullable<PaseoAgent['via']>, string | null> = { label: t('per Label verknüpft'), manual: t('von Hand angehängt'), successor: null, transcript: null }
 type Candidate = { id: string; title: string | null; state: PaseoAgent['state']; account: string | null; cwd: string | null }
 
 /**

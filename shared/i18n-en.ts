@@ -623,4 +623,5 @@ export const EN: Record<string, string> = {
   'startet': 'starting',
   'Einrichtung nötig': 'needs setup',
   'Meldungen eingeschalteter Plugins (ohne Inhalt)': 'Notices of switched-on plugins (without content)',
+  'Das konnte nicht angezeigt werden.': 'This could not be shown.',
 }

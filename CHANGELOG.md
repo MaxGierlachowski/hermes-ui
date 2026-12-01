@@ -5,6 +5,12 @@ All notable changes. The backend + web UI and the app share one repository; app 
 
 ## Unreleased – universal spike
 
+### Fixes
+- **Agents button no longer greys out the app** (desktop): the agents list threw on an agent linked
+  `via: "transcript"` (the usual case: the chat started it), and the render error unmounted the whole app.
+  The list now ignores links it has no note for, `t()` tolerates a missing key, and render errors stay in
+  the split pane (message + retry) or the screen (route error boundary) instead of taking the window down.
+
 ### Mails plugin
 - **Mails** tab (`server/plugins/mails/`): one card per mail thread on the board's own columns *New, Doing,
   Waiting, Done* (same meaning as the board; the finer status *Vorschlag, Überarbeitet, Entwurf angelegt,

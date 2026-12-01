@@ -28,7 +28,8 @@ export type AgentProvider = 'paseo' | 'hermes'
 export type AgentMatch = 'id' | 'goal' | 'order' | 'prompt' | 'time' | null
 // How a Paseo agent is tied to the chat besides its transcript (server/src/agent-links.mjs): a label naming the
 // session, the successor of a linked agent (labels.predecessor), or attached by hand. Absent = transcript.
-export type AgentVia = 'label' | 'successor' | 'manual'
+/** How an agent is tied to a chat; `transcript` (the chat's own calls) only in the agents list, not on the chips. */
+export type AgentVia = 'transcript' | 'label' | 'successor' | 'manual'
 export type PaseoChip = { id: string; title: string | null; state: AgentState; status: string; rel: 'created' | 'steers' | 'watches'; account: string | null; kind: string | null; archived: boolean; pendingCount: number; createdAt?: string | null; updatedAt?: string | null; provider?: AgentProvider; match?: AgentMatch; via?: AgentVia; successorOf?: string | null; predecessorTitle?: string | null }
 export type PaseoAgent = PaseoChip & {
   known: boolean

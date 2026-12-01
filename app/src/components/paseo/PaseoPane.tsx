@@ -16,7 +16,8 @@ import { relTime, t } from '@/lib/i18n'
 import { agentIcon, agentKindLabel, agentMatchNote } from '@/lib/agents'
 
 const REL: Record<string, string> = { created: 'gestartet', steers: 'gesteuert', watches: 'beobachtet' }
-const VIA = { label: 'per Label verknüpft', manual: 'von Hand angehängt' } as const
+// Only these links get a note; `transcript` (the chat started the agent itself) and `successor` need none.
+const VIA: Partial<Record<string, string>> = { label: 'per Label verknüpft', manual: 'von Hand angehängt' }
 
 function AgentRow({ a, onPress }: { a: PaseoAgent; onPress: () => void }) {
   const st = AGENT_STATE[a.state] || AGENT_STATE.unknown
@@ -27,12 +28,12 @@ function AgentRow({ a, onPress }: { a: PaseoAgent; onPress: () => void }) {
         <Text className="text-[15px] font-medium" numberOfLines={1}>{a.title || a.id.slice(0, 8)}</Text>
         <View className="flex-row items-center gap-1.5">
           <View className={cn('h-1.5 w-1.5 rounded-full', st.dot)} />
-          <Text className={cn('text-xs text-muted-foreground', st.text)} numberOfLines={1}>{agentKindLabel(a)} · {st.label} · {t(REL[a.rel] || a.rel)}{a.provider !== 'hermes' && a.account ? ` · ${a.account}` : ''}{a.updatedAt ? ` · ${relTime(Date.parse(a.updatedAt) / 1000)}` : ''}</Text>
+          <Text className={cn('text-xs text-muted-foreground', st.text)} numberOfLines={1}>{agentKindLabel(a)} · {st.label} · {t(REL[a.rel] || a.rel || '')}{a.provider !== 'hermes' && a.account ? ` · ${a.account}` : ''}{a.updatedAt ? ` · ${relTime(Date.parse(a.updatedAt) / 1000)}` : ''}</Text>
         </View>
         {!!a.goal && <Text className="text-xs text-muted-foreground" numberOfLines={2}>{t('Ziel')}: {a.goal}</Text>}
         {!!agentMatchNote(a.match) && <Text className="text-[11px] italic text-muted-foreground">{agentMatchNote(a.match)}</Text>}
         {!!a.successorOf && <Text className="text-[11px] text-muted-foreground" numberOfLines={1}>{t('Nachfolger von {title}', { title: a.predecessorTitle || a.successorOf.slice(0, 8) })}</Text>}
-        {!!a.via && a.via !== 'successor' && <Text className="text-[11px] italic text-muted-foreground">{t(VIA[a.via])}</Text>}
+        {!!a.via && !!VIA[a.via] && <Text className="text-[11px] italic text-muted-foreground">{t(VIA[a.via]!)}</Text>}
       </View>
       <Icon as={ChevronRight} size={16} tone="muted-foreground" />
     </Pressable>

@@ -96,9 +96,10 @@ function build(): Data {
   ])
 
   const agents: PaseoAgent[] = [
-    { ...chip('demo-agent-fix', 'Fix Astro build', 'running'), known: true, goal: L('Fix the landing page build', 'Landingpage-Build reparieren'), cwd: '~/projects/landing', model: 'claude', deepLink: null },
-    { ...chip('demo-agent-lh', 'Lighthouse check', 'finished'), known: true, cwd: '~/projects/landing', deepLink: null },
-    { ...chip('demo-agent-smoke', 'Staging smoke test', 'running'), known: true, cwd: '~/projects/landing', deepLink: null },
+    // The agents list carries `via` like the backend's (transcript = the chat started it).
+    { ...chip('demo-agent-fix', 'Fix Astro build', 'running'), via: 'transcript', known: true, goal: L('Fix the landing page build', 'Landingpage-Build reparieren'), cwd: '~/projects/landing', model: 'claude', deepLink: null },
+    { ...chip('demo-agent-lh', 'Lighthouse check', 'finished'), via: 'manual', known: true, cwd: '~/projects/landing', deepLink: null },
+    { ...chip('demo-agent-smoke', 'Staging smoke test', 'running'), via: 'transcript', known: true, cwd: '~/projects/landing', deepLink: null },
   ]
   const timelines = new Map<string, PaseoItem[]>()
   timelines.set('demo-agent-fix', [
