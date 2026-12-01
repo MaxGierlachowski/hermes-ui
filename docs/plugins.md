@@ -87,7 +87,7 @@ Granted all together when the user switches the plugin on; nothing else is avail
 | `storage` | `ctx.storage.get/set/delete/list` | JSON values in `<data>/plugins/<id>/<key>.json` (0600, at most 5 MB each) |
 | `inbox` | `ctx.inbox.add({ title, text, body, level, item, key })` | Inbox entries (source `plugin`, grouped by the plugin's name; `item` makes "Open" jump to it; `key` makes it idempotent) |
 | `push` | `ctx.push.notify({ title, body, item })` | A notification under the device switch "Plugins". Put no content in it ("3 new mails"), see [security.md](security.md#push-payloads) |
-| `hermes.chat` | `ctx.hermes.chat({ title, text })` → `{ sessionId }` | Start a visible Hermes chat (it appears on the board) |
+| `hermes.chat` | `ctx.hermes.chat({ title, text })` → `{ sessionId }` | Create a prefilled Hermes chat in *New Task* (a draft): it runs only when the user sends it, so text built from outside content never reaches an agent with tools unseen. An action that returns `{ chat: { sessionId } }` opens it in the client |
 | `hermes.rpc:<companion>` | `ctx.hermes.rpc(companion, method, params, { timeoutMs })` | Call `plugin.<companion>.<method>` on the Hermes gateway (a companion Hermes plugin's `ctx.register_rpc`) |
 
 Always available: `ctx.id`, `ctx.manifest`, `ctx.settings()` (values with defaults, no secrets),

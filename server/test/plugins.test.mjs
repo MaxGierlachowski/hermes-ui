@@ -13,7 +13,7 @@ import { lintPluginSource, loadBundledPlugins, BUNDLED_DIR } from '../src/plugin
 
 const TOKEN = 'test-board-token-0123456789';
 const auth = { Authorization: `Bearer ${TOKEN}` };
-const CAPS = ['storage', 'inbox'];
+const CAPS = ['storage', 'inbox', 'hermes.chat'];
 
 describe('plugin host over HTTP', () => {
   let srv;
@@ -58,7 +58,7 @@ describe('plugin host over HTTP', () => {
     assert.deepEqual(r.json.needsConsent, CAPS);
     const partial = await req('PUT', '/api/plugins/example', { enabled: true, consent: ['storage'] });
     assert.equal(partial.status, 409);
-    assert.deepEqual(partial.json.needsConsent, ['inbox']);
+    assert.deepEqual(partial.json.needsConsent, ['inbox', 'hermes.chat']);
     const ok = await enable();
     assert.equal(ok.status, 200);
     assert.equal(ok.json.enabled, true);
@@ -110,6 +110,17 @@ describe('plugin host over HTTP', () => {
     assert.deepEqual(d.sections.map((s) => s.type), ['markdown', 'facts', 'checklist', 'draft', 'feedback', 'buttons', 'future-section']);
     assert.equal(d.sections[0].title, 'Notizen');
     assert.equal((await req('GET', '/api/plugins/example/items/nope')).status, 404);
+  });
+
+  test('"open as chat" creates a draft chat in New Task that nothing has run yet', async () => {
+    await enable();
+    const r = await req('POST', '/api/plugins/example/items/item-1/actions/chat', {});
+    assert.equal(r.status, 200);
+    assert.match(r.json.chat.sessionId, /^draft:/);
+    const s = (await req('GET', `/api/sessions/${encodeURIComponent(r.json.chat.sessionId)}`)).json;
+    assert.equal(s.session.column, 'new');
+    assert.equal(s.session.draft, true);
+    assert.match(s.messages[0].text, /About "Water the plants"/);
   });
 
   test('a capability the plugin did not ask for is refused', async () => {

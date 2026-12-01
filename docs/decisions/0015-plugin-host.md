@@ -42,7 +42,8 @@ What others do (research before this record):
    `<data>/plugins/secrets.json` (0600) or `HERMES_UI_PLUGIN_<ID>_<KEY>`, write-only: no API response
    contains them. Switching on shows the requested capabilities and needs consent; a newer version that
    asks for more waits for consent again (state `consent`). No install from a URL in v1.
-5. **Capabilities, default deny:** `storage`, `inbox`, `push`, `hermes.chat` (start a visible chat),
+5. **Capabilities, default deny:** `storage`, `inbox`, `push`, `hermes.chat` (create a prefilled chat in
+   New Task that runs only when the user sends it),
    `hermes.rpc:<companion>` (call `plugin.<companion>.*` on the gateway). No raw network, file system or
    environment.
 6. **Side effects need a human.** Every action has an `effect`: `none`, `internal` or `external`.

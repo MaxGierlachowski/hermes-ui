@@ -273,17 +273,16 @@ export class DemoBackend implements Backend {
     })
   }
 
-  /** A chat started by a plugin ("open as chat"): like POST /api/sessions. */
+  /** A chat a plugin prefilled ("open as chat"): a draft in New Task, like POST /api/sessions with draft. */
   private startChat(title: string | undefined, text: string) {
     const id = `demo-new-${this.nextId++}`
     const session: Session = {
-      ...[...this.data.sessions.values()][0], id, title: title || text.slice(0, 60), source: 'kanban', column: 'doing', autoColumn: 'doing',
-      running: true, draft: false, activity: '', initialPrompt: text, createdAt: now(), updatedAt: now(), messageCount: 1, pending: [], paseo: [], override: false,
+      ...[...this.data.sessions.values()][0], id, title: title || text.slice(0, 60), source: 'kanban', column: 'new', autoColumn: 'new',
+      running: false, draft: true, activity: '', initialPrompt: text, createdAt: now(), updatedAt: now(), messageCount: 1, pending: [], paseo: [], override: false,
     }
     this.data.sessions.set(id, session)
     this.data.messages.set(id, [{ id: this.nextId++, role: 'user', ts: now(), text }])
     this.emit('session', session)
-    this.play(id)
     return id
   }
 

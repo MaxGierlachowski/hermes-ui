@@ -812,6 +812,20 @@ async function startSession({ title, text, images = [], audio = null, test = fal
   return id;
 }
 
+// A chat that is only created (New Task): it starts when the user sends it. Also what plugins get
+// (ctx.hermes.chat), so text built from outside content reaches an agent only after the user saw it.
+function createDraft({ title = '', text = '', test = false, images = [], audio = null }) {
+  const id = `draft:${crypto.randomUUID()}`;
+  const d = { id, title, text, test, createdAt: Date.now() / 1000, images: [], audio: null };
+  for (const img of images) d.images.push({ type: img.type, name: img.name, url: board.saveMedia(id, img) });
+  if (audio) d.audio = { type: audio.type, name: 'voice', url: board.saveMedia(id, { ...audio, name: 'voice' }) };
+  board.data.drafts[id] = d;
+  board.save();
+  const card = draftCard(d);
+  broadcast('session', card);
+  return card;
+}
+
 async function startDraft(draftId) {
   const d = board.data.drafts[draftId];
   if (!d) throw new Error('draft not found');
@@ -924,7 +938,7 @@ if (automations) {
 // Plugins (src/plugins/, ADR 0015): bundled first-party plugins, switched on in Settings → Plugins.
 const plugins = await createPluginHost({
   cfg, broadcast, inbox, notify, gateway,
-  startSession: ({ title, text }) => startSession({ title, text }),
+  createDraft: ({ title, text }) => createDraft({ title: title || '', text }).id,
 });
 
 function recordRequest(sid, pr) {
@@ -1385,17 +1399,7 @@ const server = http.createServer(async (req, res) => {
 
     if (p === '/api/sessions' && req.method === 'POST') {
       const body = await readJson(req);
-      if (body.draft) {
-        const id = `draft:${crypto.randomUUID()}`;
-        const d = { id, title: body.title || '', text: body.text || '', test: !!body.test, createdAt: Date.now() / 1000, images: [], audio: null };
-        for (const img of body.images || []) d.images.push({ type: img.type, name: img.name, url: board.saveMedia(id, img) });
-        if (body.audio) d.audio = { type: body.audio.type, name: 'voice', url: board.saveMedia(id, { ...body.audio, name: 'voice' }) };
-        board.data.drafts[id] = d;
-        board.save();
-        const card = draftCard(d);
-        broadcast('session', card);
-        return send(res, 200, { session: card });
-      }
+      if (body.draft) return send(res, 200, { session: createDraft({ title: body.title || '', text: body.text || '', test: !!body.test, images: body.images || [], audio: body.audio || null }) });
       const id = await startSession(body);
       return send(res, 200, { session: cardById(id) });
     }

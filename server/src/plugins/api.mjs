@@ -22,7 +22,7 @@
 //   });
 //
 // ctx (capability-gated, see docs/plugins.md): id, settings(), secret(key), storage, inbox, push,
-// hermes.{connected, chat, rpc}, emit(type, ids), status(state, message), every(ms, fn), after(ms, fn), log.
+// hermes.{connected, chat (a draft chat the user starts), rpc}, emit(type, ids), status(state, message), every(ms, fn), after(ms, fn), log.
 
 export const VIEW_VERSION = 1;
 export const PLUGIN_API_VERSION = 1;

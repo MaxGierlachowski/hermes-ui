@@ -6,7 +6,7 @@
   "description": "A tiny plugin without external I/O: a three-column board kept in its own storage. Shows every view section and the approval flow; doubles as the test fixture of the plugin host.",
   "icon": "puzzle",
   "dev": true,
-  "capabilities": ["storage", "inbox"],
+  "capabilities": ["storage", "inbox", "hermes.chat"],
   "tabs": [{ "id": "example", "label": "Example", "view": "board" }],
   "settings": [
     { "key": "greeting", "type": "string", "label": "Greeting", "description": "Shown on every card's detail.", "default": "Hello" },

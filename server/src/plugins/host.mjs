@@ -82,9 +82,9 @@ const envKey = (id, key) => `HERMES_UI_PLUGIN_${id}_${key}`.toUpperCase().replac
  * @param {{ add(entry: object): object | null }} o.inbox
  * @param {(ev: object) => void} o.notify  push (server.mjs notify())
  * @param {{ connected: boolean, call(method: string, params: object, timeoutMs?: number): Promise<unknown> }} o.gateway
- * @param {(o: { title?: string, text: string }) => Promise<string>} o.startSession  a visible Hermes chat
+ * @param {(o: { title?: string, text: string }) => string} o.createDraft  a Hermes chat in New Task that starts when the user sends it
  */
-export async function createPluginHost({ cfg, broadcast, inbox, notify, gateway, startSession, log: logFn }) {
+export async function createPluginHost({ cfg, broadcast, inbox, notify, gateway, createDraft, log: logFn }) {
   const log = logFn || ((level, id, msg) => (level === 'error' ? console.error : level === 'warn' ? console.warn : console.log)(`plugin ${id}: ${msg}`));
   const off = {
     async http(req, res, { path: p, send }) {
@@ -143,7 +143,7 @@ export async function createPluginHost({ cfg, broadcast, inbox, notify, gateway,
       }),
       hermes: {
         connected: () => !!gateway.connected,
-        chat: async ({ title, text }) => ({ sessionId: await startSession({ title, text }) }),
+        chat: async ({ title, text }) => ({ sessionId: createDraft({ title, text }) }),
         call: (method, params, timeoutMs) => gateway.call(method, params, timeoutMs),
       },
       hash: (s) => crypto.createHash('sha256').update(s).digest('hex'),

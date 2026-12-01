@@ -4,8 +4,8 @@
 import { definePlugin, boardView, detailView, PluginError } from '../../src/plugins/api.mjs';
 
 const TEXT = {
-  en: { todo: 'To do', doing: 'Doing', done: 'Done', reset: 'Reset', notes: 'Notes', noNotes: 'No notes yet.', facts: 'Facts', column: 'Column', revision: 'Revision', draft: 'Text to publish', feedback: 'Note', addNote: 'Add note', markDone: 'Mark done', publish: 'Publish', published: 'Published', crash: 'Crash (test)', notify: 'Push (not granted)', inbox: 'Inbox entry', publishOff: 'Publishing is switched off in the settings.' },
-  de: { todo: 'Offen', doing: 'In Arbeit', done: 'Fertig', reset: 'Zurücksetzen', notes: 'Notizen', noNotes: 'Noch keine Notizen.', facts: 'Fakten', column: 'Spalte', revision: 'Revision', draft: 'Text zum Veröffentlichen', feedback: 'Notiz', addNote: 'Notiz hinzufügen', markDone: 'Erledigt', publish: 'Veröffentlichen', published: 'Veröffentlicht', crash: 'Absturz (Test)', notify: 'Push (nicht erlaubt)', inbox: 'Inbox-Eintrag', publishOff: 'Veröffentlichen ist in den Einstellungen aus.' },
+  en: { todo: 'To do', doing: 'Doing', done: 'Done', reset: 'Reset', notes: 'Notes', noNotes: 'No notes yet.', facts: 'Facts', column: 'Column', revision: 'Revision', draft: 'Text to publish', feedback: 'Note', addNote: 'Add note', markDone: 'Mark done', publish: 'Publish', published: 'Published', crash: 'Crash (test)', notify: 'Push (not granted)', inbox: 'Inbox entry', chat: 'Open as chat', publishOff: 'Publishing is switched off in the settings.' },
+  de: { todo: 'Offen', doing: 'In Arbeit', done: 'Fertig', reset: 'Zurücksetzen', notes: 'Notizen', noNotes: 'Noch keine Notizen.', facts: 'Fakten', column: 'Spalte', revision: 'Revision', draft: 'Text zum Veröffentlichen', feedback: 'Notiz', addNote: 'Notiz hinzufügen', markDone: 'Erledigt', publish: 'Veröffentlichen', published: 'Veröffentlicht', crash: 'Absturz (Test)', notify: 'Push (nicht erlaubt)', inbox: 'Inbox-Eintrag', chat: 'Als Chat öffnen', publishOff: 'Veröffentlichen ist in den Einstellungen aus.' },
 };
 const tx = (lang) => TEXT[lang] || TEXT.en;
 const COLUMNS = ['todo', 'doing', 'done'];
@@ -78,6 +78,7 @@ export default definePlugin({
         { type: 'buttons', buttons: [
           ...(allow ? [{ action: 'publish', label: t.publish, style: 'primary', effect: 'external', disabled: it.published }] : []),
           { action: 'inbox', label: t.inbox, style: 'secondary', effect: 'internal' },
+          { action: 'chat', label: t.chat, style: 'ghost', effect: 'internal' },
         ] },
         ...(allow ? [] : [{ type: 'status', state: 'info', text: t.publishOff }]),
         { type: 'future-section', text: 'An unknown section type: clients show a placeholder.' },
@@ -114,6 +115,8 @@ export default definePlugin({
         return { message: 'Published' };
       },
     },
+    // A prefilled chat in New Task: Hermes runs it only when the user sends it.
+    chat: { effect: 'internal', async run(ctx, { item }) { const it = await find(ctx, item); return { chat: await ctx.hermes.chat({ title: it.title, text: `About "${it.title}":\n\n${it.notes.join('\n')}` }) }; } },
     inbox: { effect: 'internal', async run(ctx, { item }) { const it = await find(ctx, item); await ctx.inbox.add({ title: `Example: ${it.title}`, text: 'An entry from the example plugin.', item }); } },
     // Test hooks: a crash must stay the plugin's, a capability it did not ask for is refused.
     crash: { effect: 'internal', async run() { throw new Error('boom'); } },

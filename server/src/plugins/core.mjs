@@ -198,6 +198,7 @@ export function createPluginCore({ plugins, deps }) {
       }),
       hermes: Object.freeze({
         connected: () => !!deps.hermes.connected(),
+        // A chat in New Task, prefilled; it starts only when the user sends it (no agent run on outside content).
         chat: async ({ title, text }) => {
           need('hermes.chat');
           if (typeof text !== 'string' || !text.trim()) throw new PluginError('hermes.chat: text is required');
