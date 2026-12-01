@@ -25,6 +25,17 @@ def _tool_names(server: str) -> list[str]:
     return list(registry.get_tool_names_for_toolset(f"mcp-{server}"))
 
 
+def _tool_schema(server: str, tool: str):
+    """The input schema Hermes registered for ``tool`` of ``server`` (``parameters`` of the tool definition)."""
+    from tools.registry import registry
+    for name in registry.get_tool_names_for_toolset(f"mcp-{server}"):
+        if name == tool or name.endswith("_" + tool):
+            schema = registry.get_schema(name) or {}
+            params = schema.get("parameters") if isinstance(schema, dict) else None
+            return params if isinstance(params, dict) else None
+    return None
+
+
 def _handler(fn):
     def handle(params: Any, *, session_id: Any = None, **_kwargs: Any) -> dict:
         return fn(params if isinstance(params, dict) else {})
@@ -39,6 +50,7 @@ def register(ctx: Any) -> None:
         read_config=_read_config,
         plugin_id=getattr(ctx, "plugin_id", None) or "hermes-ui-mail",
         tool_names=_tool_names,
+        tool_schema=_tool_schema,
     )
     for name in METHODS:
         ctx.register_rpc(name, _handler(getattr(service, name)))

@@ -35,8 +35,10 @@ PRESETS: dict[str, dict[str, Any]] = {
                          "items": ["threads", "results", "items", "data"]},
         "get_thread": {"tools": ["get_thread", "read_thread"], "args": {"thread_id": "{thread_id}"},
                        "messages": ["messages", "thread.messages", "items"]},
-        "create_draft": {"tools": ["create_draft"], "args": {"to": "{to_list}", "cc": "{cc_list}", "subject": "{subject}", "body": "{body}", "thread_id": "{thread_id}"}},
-        "send": {"tools": ["send_message", "send_email", "send"], "args": {"to": "{to_list}", "cc": "{cc_list}", "subject": "{subject}", "body": "{body}", "thread_id": "{thread_id}"}},
+        "create_draft": {"tools": ["create_draft"], "args": {"to": "{to_list}", "cc": "{cc_list}", "subject": "{subject}", "body": "{body}", "thread_id": "{thread_id}",
+                                                              "reply_to_message_id": "{reply_to_message_id}"}},
+        "send": {"tools": ["send_message", "send_email", "send"], "args": {"to": "{to_list}", "cc": "{cc_list}", "subject": "{subject}", "body": "{body}", "thread_id": "{thread_id}",
+                                                                          "reply_to_message_id": "{reply_to_message_id}"}},
     },
     # list_messages / get_message / save_draft (+ send_message): a message-based API (IMAP-like);
     # threads are formed from the messages' thread ids, else from their subjects.
@@ -84,6 +86,44 @@ def fill(template: Any, values: dict[str, Any]) -> Any:
             return values.get(whole.group(1))
         return _PLACEHOLDER.sub(lambda m: "" if values.get(m.group(1)) is None else str(values.get(m.group(1))), template)
     return template
+
+
+# Argument names differ between servers (snake_case vs camelCase, ``limit`` vs ``pageSize``). When Hermes
+# knows the tool's input schema, preset arguments are renamed to the name the schema has and dropped if it
+# has none, so a strict server does not reject the call. Without a schema the template is sent as it is.
+ARG_ALIASES: list[set[str]] = [
+    {"max_results", "limit", "page_size", "max", "max_count", "count", "top"},
+    {"thread_id", "conversation_id"},
+    {"message_id"},
+    {"reply_to_message_id", "in_reply_to", "reply_to", "reply_to_id"},
+    {"query", "q", "search", "filter"},
+    {"folder", "mailbox", "label"},
+]
+
+
+def _snake(name: str) -> str:
+    return re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
+
+
+def fit_args(args: dict, schema: Optional[dict]) -> dict:
+    """``args`` renamed to the properties of a JSON input schema (exact name, then snake/camel form, then a
+    known synonym) and without arguments the schema does not have. No schema → unchanged."""
+    props = (schema or {}).get("properties") if isinstance(schema, dict) else None
+    if not isinstance(props, dict) or not props:
+        return args
+    by_snake = {_snake(p): p for p in props}
+    out: dict[str, Any] = {}
+    for key, value in args.items():
+        if key in props:
+            out[key] = value
+            continue
+        target = by_snake.get(_snake(key))
+        if target is None:
+            group = next((g for g in ARG_ALIASES if _snake(key) in g), set())
+            target = next((by_snake[s] for s in group if s in by_snake), None)
+        if target is not None and target not in out:
+            out[target] = value
+    return out
 
 
 def at_path(data: Any, path: str) -> Any:
@@ -229,14 +269,14 @@ FIELDS = {
     "thread_id": ["thread_id", "threadId", "conversation_id", "conversationId"],
     "subject": ["subject", "Subject", "title"],
     "from": ["from", "From", "sender", "from_address", "author"],
-    "to": ["to", "To", "recipients", "to_addresses"],
-    "cc": ["cc", "Cc", "cc_addresses"],
+    "to": ["to", "To", "recipients", "to_addresses", "toRecipients", "to_recipients"],
+    "cc": ["cc", "Cc", "cc_addresses", "ccRecipients", "cc_recipients"],
     "date": ["date", "Date", "internal_date", "internalDate", "timestamp", "received_at", "receivedAt", "sent_at", "last_message_date", "lastMessageDate", "updated_at"],
     "unread": ["unread", "is_unread", "isUnread"],
     "labels": ["labels", "label_ids", "labelIds", "folders", "flags"],
     "snippet": ["snippet", "preview", "summary", "body_preview", "bodyPreview"],
-    "text": ["text", "body_text", "bodyText", "plain", "text_body", "body", "content", "snippet"],
-    "html": ["html", "body_html", "bodyHtml", "html_body"],
+    "text": ["text", "body_text", "bodyText", "plaintextBody", "plaintext_body", "plain", "text_body", "body", "content", "snippet"],
+    "html": ["html", "body_html", "bodyHtml", "html_body", "htmlBody"],
     "message_count": ["message_count", "messageCount", "messages_count"],
     "last_message_id": ["last_message_id", "lastMessageId", "history_id", "historyId"],
 }

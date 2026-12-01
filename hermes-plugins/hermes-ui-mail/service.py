@@ -36,12 +36,14 @@ def _str(v: Any, n: int) -> str:
 
 class MailService:
     def __init__(self, *, call_mcp: Callable[..., Any], llm: Callable[[], Any], read_config: Callable[[], dict],
-                 plugin_id: str = "hermes-ui-mail", tool_names: Optional[Callable[[str], list[str]]] = None, timeout: float = 60):
+                 plugin_id: str = "hermes-ui-mail", tool_names: Optional[Callable[[str], list[str]]] = None, timeout: float = 60,
+                 tool_schema: Optional[Callable[[str, str], Optional[dict]]] = None):
         self._call = call_mcp
         self._llm = llm
         self._config = read_config
         self._id = plugin_id
         self._tool_names = tool_names or (lambda server: [])
+        self._tool_schema = tool_schema or (lambda server, tool: None)
         self._timeout = timeout
         self._detected: dict[str, dict] = {}
 
@@ -53,6 +55,11 @@ class MailService:
         return server
 
     def _mcp(self, server: str, tool: str, args: dict) -> Any:
+        try:
+            schema = self._tool_schema(server, tool)
+        except Exception:  # best effort: without a schema the template is sent as it is
+            schema = None
+        args = adapters.fit_args(args, schema)
         try:
             env = self._call(server, tool, args, self._timeout)
         except PermissionError as exc:
