@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { startServer } from './helpers/server.mjs';
 import { createPluginCore, validateManifest } from '../src/plugins/core.mjs';
 import { lintPluginSource, loadBundledPlugins, BUNDLED_DIR } from '../src/plugins/host.mjs';
+import { definePlugin, boardView } from '../src/plugins/api.mjs';
 
 const TOKEN = 'test-board-token-0123456789';
 const auth = { Authorization: `Bearer ${TOKEN}` };
@@ -392,5 +393,41 @@ describe('plugin core with in-memory adapters', () => {
     await c.handle('POST', '/api/plugins/example/items/item-1/move', { to: 'done' });
     assert.ok(events.some(([e, d]) => e === 'plugin' && d.type === 'items' && d.ids[0] === 'item-1'));
     assert.ok(events.some(([e]) => e === 'plugins'));
+  });
+});
+
+describe('board columns of a plugin board', () => {
+  async function withPlugin(tab, board) {
+    const manifest = { id: 'cols', name: 'Cols', version: '1.0.0', apiVersion: 1, capabilities: [], tabs: [tab] };
+    assert.deepEqual(validateManifest(manifest, 'cols'), []);
+    const c = createPluginCore({
+      plugins: [{ manifest, definition: definePlugin({ board: async () => board }) }],
+      deps: {
+        dev: true, config: { load: () => ({ plugins: { cols: { enabled: true, granted: [], settings: {} } } }), save: () => {} },
+        secrets: { get: () => null, has: () => false, set: () => {} }, storage: () => ({}), broadcast: () => {},
+        inbox: () => null, push: () => null, audit: () => null, hermes: { connected: () => false, chat: async () => ({}), call: async () => ({}) },
+        hash: (s) => s, token: () => 't', log: () => {},
+      },
+    });
+    await c.startAll();
+    return (await c.handle('GET', '/api/plugins/cols/tabs/cols', null)).body;
+  }
+
+  test('without columns a board gets the board columns (New, Doing, Waiting, Done) and moves like the board', async () => {
+    const v = await withPlugin({ id: 'cols', label: 'Cols', view: 'board' }, boardView({ cards: [{ id: 'a', column: 'waiting', title: 'A' }] }));
+    assert.deepEqual(v.columns.map((c) => c.id), ['new', 'doing', 'waiting', 'done']);
+    assert.equal(v.boardColumns, true);
+    assert.deepEqual(v.moves, { new: '*', doing: '*', waiting: '*', done: '*' });
+  });
+
+  test('own columns from the manifest tab or from the view; then no board look', async () => {
+    const tab = { id: 'cols', label: 'Cols', view: 'board', columns: [{ id: 'todo', label: 'To do' }, { id: 'done', label: 'Done' }] };
+    const fromManifest = await withPlugin(tab, boardView({ cards: [] }));
+    assert.deepEqual(fromManifest.columns.map((c) => c.id), ['todo', 'done']);
+    assert.equal(fromManifest.boardColumns, undefined);
+    assert.equal(fromManifest.moves, undefined);
+    const fromView = await withPlugin(tab, boardView({ columns: [{ id: 'x', label: 'X' }], cards: [] }));
+    assert.deepEqual(fromView.columns.map((c) => c.id), ['x']);
+    assert.ok(validateManifest({ id: 'cols', name: 'C', version: '1.0.0', apiVersion: 1, capabilities: [], tabs: [{ ...tab, columns: [{ id: 'Bad!', label: 'x' }] }] }, 'cols').length);
   });
 });

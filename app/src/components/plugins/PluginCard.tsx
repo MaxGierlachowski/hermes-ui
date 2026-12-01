@@ -3,6 +3,8 @@
 import { memo } from 'react'
 import { Pressable, View } from 'react-native'
 import type { CardDef, Tone } from '@shared/plugins'
+import type { Column } from '@shared/types'
+import { StatusDot } from '@/components/status'
 import { Text } from '@/components/ui/text'
 import { cn } from '@/lib/utils'
 import { relTime } from '@/lib/i18n'
@@ -36,7 +38,8 @@ export const TONE_TEXT: Record<Tone, string> = {
 }
 export const tone = (t?: string): Tone => (t && t in TONE_DOT ? (t as Tone) : 'default')
 
-export const PluginCard = memo(function PluginCard({ card, dot, onPress, onLongPress }: { card: CardDef; dot?: Tone; onPress: () => void; onLongPress?: () => void }) {
+/** `board`: the card sits on the board's columns and gets the board's status dot (pulsing in Doing). */
+export const PluginCard = memo(function PluginCard({ card, dot, board, onPress, onLongPress }: { card: CardDef; dot?: Tone; board?: boolean; onPress: () => void; onLongPress?: () => void }) {
   return (
     <Pressable
       onPress={() => { haptic('select'); onPress() }}
@@ -50,7 +53,9 @@ export const PluginCard = memo(function PluginCard({ card, dot, onPress, onLongP
       testID="plugin-card"
     >
       <View className={cn('flex-row items-start', D ? 'gap-2' : 'gap-2.5')}>
-        <View className={cn('rounded-full', D ? 'mt-[5px] h-2 w-2' : 'mt-1.5 h-2.5 w-2.5', card.unread ? 'bg-primary' : TONE_DOT[dot || 'default'])} />
+        {board
+          ? <StatusDot column={card.column as Column} running={card.column === 'doing'} className={D ? 'mt-[5px]' : 'mt-1.5'} />
+          : <View className={cn('rounded-full', D ? 'mt-[5px] h-2 w-2' : 'mt-1.5 h-2.5 w-2.5', card.unread ? 'bg-primary' : TONE_DOT[dot || 'default'])} />}
         <Text className={cn('flex-1', card.unread ? 'font-semibold' : 'font-medium', D ? 'text-[13px] leading-[18px]' : 'text-[15px] leading-snug')} numberOfLines={2}>{card.title}</Text>
       </View>
       {!!card.subtitle && <Text className={cn('text-muted-foreground', D ? 'text-xs' : 'text-[13px]')} numberOfLines={1}>{card.subtitle}</Text>}

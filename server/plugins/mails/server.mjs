@@ -1,23 +1,28 @@
 // Mails: the inbox as a board, one card per thread (ADR 0015 §6). Mailbox access and AI work live in Hermes:
 // every call goes to the companion Hermes plugin hermes-ui-mail (ctx.hermes.rpc), which reads and drafts
 // through the MCP server the user allowed and summarises with a tool-less structured completion. This module
-// keeps the board state, the cache and the flow:
-//   Neu → (analysis) → Vorschlag → feedback → Überarbeiten → Vorschlag …
-//   Vorschlag → "Als Entwurf anlegen" → Entwurf angelegt → (optional, approved) Senden → Gesendet
-//   Erledigt / Ignoriert by hand; a new message in a thread puts it back to Neu and analyses it again.
+// keeps the board state, the cache and the flow, on the board's own columns with the board's meaning
+// (ADR 0007, NACHTRAG-1); the fine status is a badge:
+//   New      a new thread or a new message, not analysed yet
+//   Doing    Hermes works: analysing, proposing again after feedback, creating the draft, sending
+//   Waiting  your turn: a proposal (badge Vorschlag / Überarbeitet), a draft created (Entwurf angelegt), an error (Fehler)
+//   Done     only by you: done, ignore (Ignoriert), or a send you confirmed (Gesendet). A new message → New again.
 import { definePlugin, boardView, detailView, PluginError, plainText } from '../../src/plugins/api.mjs';
 
 const COMPANION = 'hermes-ui-mail';
-const COLUMNS = ['new', 'proposed', 'revise', 'drafted', 'sent', 'done', 'ignored'];
-const TONES = { new: 'info', proposed: 'warning', revise: 'warning', drafted: 'success', sent: 'success', done: 'muted', ignored: 'muted' };
-// What a card may do by hand; the rest follows the flow above.
-const MOVES = { new: ['done', 'ignored'], proposed: ['new', 'done', 'ignored'], revise: ['done', 'ignored'], drafted: ['sent', 'done', 'ignored', 'new'], sent: ['done'], done: ['new'], ignored: ['new'] };
+// By hand, like the board (Doing is Hermes' own); moving a card to New analyses it again.
+const MOVES = { new: ['done'], doing: ['done'], waiting: ['new', 'done'], done: ['new', 'waiting'] };
+const STAGE_TONE = { proposed: 'warning', revised: 'warning', drafted: 'success', sent: 'success', error: 'danger', ignored: 'muted' };
+// Columns of the first version (seven columns): mapped once when the state is loaded.
+const OLD = { proposed: ['waiting', 'proposed'], revise: ['doing', 'revised'], drafted: ['waiting', 'drafted'], sent: ['done', 'sent'], ignored: ['done', 'ignored'] };
 const MAX_ACTIONS = 6;
 const ANALYSE_PER_RUN = 5;
 
 const TEXT = {
   en: {
-    new: 'New', proposed: 'Proposed', revise: 'Revising', drafted: 'Draft created', sent: 'Sent', done: 'Done', ignored: 'Ignored',
+    proposed: 'Proposal', revised: 'Revised', drafted: 'Draft created', sent: 'Sent', error: 'Error', ignored: 'Ignored',
+    analysingBadge: 'analysing …', revisingBadge: 'revising …', draftingBadge: 'creating draft …', sendingBadge: 'sending …',
+    drafting: 'Creating the draft in your mailbox …', sending: 'Sending …',
     sync: 'Sync now', servers: 'Find servers', summary: 'Summary', actions: 'Proposed actions', draft: 'Reply draft', feedback: 'Feedback',
     feedbackHint: 'What should be different? (tone, content, recipients …)', regenerate: 'Propose again', approve: 'Create as draft', reapprove: 'Create draft again',
     send: 'Send', sendConfirm: 'Send this mail?', chat: 'Open as chat', doIt: 'Do it with Hermes', markDone: 'Done', ignore: 'Ignore', original: 'Original messages',
@@ -38,7 +43,9 @@ const TEXT = {
     chatTask: 'Task: {title}\nWhy: {why}',
   },
   de: {
-    new: 'Neu', proposed: 'Vorschlag', revise: 'Überarbeiten', drafted: 'Entwurf angelegt', sent: 'Gesendet', done: 'Erledigt', ignored: 'Ignoriert',
+    proposed: 'Vorschlag', revised: 'Überarbeitet', drafted: 'Entwurf angelegt', sent: 'Gesendet', error: 'Fehler', ignored: 'Ignoriert',
+    analysingBadge: 'analysiert …', revisingBadge: 'überarbeitet …', draftingBadge: 'legt Entwurf an …', sendingBadge: 'sendet …',
+    drafting: 'Der Entwurf wird im Postfach angelegt …', sending: 'Wird gesendet …',
     sync: 'Jetzt synchronisieren', servers: 'Server suchen', summary: 'Zusammenfassung', actions: 'Vorgeschlagene Aktionen', draft: 'Antwort-Entwurf', feedback: 'Feedback',
     feedbackHint: 'Was soll anders werden? (Ton, Inhalt, Empfänger …)', regenerate: 'Neu vorschlagen', approve: 'Als Entwurf anlegen', reapprove: 'Entwurf erneut anlegen',
     send: 'Senden', sendConfirm: 'Diese Mail senden?', chat: 'Als Chat öffnen', doIt: 'Mit Hermes erledigen', markDone: 'Erledigt', ignore: 'Ignorieren', original: 'Original-Nachrichten',
@@ -64,11 +71,21 @@ const tx = (lang, key, vars = {}) => String((TEXT[lang] || TEXT.en)[key] ?? TEXT
 // ---------- state ----------
 // state: { threads: { [id]: Thread }, lastSync, error: { kind, message } | null, caps: { send, preset } }
 // Thread: { id, subject, from, participants, lastDate, lastMessageId, unread, snippet, messageCount, messageIds, labels,
-//           column, analysis, analysisError, feedback[], draft, draftId, draftAt, sentAt, seenAt, rev }
+//           column (new | doing | waiting | done), stage (proposed | revised | drafted | sent | error | ignored | null),
+//           queued (analyse | revise | null: work for the analysis run), busy (draft | send | null),
+//           analysis, analysisError, feedback[], draft, draftId, draftAt, sentAt, seenAt, rev }
 const run = { state: null, lock: Promise.resolve(), syncing: false, analysing: false, lang: 'en' };
 
 async function load(ctx) {
-  if (!run.state) run.state = (await ctx.storage.get('state')) || { threads: {}, lastSync: 0, error: null, caps: { send: false, preset: null } };
+  if (!run.state) {
+    run.state = (await ctx.storage.get('state')) || { threads: {}, lastSync: 0, error: null, caps: { send: false, preset: null } };
+    for (const t of Object.values(run.state.threads)) {
+      if (OLD[t.column]) [t.column, t.stage] = OLD[t.column];
+      if (t.column === 'new' && t.queued === undefined) t.queued = 'analyse';
+      if (t.column === 'doing' && t.stage === 'revised' && t.queued === undefined) { t.queued = 'revise'; t.stage = null; }
+      t.stage ??= null; t.queued ??= null; t.busy ??= null;
+    }
+  }
   return run.state;
 }
 /** Changes to the state one at a time (sync, analysis and actions interleave at every await). */
@@ -155,12 +172,13 @@ async function sync(ctx) {
         };
         const old = st.threads[id];
         const last = String(t.last_message_id || `${id}@${t.last_date}`);
+        const fresh = { column: 'new', stage: null, queued: 'analyse', busy: null, analysis: null, analysisError: null, feedback: [], draft: null, draftId: null, draftAt: null, sentAt: null };
         if (!old) {
-          st.threads[id] = { id, ...meta, lastMessageId: last, column: 'new', analysis: null, analysisError: null, feedback: [], draft: null, draftId: null, draftAt: null, sentAt: null, rev: 1 };
+          st.threads[id] = { id, ...meta, lastMessageId: last, ...fresh, rev: 1 };
           count++;
         } else if (old.lastMessageId !== last) {
-          // A new message: back to New, analysed again with the whole thread.
-          Object.assign(old, meta, { lastMessageId: last, column: 'new', analysis: null, analysisError: null, feedback: [], draft: null, draftId: null, draftAt: null, sentAt: null, rev: old.rev + 1 });
+          // A new message: back to New, analysed again with the whole thread (also from Done).
+          Object.assign(old, meta, { lastMessageId: last, ...fresh, rev: old.rev + 1 });
           count++;
         } else Object.assign(old, meta);
       }
@@ -181,35 +199,43 @@ async function sync(ctx) {
   }
 }
 
-/** Threads in New / Revising get a summary, actions and a draft: a few per run, one at a time. */
+/** Queued threads (New, or feedback given) get a summary, actions and a draft: a few per run, one at a time; Doing meanwhile. */
 async function analyse(ctx) {
   if (run.analysing) return;
   run.analysing = true;
   try {
     for (let i = 0; i < ANALYSE_PER_RUN; i++) {
       const st = await load(ctx);
-      const t = Object.values(st.threads).filter((x) => (x.column === 'new' || x.column === 'revise') && !x.analysisError).sort((a, b) => (b.lastDate || 0) - (a.lastDate || 0))[0];
+      const t = Object.values(st.threads).filter((x) => x.queued).sort((a, b) => (b.lastDate || 0) - (a.lastDate || 0))[0];
       if (!t) return;
       const s = ctx.settings();
       const id = t.id;
       const rev = t.rev;
+      const revise = t.queued === 'revise';
+      await change(ctx, (st2) => { const x = st2.threads[id]; if (x && x.rev === rev) x.column = 'doing'; });
+      ctx.emit('item', [id]);
       try {
         const thread = await fullThread(ctx, t, s);
         const r = await rpc(ctx, 'analyze', {
           thread, style: s.style, language: s.language === 'auto' ? '' : s.language,
-          feedback: t.column === 'revise' ? t.feedback.map((f) => f.text) : [], previous: t.column === 'revise' ? t.analysis : null,
+          feedback: revise ? t.feedback.map((f) => f.text) : [], previous: revise ? t.analysis : null,
         }, 300_000);
         await change(ctx, (st2) => {
           const x = st2.threads[id];
           if (!x || x.rev !== rev) return; // changed meanwhile: the next run takes it
-          x.analysis = { ...r.analysis, at: now(), forMessageId: x.lastMessageId };
-          x.draft = null;
-          x.column = 'proposed';
-          x.rev += 1;
+          Object.assign(x, { analysis: { ...r.analysis, at: now(), forMessageId: x.lastMessageId }, analysisError: null, draft: null, column: 'waiting', stage: revise ? 'revised' : 'proposed', queued: null, rev: x.rev + 1 });
         });
       } catch (err) {
-        await change(ctx, (st2) => { const x = st2.threads[id]; if (x && x.rev === rev) x.analysisError = String(err.message || err).slice(0, 300); });
-        if (err.kind === 'offline' || err.kind === 'companion_missing') return;
+        const away = err.kind === 'offline' || err.kind === 'companion_missing';
+        await change(ctx, (st2) => {
+          const x = st2.threads[id];
+          if (!x || x.rev !== rev) return;
+          // Hermes away: back where it was, it runs again with the next sync. Anything else: your turn (Fehler).
+          if (away) x.column = revise ? 'waiting' : 'new';
+          else Object.assign(x, { analysisError: String(err.message || err).slice(0, 300), column: 'waiting', stage: 'error', queued: null, rev: x.rev + 1 });
+        });
+        ctx.emit('item', [id]);
+        if (away) return;
       }
       ctx.emit('item', [id]);
     }
@@ -257,7 +283,8 @@ export default definePlugin({
     run.state = null;
     run.syncing = false;
     run.analysing = false;
-    await load(ctx);
+    // A draft or a send that a stop cut off: your turn again (queued analyses run with the first sync).
+    await change(ctx, (st) => { for (const t of Object.values(st.threads)) if (t.column === 'doing' && !t.queued) Object.assign(t, { column: 'waiting', busy: null }); });
     // Threads left in New / Revising by a stop are analysed by the first sync's run.
     if (ctx.settings().interval > 0) ctx.every(ctx.settings().interval * 60_000, () => sync(ctx));
     ctx.after(0, () => sync(ctx));
@@ -272,16 +299,16 @@ export default definePlugin({
       id: t.id, column: t.column, title: t.subject || '(no subject)', subtitle: t.from,
       preview: t.analysis?.summary || t.snippet,
       badges: [
+        ...(t.column === 'doing' ? [{ label: tx(lang, doingKey(t)), tone: 'info' }] : []),
+        ...(t.stage ? [{ label: tx(lang, t.stage), tone: STAGE_TONE[t.stage] }] : []),
         ...(t.messageCount > 1 ? [{ label: `${t.messageCount}` }] : []),
-        ...((t.column === 'new' || t.column === 'revise') && !t.analysisError ? [{ label: '…', tone: 'info' }] : []),
-        ...(t.analysisError ? [{ label: '!', tone: 'danger' }] : []),
         ...(t.analysis && outsiders(t, currentDraft(t)).length ? [{ label: '⚠', tone: 'warning' }] : []),
-        ...(t.analysis && t.analysis.needs_reply === false && t.column === 'proposed' ? [{ label: '✓', tone: 'muted' }] : []),
+        ...(t.analysis && t.analysis.needs_reply === false && t.column === 'waiting' && t.stage === 'proposed' ? [{ label: '✓', tone: 'muted' }] : []),
       ],
-      time: t.lastDate || undefined, unread: t.unread && (t.column === 'new' || t.column === 'proposed'),
+      time: t.lastDate || undefined, unread: t.unread && (t.column === 'new' || (t.column === 'waiting' && t.stage === 'proposed')),
     }));
+    // No columns: the board's own (New, Doing, Waiting, Done).
     return boardView({
-      columns: COLUMNS.map((id) => ({ id, label: tx(lang, id), tone: TONES[id] })),
       cards,
       moves: MOVES,
       actions: [{ action: 'sync', label: tx(lang, 'sync'), style: 'secondary', effect: 'internal' }],
@@ -302,9 +329,8 @@ export default definePlugin({
     const draft = currentDraft(t);
     const outside = a ? outsiders(t, draft) : [];
     const sections = [];
-    if (!a && !t.analysisError && (t.column === 'new' || t.column === 'revise')) sections.push({ type: 'status', state: 'loading', text: tx(lang, t.column === 'revise' ? 'revising' : 'analysing') });
-    if (a && t.column === 'revise') sections.push({ type: 'status', state: 'loading', text: tx(lang, 'revising') });
-    if (t.analysisError) sections.push({ type: 'status', state: 'error', text: t.analysisError });
+    if (t.column === 'doing' || (t.column === 'new' && t.queued)) sections.push({ type: 'status', state: 'loading', text: tx(lang, t.busy === 'draft' ? 'drafting' : t.busy === 'send' ? 'sending' : t.queued === 'revise' ? 'revising' : 'analysing') });
+    if (t.stage === 'error' && t.analysisError) sections.push({ type: 'status', state: 'error', text: t.analysisError });
     if (outside.length) sections.push({ type: 'notice', notice: { tone: 'warning', title: `${tx(lang, 'outside')}: ${outside.join(', ')}`, text: tx(lang, 'checkRecipients') } });
     sections.push({
       type: 'facts', items: [
@@ -326,15 +352,17 @@ export default definePlugin({
         });
       }
     }
-    if (a || t.draft) sections.push({ type: 'draft', id: 'draft', title: tx(lang, 'draft'), value: draft, editable: t.column !== 'sent' });
+    const sent = t.stage === 'sent';
+    const working = t.column === 'doing';
+    if (a || t.draft) sections.push({ type: 'draft', id: 'draft', title: tx(lang, 'draft'), value: draft, editable: !sent && !working });
     const send = canSend(s, st);
     sections.push({
       type: 'buttons', buttons: [
-        ...(a ? [{ action: 'approve', label: tx(lang, t.draftId ? 'reapprove' : 'approve'), style: 'primary', effect: 'internal', disabled: t.column === 'sent' }] : []),
-        ...(a && send ? [{ action: 'send', label: tx(lang, 'send'), style: 'secondary', effect: 'external', disabled: t.column === 'sent', confirm: { title: tx(lang, 'sendConfirm'), confirmLabel: tx(lang, 'send') } }] : []),
+        ...(a ? [{ action: 'approve', label: tx(lang, t.draftId ? 'reapprove' : 'approve'), style: 'primary', effect: 'internal', disabled: sent || working }] : []),
+        ...(a && send ? [{ action: 'send', label: tx(lang, 'send'), style: 'secondary', effect: 'external', disabled: sent || working, confirm: { title: tx(lang, 'sendConfirm'), confirmLabel: tx(lang, 'send') } }] : []),
         { action: 'chat', label: tx(lang, 'chat'), style: 'ghost', effect: 'internal' },
         ...(t.column !== 'done' ? [{ action: 'done', label: tx(lang, 'markDone'), style: 'ghost', effect: 'internal' }] : []),
-        ...(t.column !== 'ignored' ? [{ action: 'ignore', label: tx(lang, 'ignore'), style: 'ghost', effect: 'internal' }] : []),
+        ...(t.stage !== 'ignored' ? [{ action: 'ignore', label: tx(lang, 'ignore'), style: 'ghost', effect: 'internal' }] : []),
       ],
     });
     if (a && !send) sections.push({ type: 'status', state: 'info', text: s.allowSend ? tx(lang, 'draftOnly') : tx(lang, 'sendOff') });
@@ -353,9 +381,11 @@ export default definePlugin({
       const t = st.threads[item];
       if (!t) throw new PluginError('thread not found', 404);
       if (!(MOVES[t.column] || []).includes(to)) throw new PluginError(`cannot move from ${t.column} to ${to}`);
+      if (to === 'waiting' && !t.analysis) throw new PluginError('nothing to do yet: move it to New to analyse it');
       t.column = to;
       t.rev += 1;
-      if (to === 'new') Object.assign(t, { analysis: null, analysisError: null, feedback: [], draft: null });
+      if (to === 'new') Object.assign(t, { stage: null, queued: 'analyse', busy: null, analysis: null, analysisError: null, feedback: [], draft: null });
+      if (to === 'done') t.queued = null;
     });
     if (to === 'new') ctx.after(0, () => analyse(ctx));
   },
@@ -367,11 +397,15 @@ export default definePlugin({
         const s = ctx.settings();
         const t = (await load(ctx)).threads[item];
         if (!t?.analysis) throw new PluginError(tx(lang, 'notFound'), 404);
+        if (t.column === 'doing') throw new PluginError('Hermes is still working on this thread', 409);
         const draft = cleanDraft(input.draft, currentDraft(t));
-        const r = await rpc(ctx, 'create_draft', { server: s.server.trim(), adapter: adapterOf(s), thread_id: t.id, draft, reply_to_message_id: t.lastMessageId, ...(t.messageIds ? { message_ids: t.messageIds } : {}) }).catch(fail);
+        const back = t.column;
+        await busy(ctx, item, 'draft');
+        const r = await rpc(ctx, 'create_draft', { server: s.server.trim(), adapter: adapterOf(s), thread_id: t.id, draft, reply_to_message_id: t.lastMessageId, ...(t.messageIds ? { message_ids: t.messageIds } : {}) })
+          .catch((err) => idle(ctx, item, back).then(() => fail(err)));
         await change(ctx, (st) => {
           const x = st.threads[item];
-          Object.assign(x, { draft, draftId: r.id || null, draftAt: now(), column: 'drafted', rev: x.rev + 1 });
+          Object.assign(x, { draft, draftId: r.id || null, draftAt: now(), column: 'waiting', stage: 'drafted', busy: null, rev: x.rev + 1 });
         });
         return { message: tx(lang, 'created') };
       },
@@ -385,7 +419,8 @@ export default definePlugin({
         if (!t?.analysis) throw new PluginError(tx(lang, 'notFound'), 404);
         if (!s.allowSend) throw new PluginError(tx(lang, 'sendOff'), 409);
         if (!st.caps?.send) throw new PluginError(tx(lang, 'draftOnly'), 409);
-        if (t.column === 'sent') throw new PluginError('already sent', 409);
+        if (t.stage === 'sent') throw new PluginError('already sent', 409);
+        if (t.column === 'doing') throw new PluginError('Hermes is still working on this thread', 409);
         const draft = cleanDraft(input.draft, currentDraft(t));
         const cc = draft.cc ? `\nCc: ${draft.cc}` : '';
         return {
@@ -399,10 +434,14 @@ export default definePlugin({
         const s = ctx.settings();
         const t = (await load(ctx)).threads[item];
         const { thread, ...draft } = prepared.content;
-        await rpc(ctx, 'send', { server: s.server.trim(), adapter: adapterOf(s), thread_id: thread, draft, reply_to_message_id: t?.lastMessageId, ...(t?.messageIds ? { message_ids: t.messageIds } : {}) }).catch(fail);
+        const back = t?.column || 'waiting';
+        await busy(ctx, item, 'send');
+        await rpc(ctx, 'send', { server: s.server.trim(), adapter: adapterOf(s), thread_id: thread, draft, reply_to_message_id: t?.lastMessageId, ...(t?.messageIds ? { message_ids: t.messageIds } : {}) })
+          .catch((err) => idle(ctx, item, back).then(() => fail(err)));
+        // A send you confirmed is a deliberate act of yours: Done (ADR 0007), with the badge Gesendet.
         await change(ctx, (st) => {
           const x = st.threads[item];
-          if (x) Object.assign(x, { draft, sentAt: now(), column: 'sent', rev: x.rev + 1 });
+          if (x) Object.assign(x, { draft, sentAt: now(), column: 'done', stage: 'sent', busy: null, rev: x.rev + 1 });
         });
         return { message: tx(lang, 'sentMsg') };
       },
@@ -416,15 +455,16 @@ export default definePlugin({
           const t = st.threads[item];
           if (!t?.analysis) throw new PluginError(tx(lang, 'notFound'), 404);
           if (input.draft && typeof input.draft === 'object') t.analysis = { ...t.analysis, draft: cleanDraft(input.draft, t.analysis.draft) };
+          if (t.column === 'doing') throw new PluginError('Hermes is still working on this thread', 409);
           t.feedback = [...t.feedback, { text: text.slice(0, 2000), at: now() }].slice(-5);
-          Object.assign(t, { column: 'revise', analysisError: null, rev: t.rev + 1 });
+          Object.assign(t, { column: 'doing', queued: 'revise', analysisError: null, rev: t.rev + 1 });
         });
         ctx.after(0, () => analyse(ctx));
         return { message: tx(lang, 'queued') };
       },
     },
     done: { effect: 'internal', async run(ctx, { item }) { await setColumn(ctx, item, 'done'); } },
-    ignore: { effect: 'internal', async run(ctx, { item }) { await setColumn(ctx, item, 'ignored'); } },
+    ignore: { effect: 'internal', async run(ctx, { item }) { await setColumn(ctx, item, 'done', 'ignored'); } },
     chat: { effect: 'internal', async run(ctx, { item, lang }) { return { chat: await openChat(ctx, item, lang, null) }; } },
     ...Object.fromEntries(Array.from({ length: MAX_ACTIONS }, (_, i) => [`do-${i}`, { effect: 'internal', async run(ctx, { item, lang }) { return { chat: await openChat(ctx, item, lang, i) }; } }])),
   },
@@ -466,14 +506,24 @@ function cleanDraft(input, fallback) {
   return out;
 }
 
-async function setColumn(ctx, item, column) {
+async function setColumn(ctx, item, column, stage) {
   await change(ctx, (st) => {
     const t = st.threads[item];
     if (!t) throw new PluginError('thread not found', 404);
-    t.column = column;
-    t.rev += 1;
+    Object.assign(t, { column, queued: null, rev: t.rev + 1, ...(stage ? { stage } : {}) });
   });
 }
+
+/** Doing while Hermes creates the draft or sends; `idle` puts it back when that failed. */
+async function busy(ctx, item, what) {
+  await change(ctx, (st) => { const t = st.threads[item]; if (t) Object.assign(t, { column: 'doing', busy: what }); });
+  ctx.emit('item', [item]);
+}
+async function idle(ctx, item, column) {
+  await change(ctx, (st) => { const t = st.threads[item]; if (t) Object.assign(t, { column, busy: null }); });
+}
+
+const doingKey = (t) => (t.busy === 'draft' ? 'draftingBadge' : t.busy === 'send' ? 'sendingBadge' : t.queued === 'revise' ? 'revisingBadge' : 'analysingBadge');
 
 /** A prefilled chat in New Task (it runs only when the user sends it): the task, the summary and the thread. */
 async function openChat(ctx, item, lang, actionIndex) {

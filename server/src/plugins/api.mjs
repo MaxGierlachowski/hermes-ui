@@ -27,6 +27,13 @@
 export const VIEW_VERSION = 1;
 export const PLUGIN_API_VERSION = 1;
 export const EFFECTS = ['none', 'internal', 'external'];
+// The board's columns (shared/types.ts COLUMNS, ADR 0007): the default of every plugin board.
+export const BOARD_COLUMNS = Object.freeze([
+  { id: 'new', label: 'New', tone: 'default' },
+  { id: 'doing', label: 'Doing', tone: 'info' },
+  { id: 'waiting', label: 'Waiting', tone: 'warning' },
+  { id: 'done', label: 'Done', tone: 'success' },
+].map(Object.freeze));
 
 /** An error with an HTTP status and a message the client may show. */
 export class PluginError extends Error {
@@ -55,9 +62,9 @@ export function definePlugin(def) {
   return Object.freeze({ ...def, actions: Object.freeze({ ...(def.actions || {}) }), tabActions: Object.freeze({ ...(def.tabActions || {}) }) });
 }
 
-/** A board view (viewVersion 1): columns, cards, allowed moves, tab buttons, a notice. */
+/** A board view (viewVersion 1): cards, allowed moves, tab buttons, a notice; columns only when not the board's. */
 export function boardView({ columns, cards = [], moves, actions, notice, updatedAt } = {}) {
-  return { viewVersion: VIEW_VERSION, kind: 'board', columns: columns || [], cards, ...(moves ? { moves } : {}), ...(actions ? { actions } : {}), ...(notice ? { notice } : {}), ...(updatedAt ? { updatedAt } : {}) };
+  return { viewVersion: VIEW_VERSION, kind: 'board', ...(columns?.length ? { columns } : {}), cards, ...(moves ? { moves } : {}), ...(actions ? { actions } : {}), ...(notice ? { notice } : {}), ...(updatedAt ? { updatedAt } : {}) };
 }
 
 /** A detail view (viewVersion 1): ordered sections; `revision` changes whenever the item changes. */

@@ -67,6 +67,11 @@ What others do (research before this record):
     `demo.mjs` fixtures, so the demo shows what a backend would. With a real backend the app runs no
     plugin code.
 
+12. **Plugin boards use the board's columns by default** (addendum of 2026-12-01, before release of the
+    Mails plugin's first version): a board view without columns gets New / Doing / Waiting / Done with the
+    meaning of ADR 0007 and is drawn with the board's own parts; a finer status goes into a badge. Own
+    columns stay possible (manifest tab or view) but are not the default. Mails uses the board columns.
+
 ## Consequences
 
 - One API surface: `GET /api/plugins`, `PUT /api/plugins/:id`, `GET …/tabs/:tab`, `POST …/tabs/:tab/actions/:action`,
