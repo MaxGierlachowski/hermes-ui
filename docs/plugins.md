@@ -48,7 +48,9 @@ use `process`, `globalThis`, `fetch`, `WebSocket`, `eval`, `new Function`, `requ
 `server/test/plugins.test.mjs` checks every bundled plugin. Everything else goes through `ctx`.
 
 v1 loads only plugins bundled in the repository (reviewed code). `server/plugins/example/` is the
-smallest complete plugin and the host's test fixture.
+smallest complete plugin and the host's test fixture; `server/plugins/mails/` (with its companion Hermes
+plugin `hermes-plugins/hermes-ui-mail/`) is the full example: setup states, timers, a cache with retention,
+an external action and AI work in Hermes.
 
 ### Manifest (`plugin.json`)
 

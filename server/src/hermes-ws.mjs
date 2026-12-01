@@ -109,7 +109,9 @@ export class HermesGateway extends EventEmitter {
     if (msg.id != null && this.pending.has(msg.id)) {
       const { resolve, reject } = this.pending.get(msg.id);
       this.pending.delete(msg.id);
-      if (msg.error) reject(new Error(msg.error.message || JSON.stringify(msg.error)));
+      // A refusal's detail (e.g. a plugin RPC's own error) goes into the message, so callers can tell them apart.
+      const detail = msg.error?.data && typeof msg.error.data === 'object' ? [msg.error.data.field, msg.error.data.detail].filter((x) => typeof x === 'string' && x).join(': ') : '';
+      if (msg.error) reject(new Error([msg.error.message || JSON.stringify(msg.error), detail].filter(Boolean).join(' – ')));
       else resolve(msg.result);
       return;
     }

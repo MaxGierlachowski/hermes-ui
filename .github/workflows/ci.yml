@@ -26,6 +26,16 @@ jobs:
       - run: npm run lint
       - run: npm run build   # includes tsc -b (typecheck)
 
+  # The Hermes companion of the Mails plugin (Python, fake ctx: no Hermes, no network).
+  companion:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s hermes-plugins/hermes-ui-mail/tests -v
+
   # The desktop pixel baselines are rendered on macOS (fonts differ elsewhere).
   ui-tests:
     runs-on: macos-latest

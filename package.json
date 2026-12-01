@@ -16,6 +16,7 @@
     "dev": "npm -w web run dev",
     "check": "npm -w server run check",
     "test": "npm -w server test",
+    "test:companion": "python3 -m unittest discover -s hermes-plugins/hermes-ui-mail/tests",
     "typecheck": "npm -w web run typecheck && npm --prefix app run typecheck",
     "lint": "npm -w web run lint",
     "test:ui": "npm run build && npm -w web run test:ui",

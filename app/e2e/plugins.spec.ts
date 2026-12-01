@@ -20,10 +20,10 @@ async function phone(browser: Browser, base: string | undefined) {
   return { ctx, page: await ctx.newPage() }
 }
 
-test('desktop: the plugin tab joins the header; ⌘5 opens it; the board shows its columns', async ({ page }, info) => {
-  await page.goto('/demo')
+test('desktop: the plugin tab joins the header; ⌘6 opens it (⌘5 is Mails); the board shows its columns', async ({ page }, info) => {
+  await page.goto('/demo?enable=example')
   await expect(page.getByRole('tab', { name: 'Example' })).toBeVisible()
-  await page.keyboard.press('ControlOrMeta+5')
+  await page.keyboard.press('ControlOrMeta+6')
   await expect(column(page, 'Offen')).toBeVisible()
   await expect(column(page, 'In Arbeit')).toBeVisible()
   await expect(column(page, 'Fertig')).toBeVisible()
@@ -34,7 +34,7 @@ test('desktop: the plugin tab joins the header; ⌘5 opens it; the board shows i
 })
 
 test('desktop: the detail view renders every section; a note is saved; unknown sections are a placeholder', async ({ page }, info) => {
-  await page.goto('/demo?tab=plugin:example')
+  await page.goto('/demo?enable=example&tab=plugin:example')
   await card(page, 'Water the plants').click()
   const detail = page.getByTestId('plugin-detail')
   await expect(detail.getByText('Noch keine Notizen.')).toBeVisible()
@@ -51,7 +51,7 @@ test('desktop: the detail view renders every section; a note is saved; unknown s
 })
 
 test('desktop: an external action shows the backend summary and runs only after the confirmation', async ({ page }, info) => {
-  await page.goto('/demo?tab=plugin:example&open=item-3')
+  await page.goto('/demo?enable=example&tab=plugin:example&open=item-3')
   const detail = page.getByTestId('plugin-detail')
   await expect(detail.getByTestId('plugin-draft')).toBeVisible()
   await detail.getByRole('textbox', { name: 'Betreff' }).fill('Kurz notiert')
@@ -75,7 +75,7 @@ test('desktop: an external action shows the backend summary and runs only after 
 })
 
 test('desktop: move a card with the right-click menu and by dragging it', async ({ page }) => {
-  await page.goto('/demo?tab=plugin:example')
+  await page.goto('/demo?enable=example&tab=plugin:example')
   await card(page, 'Water the plants').click({ button: 'right' })
   await page.getByText('Verschieben nach Fertig').click()
   await expect(column(page, 'Fertig')).toContainText('Water the plants')
@@ -84,7 +84,7 @@ test('desktop: move a card with the right-click menu and by dragging it', async 
 })
 
 test('desktop: Settings → Plugins lists the plugin; the form keeps secrets write-only; switching off removes the tab', async ({ page }, info) => {
-  await page.goto('/demo')
+  await page.goto('/demo?enable=example')
   await expect(page.getByRole('tab', { name: 'Example' })).toBeVisible()
   await page.getByRole('button', { name: 'Einstellungen' }).click()
   const row = page.getByTestId('plugin-row-example')
@@ -111,7 +111,7 @@ test('desktop: Settings → Plugins lists the plugin; the form keeps secrets wri
 
 test('phone: the plugin tab in the bottom bar, the board as a pager, the detail as a screen', async ({ browser }, info) => {
   const { ctx, page } = await phone(browser, info.project.use.baseURL)
-  await page.goto('/demo')
+  await page.goto('/demo?enable=example')
   await page.getByRole('tab', { name: 'Example' }).tap()
   await expect(page.getByRole('tab', { name: /^Offen/ })).toBeVisible()
   await expect(card(page, 'Water the plants').first()).toBeVisible()
@@ -132,7 +132,7 @@ test('phone: the plugin tab in the bottom bar, the board as a pager, the detail 
 
 test('phone: Settings → Plugins', async ({ browser }, info) => {
   const { ctx, page } = await phone(browser, info.project.use.baseURL)
-  await page.goto('/demo')
+  await page.goto('/demo?enable=example')
   await expect(page.getByRole('tab', { name: 'Example' })).toBeVisible()
   await page.getByRole('button', { name: 'Einstellungen' }).tap()
   await expect(page.getByTestId('plugin-row-example')).toContainText('Example')

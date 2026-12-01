@@ -49,9 +49,9 @@ if (!fs.existsSync(path.join(root, 'web', 'dist', 'index.html'))) throw new Erro
 const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-ui-release-'));
 const top = path.join(stage, 'hermes-ui');
 fs.mkdirSync(top);
-const skip = (src) => !/(^|\/)(\.DS_Store|node_modules|test|examples)(\/|$)/.test(path.relative(root, src));
+const skip = (src) => !/(^|\/)(\.DS_Store|node_modules|test|tests|examples|__pycache__)(\/|$)/.test(path.relative(root, src));
 const copy = (rel) => fs.cpSync(path.join(root, rel), path.join(top, rel), { recursive: true, filter: skip });
-for (const rel of ['bin', 'server/bin', 'server/src', 'server/plugins', 'server/scripts', 'server/server.mjs', 'server/package.json', 'shared', 'web/dist', 'README.md', 'LICENSE', 'CHANGELOG.md', 'package-lock.json']) copy(rel);
+for (const rel of ['bin', 'server/bin', 'server/src', 'server/plugins', 'hermes-plugins', 'server/scripts', 'server/server.mjs', 'server/package.json', 'shared', 'web/dist', 'README.md', 'LICENSE', 'CHANGELOG.md', 'package-lock.json']) copy(rel);
 // Workspace manifests: npm needs them to install the locked tree; web/package.json also tells the
 // backend that this is the repository layout (server/src/config.mjs ROOT). No scripts, no sources.
 const strip = ({ scripts: _s, devDependencies: _d, ...rest }) => rest;

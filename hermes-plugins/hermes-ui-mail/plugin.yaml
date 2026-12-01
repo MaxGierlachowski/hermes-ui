@@ -1,0 +1,13 @@
+name: hermes-ui-mail
+version: 0.1.0
+description: "Companion of the Hermes UI Mails plugin: reads mail threads and creates drafts through an MCP mail server you allow (ctx.call_mcp), summarises threads and drafts replies with a structured, tool-less completion (ctx.llm.complete_structured). Exposed as plugin.hermes-ui-mail.* RPC methods for Hermes UI."
+author: "Hermes UI"
+# No tools, no hooks: Hermes UI calls the RPC methods below over the gateway WebSocket.
+#   plugin.hermes-ui-mail.servers        configured MCP servers and which are allowed for this plugin
+#   plugin.hermes-ui-mail.detect         which adapter preset fits a server (tool names, read-only probe)
+#   plugin.hermes-ui-mail.list_threads   recent threads, normalised
+#   plugin.hermes-ui-mail.get_thread     one thread with its messages, normalised
+#   plugin.hermes-ui-mail.analyze        summary, proposed actions, reply draft (JSON schema, no tools)
+#   plugin.hermes-ui-mail.create_draft   a draft in the mailbox
+#   plugin.hermes-ui-mail.send           send (only when the server has a send tool; Hermes UI calls it after an approval)
+# Mailbox access is default-deny: add the mail server to plugins.entries.hermes-ui-mail.mcp_allowlist.

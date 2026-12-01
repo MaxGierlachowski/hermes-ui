@@ -262,14 +262,16 @@ export class DemoBackend implements Backend {
 
   /**
    * `longThread`: adds a chat with that many messages (/demo?long=450); `board`: that many chats in Done (/demo?board=250);
-   * `plugins: false`: no plugins (/demo?plugins=off), the home screen as without the plugin host.
+   * `plugins: false`: no plugins (/demo?plugins=off), the home screen as without the plugin host; `enable`: plugins to
+   * switch on that the demo leaves off (/demo?enable=example).
    */
-  constructor(opts: { longThread?: number; board?: number; plugins?: boolean } = {}) {
+  constructor(opts: { longThread?: number; board?: number; plugins?: boolean; enable?: string[] } = {}) {
     this.data = build()
     if (opts.longThread) addLongThread(this.data, opts.longThread)
     if (opts.board) addBoard(this.data, opts.board)
     this.plugins = createDemoPlugins({
       on: opts.plugins !== false,
+      enable: opts.enable,
       emit: (event, data) => this.emit(event, data),
       addInbox: (item) => { this.data.items.unshift(item); this.emit('inbox-item', item); this.emitInbox() },
       startChat: (title, text) => this.startChat(title, text),

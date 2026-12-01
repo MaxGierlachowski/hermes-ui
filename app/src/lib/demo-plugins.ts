@@ -7,11 +7,16 @@ import { createPluginCore } from '@plugin-host/core.mjs'
 import exampleManifest from '@plugins/example/plugin.json'
 import exampleServer from '@plugins/example/server.mjs'
 import exampleDemo from '@plugins/example/demo.mjs'
+import mailsManifest from '@plugins/mails/plugin.json'
+import mailsServer from '@plugins/mails/server.mjs'
+import mailsDemo from '@plugins/mails/demo.mjs'
 
-type Demo = { enabled?: boolean; settings?: Record<string, unknown>; rpc?: ((method: string, params: Record<string, unknown>) => unknown) | null }
+/** A plugin's demo.mjs: switched on or not, its settings, storage to start with, and the companion's RPC answers. */
+type Demo = { enabled?: boolean; settings?: Record<string, unknown>; storage?: Record<string, unknown>; rpc?: ((method: string, params: Record<string, unknown>) => unknown) | null; delayMs?: Record<string, number> }
 type Bundled = { manifest: { id: string; capabilities: string[] }; definition: object; demo: Demo }
 
 const BUNDLED: Bundled[] = [
+  { manifest: mailsManifest, definition: mailsServer, demo: mailsDemo as Demo },
   { manifest: exampleManifest, definition: exampleServer, demo: exampleDemo as Demo },
 ]
 
@@ -27,12 +32,14 @@ export type DemoPlugins = { handle(method: string, path: string, body: unknown, 
 
 export function createDemoPlugins(opts: {
   on: boolean
+  /** Plugins to switch on in addition to their demo.mjs default (/demo?enable=example). */
+  enable?: string[]
   emit: (event: string, data: unknown) => void
   addInbox: (item: InboxItem) => void
   startChat: (title: string | undefined, text: string) => string
 }): DemoPlugins {
   const list = opts.on ? BUNDLED : []
-  const config = { version: 1, plugins: Object.fromEntries(list.map((b) => [b.manifest.id, { enabled: b.demo.enabled !== false, granted: [...b.manifest.capabilities], settings: clone(b.demo.settings || {}) }])) }
+  const config = { version: 1, plugins: Object.fromEntries(list.map((b) => [b.manifest.id, { enabled: b.demo.enabled !== false || !!opts.enable?.includes(b.manifest.id), granted: [...b.manifest.capabilities], settings: clone(b.demo.settings || {}) }])) }
   const stores = new Map<string, Map<string, unknown>>()
   const secrets = new Map<string, string>()
   let n = 0
@@ -53,7 +60,7 @@ export function createDemoPlugins(opts: {
         set: (id: string, key: string, v: string | null) => { if (v == null) secrets.delete(`${id}/${key}`); else secrets.set(`${id}/${key}`, v) },
       },
       storage: (id: string) => {
-        if (!stores.has(id)) stores.set(id, new Map())
+        if (!stores.has(id)) stores.set(id, new Map(Object.entries(clone(list.find((b) => b.manifest.id === id)?.demo.storage || {}))))
         const m = stores.get(id)!
         return {
           get: async (k: string) => clone(m.get(k) ?? null),
@@ -74,8 +81,9 @@ export function createDemoPlugins(opts: {
           const [, companion, ...rest] = method.split('.')
           const b = list.find((x) => x.manifest.capabilities.includes(`hermes.rpc:${companion}`))
           if (!b?.demo.rpc) throw new Error(`unknown method ${method}`)
-          await new Promise((r) => setTimeout(r, 250)) // the companion takes a moment
-          return clone(b.demo.rpc(rest.join('.'), clone(params)))
+          const name = rest.join('.')
+          await new Promise((r) => setTimeout(r, b.demo.delayMs?.[name] ?? 250)) // the companion takes a moment
+          return clone(b.demo.rpc(name, clone(params)))
         },
       },
       hash,

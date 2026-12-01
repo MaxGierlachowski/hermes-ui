@@ -163,6 +163,26 @@ buttons). Moving cards: drag or right-click on the desktop, long-press on touch 
 - Board and Inbox are unchanged while no plugin is on. The web UI shows plugin tabs as "open in the app".
 - Writing one, the API and the security model: [plugins.md](plugins.md), [ADR 0015](decisions/0015-plugin-host.md).
 
+### Mails
+
+The bundled **Mails** plugin puts your inbox on a board, one card per thread, in the columns *New → Proposed
+→ Revising → Draft created → Sent → Done / Ignored*.
+
+- Hermes reads every new thread and writes a **summary of the whole thread**, **proposed actions** and a
+  **reply draft** (in the thread's language, with your style and signature from the settings).
+- In a thread's detail: edit the draft, **Create as draft** (in your mailbox), **Send** (only if the mail
+  server can send and *Allow sending* is on; always with a confirmation that shows the exact mail), give
+  **feedback** and get a new proposal, **open as chat** (a prefilled Hermes chat that runs when you send it),
+  *Do it with Hermes* per proposed action, *Done* / *Ignore*, and the original messages.
+- A new message in a thread puts it back to *New* and analyses it again. A draft that goes to addresses not
+  in the thread is flagged.
+- Any mail MCP server Hermes has: the companion Hermes plugin `hermes-ui-mail` maps the operations to the
+  server's tools (presets by tool names, or your own mapping). Setup and the mapping format:
+  [hermes-plugins/hermes-ui-mail/README.md](../hermes-plugins/hermes-ui-mail/README.md). Without the companion
+  the tab explains the setup.
+- Sync every N minutes (setting) or *Sync now*; inbox only by default, last N days, at most N threads; cached
+  threads are dropped after the retention time. A push says how many new threads there are, nothing more.
+
 ## How it talks to Hermes
 
 - **Read:** `$HERMES_HOME/state.db`, opened read-only (`node:sqlite`) and polled every 1.5 s, plus the Hermes gateway's event stream.
