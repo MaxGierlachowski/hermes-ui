@@ -133,6 +133,14 @@ export function loadConfig(argv = []) {
       maxDownloadMb: Number(get('HERMES_UI_FILE_DOWNLOAD_MB', 'file-download-mb', 200)) || 200,
     },
     paseoHome: expand(get('PASEO_HOME', 'paseo-home', path.join(os.homedir(), '.paseo'))),
+    // Usage-limit indicator (src/agent-limit.mjs, docs/features.md "Usage limits"). accountsCmd: the
+    // paseo-multi-account CLI for the account pool (default: `paseo-claude-accounts` if on PATH; a path to
+    // its .mjs works too; "off" = from the limit message alone). Times in minutes.
+    limits: {
+      accountsCmd: expand(get('HERMES_UI_ACCOUNTS_CMD', 'accounts-cmd', '')),
+      switchTimeout: Math.max(1, Number(get('HERMES_UI_LIMIT_SWITCH_MINUTES', 'limit-switch-minutes', 15)) || 15) * 60,
+      grace: Math.max(0, Number(get('HERMES_UI_LIMIT_GRACE_MINUTES', 'limit-grace-minutes', 10)) || 0) * 60,
+    },
     // UI: serve the built UI from this backend ("on") or run headless ("off").
     ui: get('HERMES_UI_SERVE_UI', 'ui', 'on') !== 'off',
     uiDir: expand(get('HERMES_UI_DIR', 'ui-dir', path.join(ROOT, 'web', 'dist'))),
