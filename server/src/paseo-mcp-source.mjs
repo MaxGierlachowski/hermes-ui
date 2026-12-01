@@ -35,6 +35,8 @@ export function fromSummary(s) {
     updatedAt: s.updatedAt ?? null,
     createdAt: s.createdAt ?? null,
     archivedAt: s.archivedAt ?? null,
+    // paseo-mcp >= 0.6: { count, tasks, stale?, known }; older versions do not send it.
+    backgroundTasks: s.backgroundTasks ?? null,
   };
 }
 

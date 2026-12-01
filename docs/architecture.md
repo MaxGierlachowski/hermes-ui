@@ -102,7 +102,7 @@ from other surfaces also appear on the board.
 | Column | When |
 |---|---|
 | New Task | A draft saved on the board, or a session without messages yet. |
-| Doing | A turn is running (live event, admission or lease), or a Paseo agent the session started or steers is still running. |
+| Doing | A turn is running (live event, admission or lease), or a Paseo agent the session started or steers is still running: in a turn, or idle with background tasks still running (state `background`, [ADR 0018](decisions/0018-background-tasks-keep-agents-busy.md)). |
 | Waiting | An approval or clarify prompt is open, a Paseo agent of the session waits for a permission, or the turn is over and nothing runs. |
 | Done | Only set by the user ([ADR 0007](decisions/0007-done-only-by-user.md)). Finished cron, webhook and one-shot runs also go here and are hidden behind the "Cron/system" filter. |
 

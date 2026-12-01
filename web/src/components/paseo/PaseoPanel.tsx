@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils'
 import { api } from '@/lib/api'
 import { clock } from '@/lib/format'
 import type { PaseoAgent, PaseoItem } from '@/lib/types'
-import { AGENT_STATE, AgentStateDot, AgentIcon, agentKindLabel, agentMatchNote, agentTimelinePath } from './AgentChip'
+import { AGENT_STATE, AgentStateDot, AgentIcon, agentBusy, agentKindLabel, agentMatchNote, agentStateLabel, agentTimelinePath, backgroundTaskText } from './AgentChip'
 import { t } from '@/lib/i18n'
 import { MediaImage } from '@/components/common/Media'
 
@@ -101,7 +101,7 @@ function AttachAgent({ linked, onPick }: { linked: PaseoAgent[]; onPick: (id: st
               <button key={a.id} onClick={() => { setOpen(false); onPick(a.id) }} className="flex flex-col gap-0.5 rounded-md px-2 py-1.5 text-left hover:bg-muted touch:py-2.5">
                 <span className="truncate text-sm">{a.title || a.id.slice(0, 8)}</span>
                 <span className="flex items-center gap-2 text-[11px] text-muted-foreground">
-                  <span className={cn('inline-flex items-center gap-1', st.text)}><AgentStateDot state={a.state} />{st.label}</span>
+                  <span className={cn('inline-flex items-center gap-1', st.text)}><AgentStateDot state={a.state} />{agentStateLabel(a)}</span>
                   <span className="font-mono">{a.id.slice(0, 8)}</span>
                   {a.account && <span>{a.account}</span>}
                 </span>
@@ -132,7 +132,7 @@ function AgentRow({ a, onOpen, onDetach }: { a: PaseoAgent; onOpen: () => void; 
         <ChevronRight className="mt-0.5 size-4 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 touch:opacity-100" />
       </div>
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pl-6 text-xs text-muted-foreground">
-        <span className={cn('inline-flex items-center gap-1.5', st.text)}><AgentStateDot state={a.state} />{st.label}</span>
+        <span className={cn('inline-flex items-center gap-1.5', st.text)}><AgentStateDot state={a.state} />{agentStateLabel(a)}</span>
         <span>{REL_LABEL[a.rel]}</span>
         {a.provider === 'hermes' ? <span>{agentKindLabel(a)}</span> : <>
           {a.account && <span>Account {a.account}</span>}
@@ -145,6 +145,7 @@ function AgentRow({ a, onOpen, onDetach }: { a: PaseoAgent; onOpen: () => void; 
           Wartet auf Freigabe: {a.pendingPermissions.map((p) => p.title || p.name).join(', ')} – Hermes/Max entscheiden
         </div>
       )}
+      {a.state === 'background' && backgroundTaskText(a) && <div className="ml-6 line-clamp-2 text-xs text-muted-foreground">{t('Im Hintergrund')}: {backgroundTaskText(a)}</div>}
       {a.lastError && <div className="ml-6 text-xs text-red-600 dark:text-red-400">{a.lastError}</div>}
       {a.goal && a.goal !== a.title && <div className="ml-6 line-clamp-2 text-xs text-muted-foreground/80">Ziel: {a.goal}</div>}
       {match && <div className="ml-6 text-[11px] italic text-muted-foreground">{match}</div>}
@@ -168,7 +169,7 @@ function Transcript({ agentId, onBack, backLabel }: { agentId: string; onBack: (
   useEffect(() => { load() }, [load])
   // Live while the agent works: refetch the tail every 3 s.
   useEffect(() => {
-    if (data?.agent.state !== 'running') return
+    if (!agentBusy(data?.agent.state)) return
     const t = setInterval(load, 3000)
     return () => clearInterval(t)
   }, [data?.agent.state, load])
@@ -181,14 +182,14 @@ function Transcript({ agentId, onBack, backLabel }: { agentId: string; onBack: (
       <div className="sticky top-0 z-10 flex items-center gap-2 border-b bg-background/95 px-4 py-2 backdrop-blur">
         <button onClick={onBack} className="touch-hitbox inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground hover:text-foreground touch:-ml-1 touch:h-10 touch:px-1 touch:text-[13px]"><ArrowLeft className="size-3.5" />{backLabel || t('Agents')}</button>
         <div className="min-w-0 flex-1 truncate text-sm font-medium">{a?.title || agentId}</div>
-        {st && a && <span className={cn('inline-flex items-center gap-1.5 text-xs', st.text)}><AgentStateDot state={a.state} />{st.label}</span>}
+        {st && a && <span className={cn('inline-flex items-center gap-1.5 text-xs', st.text)}><AgentStateDot state={a.state} />{agentStateLabel(a)}</span>}
         {a?.deepLink && (
           <a href={a.deepLink} className="touch-hitbox inline-flex shrink-0 items-center gap-1 text-xs text-primary hover:underline touch:h-10 touch:px-1 touch:text-[13px]" title={t('In der Paseo-App öffnen')}>
             Paseo<ExternalLink className="size-3" />
           </a>
         )}
       </div>
-      <div className="flex items-center gap-1.5 bg-muted/40 px-4 py-1.5 text-[11px] text-muted-foreground"><Eye className="size-3" />Read-only Transkript{a?.state === 'running' && t(' · aktualisiert live')}</div>
+      <div className="flex items-center gap-1.5 bg-muted/40 px-4 py-1.5 text-[11px] text-muted-foreground"><Eye className="size-3" />Read-only Transkript{agentBusy(a?.state) && t(' · aktualisiert live')}</div>
       <div className="flex flex-col gap-3 p-4">
         {error && <p className="text-sm text-destructive">{error}</p>}
         {!data && !error && <div className="flex justify-center py-8"><Loader variant="dots" /></div>}

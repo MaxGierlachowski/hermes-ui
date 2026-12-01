@@ -34,7 +34,7 @@ import { Outbox, queuedRow } from './src/outbox.mjs';
 import { callsOf, paseoItem, paseoTool } from './src/paseo-calls.mjs';
 import { linkRel, mergeLink, outputIds, paseoTerminal, REL_RANK } from './src/paseo-cli.mjs';
 import { HermesAgents } from './src/hermes-agents.mjs';
-import { agentColumn, agentsBusy, sortAgents } from './src/agent-column.mjs';
+import { agentColumn, agentsBusy, isBusyState, sortAgents } from './src/agent-column.mjs';
 import { extraLinks, mergeCardLinks } from './src/agent-links.mjs';
 import { Library } from './src/library/index.mjs';
 import { handleLibrary } from './src/library/routes.mjs';
@@ -370,7 +370,7 @@ function toCard(row) {
     override: !!overridden,
     running: autoColumn === 'doing' || (!!paseoNote && column === 'doing'),
     paseoNote,
-    paseo: agents.map(({ id, title, state, status, rel, account, kind, archived, pendingPermissions, createdAt, updatedAt, provider, match, via, successorOf, predecessorTitle }) => ({ id, title, state, status, rel, account, kind, archived, pendingCount: pendingPermissions?.length || 0, createdAt, updatedAt, ...(provider === 'hermes' ? { provider, match } : {}), ...(via && via !== 'transcript' ? { via } : {}), ...(successorOf ? { successorOf, predecessorTitle } : {}) })),
+    paseo: agents.map(({ id, title, state, status, rel, account, kind, archived, pendingPermissions, createdAt, updatedAt, provider, match, via, successorOf, predecessorTitle, backgroundTasks }) => ({ id, title, state, status, rel, account, kind, archived, pendingCount: pendingPermissions?.length || 0, createdAt, updatedAt, ...(provider === 'hermes' ? { provider, match } : {}), ...(via && via !== 'transcript' ? { via } : {}), ...(successorOf ? { successorOf, predecessorTitle } : {}), ...(backgroundTasks ? { backgroundTasks } : {}) })),
     activity: clip(activity, 220),
     initialPrompt: clip(prompt, 400),
     createdAt: row.started_at,
@@ -1029,7 +1029,8 @@ function observeAgent(id) {
     changed = true;
     setTimeout(() => { inbox.resolve(`perm:${rid}`, { by: 'elsewhere' }); pushInbox(); }, 1500);
   }
-  if (prev && prev.state === 'running' && v.state !== 'running' && !v.archived) {
+  // Done only once nothing runs any more: a turn that ends with background tasks is not the end yet.
+  if (prev && isBusyState(prev.state) && !isBusyState(v.state) && !v.archived) {
     const limit = v.state === 'error' && LIMIT_RE.test(v.lastError || '');
     const kind = v.state === 'error' ? (limit ? 'paseo-limit' : 'paseo-error') : (v.state === 'finished' || v.state === 'idle') ? 'paseo-done' : null;
     if (kind) {
@@ -1506,7 +1507,7 @@ const server = http.createServer(async (req, res) => {
     // Manual links (board.json attached / detached): an agent started outside any chat, or one linked wrongly.
     if (p === '/api/paseo/agents' && req.method === 'GET') {
       const list = [...paseo.agents.keys()].map((id) => paseo.view(id)).filter((a) => a.known && !a.archived)
-        .sort((a, b) => Number(b.state === 'running') - Number(a.state === 'running') || String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+        .sort((a, b) => Number(isBusyState(b.state)) - Number(isBusyState(a.state)) || String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
       return send(res, 200, { connected: paseo.connected, agents: list.map(({ id, title, state, status, account, kind, cwd, updatedAt, createdAt }) => ({ id, title, state, status, account, kind, cwd, updatedAt, createdAt })) });
     }
     if ((m = p.match(/^\/api\/sessions\/([^/]+)\/agents(?:\/([0-9a-f-]{36}))?$/)) && (req.method === 'POST' || (m[2] && req.method === 'DELETE'))) {

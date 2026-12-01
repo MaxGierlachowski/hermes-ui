@@ -1,9 +1,14 @@
 // N6: Hermes' own turn is over, but agents the chat started or steers still work: the card stays in
 // Doing (or Waiting while one waits for a permission). Agents are Paseo agents and Hermes' own child
 // agents (delegate_task subagents, terminal `hermes chat` runs, background processes; provider 'hermes'),
-// same rule for all.
+// same rule for all. A Paseo agent whose turn ended but whose background tasks (subagents, shells,
+// monitors) still run has the state 'background' and counts as busy too.
 
-const ORDER = { 'needs-attention': 0, running: 1, error: 2, finished: 3, idle: 4, closed: 5, unknown: 6, archived: 7 };
+const ORDER = { 'needs-attention': 0, running: 1, background: 2, error: 3, finished: 4, idle: 5, closed: 6, unknown: 7, archived: 8 };
+const BUSY = new Set(['running', 'background']);
+
+/** Whether an agent in this state is still at work (its turn, or background tasks after it). */
+export const isBusyState = (state) => BUSY.has(state);
 const REL_RANK = { created: 3, steers: 2, watches: 1 };
 
 /** Agents in the order the UI lists them: blocked, running, failed, done; started before steered. */
@@ -20,23 +25,27 @@ export const ownedAgents = (agents) => (agents || []).filter((a) => a.rel !== 'w
 export function agentColumn({ autoColumn, column, overridden, pending, system, agents, t }) {
   const owned = ownedAgents(agents);
   const blocked = owned.filter((a) => a.state === 'needs-attention');
-  const busy = owned.filter((a) => a.state === 'running');
+  const busy = owned.filter((a) => BUSY.has(a.state));
   let note = '';
   if (pending || system || (autoColumn !== 'waiting' && autoColumn !== 'doing')) return { column, note };
-  // Paseo-only wording stays as it was; only background processes say so; any other mix says "agents".
+  // Paseo-only wording stays as it was; only background processes say so; only agents working in the
+  // background count their tasks ("2 background tasks running"); any other mix says "agents".
   const own = busy.filter((a) => a.provider === 'hermes');
-  const k = !own.length ? 'paseo' : own.length === busy.length && own.every((a) => a.kind === 'process') ? 'procs' : 'agents';
+  const tasks = busy.every((a) => a.state === 'background') ? busy.reduce((n, a) => n + (a.backgroundTasks || 0), 0) : 0;
+  const k = tasks ? (tasks === 1 ? 'bgTask' : 'bgTasks')
+    : !own.length ? 'paseo' : own.length === busy.length && own.every((a) => a.kind === 'process') ? 'procs' : 'agents';
+  const n = tasks || busy.length;
   if (blocked.length) {
     note = t('paseoBlocked', { title: blocked[0].title });
     if (autoColumn === 'waiting' && !overridden) column = 'waiting';
   } else if (busy.length && autoColumn === 'waiting') {
-    note = t(`${k}RunningList`, { n: busy.length, titles: busy.map((a) => a.title).join(', ') });
+    note = t(`${k}RunningList`, { n, titles: busy.map((a) => a.title).join(', ') });
     if (!overridden) column = 'doing';
   } else if (busy.length) {
-    note = t(`${k}Running`, { n: busy.length });
+    note = t(`${k}Running`, { n });
   }
   return { column, note };
 }
 
 /** Whether a chat still counts as busy for the inbox's done rule (same rule as the columns). */
-export const agentsBusy = (agents) => ownedAgents(agents).some((a) => a.state === 'running' || a.state === 'needs-attention');
+export const agentsBusy = (agents) => ownedAgents(agents).some((a) => BUSY.has(a.state) || a.state === 'needs-attention');

@@ -20,7 +20,8 @@ export type PendingPrompt = {
   at: number
 }
 
-export type AgentState = 'running' | 'idle' | 'closed' | 'error' | 'needs-attention' | 'finished' | 'archived' | 'unknown'
+// 'background': the agent's turn ended, but its background tasks (subagents, shells, monitors) still run.
+export type AgentState = 'running' | 'background' | 'idle' | 'closed' | 'error' | 'needs-attention' | 'finished' | 'archived' | 'unknown'
 // provider 'hermes': an agent Hermes started itself (delegate_task subagent, kind 'subagent'; a terminal
 // `hermes chat` run, kind 'terminal'; a terminal command in the background, kind 'process'). match says how it was tied to the chat: 'id' / 'goal' / 'order'
 // (Hermes' own parent link) or 'prompt' / 'time' (terminal runs: a heuristic, shown as such).
@@ -30,7 +31,7 @@ export type AgentMatch = 'id' | 'goal' | 'order' | 'prompt' | 'time' | null
 // session, the successor of a linked agent (labels.predecessor), or attached by hand. Absent = transcript.
 /** How an agent is tied to a chat; `transcript` (the chat's own calls) only in the agents list, not on the chips. */
 export type AgentVia = 'transcript' | 'label' | 'successor' | 'manual'
-export type PaseoChip = { id: string; title: string | null; state: AgentState; status: string; rel: 'created' | 'steers' | 'watches'; account: string | null; kind: string | null; archived: boolean; pendingCount: number; createdAt?: string | null; updatedAt?: string | null; provider?: AgentProvider; match?: AgentMatch; via?: AgentVia; successorOf?: string | null; predecessorTitle?: string | null }
+export type PaseoChip = { id: string; title: string | null; state: AgentState; status: string; rel: 'created' | 'steers' | 'watches'; account: string | null; kind: string | null; archived: boolean; pendingCount: number; createdAt?: string | null; updatedAt?: string | null; provider?: AgentProvider; match?: AgentMatch; via?: AgentVia; successorOf?: string | null; predecessorTitle?: string | null; backgroundTasks?: number }
 export type PaseoAgent = PaseoChip & {
   known: boolean
   pendingPermissions?: { kind: string; name: string; title: string | null }[]
@@ -43,6 +44,8 @@ export type PaseoAgent = PaseoChip & {
   updatedAt?: string | null
   createdAt?: string | null
   deepLink?: string | null
+  // What still runs in the background (paseo-mcp >= 0.6); kind agent | shell | monitor | other.
+  backgroundTaskList?: { id: string; kind: string; description: string | null; startedAt: string }[]
   // provider 'hermes'
   profile?: string | null
   sessionId?: string | null
