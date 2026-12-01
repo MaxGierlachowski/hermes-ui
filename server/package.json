@@ -4,8 +4,14 @@
   "description": "Headless backend and CLI of Hermes UI, a Kanban board for Hermes Agent sessions with remote access over iroh.",
   "type": "module",
   "license": "MIT",
-  "repository": { "type": "git", "url": "git+https://github.com/MaxGierlachowski/hermes-ui.git", "directory": "server" },
-  "engines": { "node": ">=24" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MaxGierlachowski/hermes-ui.git",
+    "directory": "server"
+  },
+  "engines": {
+    "node": ">=24"
+  },
   "bin": {
     "hermes-ui": "bin/hermes-ui.mjs",
     "hermes-kanban": "bin/hermes-ui.mjs"
@@ -13,14 +19,16 @@
   "scripts": {
     "serve": "node bin/hermes-ui.mjs serve",
     "pair": "node bin/hermes-ui.mjs pair",
-    "check": "for f in server.mjs bin/*.mjs src/*.mjs src/plugins/*.mjs plugins/*/*.mjs scripts/*.mjs ../scripts/release-tarball.mjs; do node --check \"$f\" || exit 1; done",
+    "check": "for f in server.mjs bin/*.mjs src/*.mjs src/library/*.mjs src/plugins/*.mjs plugins/*/*.mjs scripts/*.mjs ../scripts/release-tarball.mjs; do node --check \"$f\" || exit 1; done",
     "test": "node --test \"test/*.test.mjs\""
   },
   "dependencies": {
     "@getpaseo/client": "0.15.0",
     "@modelcontextprotocol/sdk": "1.32.2",
     "qrcode": "^1.5.4",
-    "web-push": "4.0.0"
+    "smol-toml": "1.9.1",
+    "web-push": "4.0.0",
+    "yaml": "2.9.1"
   },
   "files": ["bin/", "src/", "plugins/", "scripts/", "server.mjs"]
 }

@@ -12,6 +12,7 @@ import { Icon } from '@/components/ui/icon'
 import { SessionCard } from '@/components/SessionCard'
 import { LoadMoreFooter, onColumnScroll } from '@/components/LoadMore'
 import { Inbox } from '@/components/Inbox'
+import { Library } from '@/components/library/Library'
 import { OfflineBanner, SyncBar } from '@/components/SyncBar'
 import { badgeCount, bootstrap, exitDemo, loadSessions, prefetchThread, setPrefs, setTab, useStore, type Tab } from '@/lib/store'
 import { useTabs, type TabDef } from '@/lib/tabs'
@@ -172,7 +173,7 @@ function BottomBar() {
   const tabs = useTabs()
   const insets = useSafeAreaInsets()
   const Item = ({ id, icon, label }: TabDef) => (
-    <Pressable onPress={() => { haptic('select'); setTab(id) }} className="h-14 flex-1 items-center justify-center gap-0.5" accessibilityRole="tab" accessibilityState={{ selected: tab === id }} accessibilityLabel={label}>
+    <Pressable testID={`tab-${id}`} onPress={() => { haptic('select'); setTab(id) }} className="h-14 flex-1 items-center justify-center gap-0.5" accessibilityRole="tab" accessibilityState={{ selected: tab === id }} accessibilityLabel={label}>
       <View>
         <Icon as={icon} size={22} tone={tab === id ? 'primary' : 'muted-foreground'} />
         {id === 'inbox' && badge > 0 && (
@@ -223,6 +224,8 @@ export default function Home() {
   const hydrated = useStore((s) => s.hydrated)
   const insets = useSafeAreaInsets()
   const layout = layoutFor(useWindowDimensions().width)
+  const [librarySeen, setLibrarySeen] = useState(tab === 'library')
+  useEffect(() => { if (tab === 'library') setLibrarySeen(true) }, [tab])
   if (auth === 'unknown') return <View className="flex-1 bg-background" />
   if (auth === 'unpaired') return <Redirect href="/pair" />
   // With a cached board the app shows it at once, also while connecting or offline.
@@ -244,10 +247,12 @@ export default function Home() {
       <SyncBar />
       <OfflineBanner />
       {content ? (
-        // Both tabs stay mounted: switching is instant and keeps each one's scroll position.
+        // Board and inbox stay mounted: switching is instant and keeps each one's scroll position. The library
+        // mounts on its first visit (it loads its own data then).
         <View className="flex-1">
           <View className="flex-1" style={tab !== 'board' ? HIDDEN : undefined}>{layout === 'tablet' ? <TwoColumnBoard /> : <Board />}</View>
           <View className="flex-1" style={tab !== 'inbox' ? HIDDEN : undefined}><Inbox /></View>
+          {librarySeen && <View className="flex-1" style={tab !== 'library' ? HIDDEN : undefined}><Library /></View>}
           {seen.map((id) => <View key={id} className="flex-1" style={tab !== id ? HIDDEN : undefined}><PluginTab tabId={id} layout={layout} /></View>)}
         </View>
       ) : auth === 'connecting' ? (

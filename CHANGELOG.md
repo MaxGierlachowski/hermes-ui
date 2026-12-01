@@ -18,6 +18,18 @@ All notable changes. The backend + web UI and the app share one repository; app 
 - Without the companion, or with a server Hermes does not allow, the tab shows the setup steps.
 - Demo: `/demo?tab=plugin:mails` (fictional threads); `/demo?enable=example` for the example plugin.
 
+### Skills & MCPs: one tab for the skills and MCP servers of Hermes and Paseo's agents
+- New tab next to Board and Inbox (desktop ⌘L, phone tab bar): every skill and MCP server of every Hermes
+  profile, every Claude Code config dir of Paseo's providers and Codex, one card per item with its
+  targets and whether the copies agree. Create, edit (Markdown with preview), import (paste, folder /
+  zip, git, Hermes registry), add MCP servers by form or pasted `mcpServers` JSON, switch on/off per
+  target, test a connection, remove, sync with a diff preview (copy or link), undo.
+- "Always synced": a target set per item; edits go to all of them, outside changes show as drift, opt-in
+  auto-sync. Secrets stay on the server (names and masks only, write-only edits).
+- Backend: `server/src/library/`, `/api/library/…`, `library` SSE event, `<data-dir>/library.json`; new
+  dependencies `yaml` and `smol-toml`. Config: `HERMES_UI_LIBRARY*`, `HERMES_UI_CLAUDE_DIR`, `CODEX_HOME`,
+  `HERMES_UI_HERMES_BIN`. [ADR 0016](docs/decisions/0016-library-skills-and-mcp-servers.md).
+
 ### Plugins
 - **Plugin host** ([ADR 0015](docs/decisions/0015-plugin-host.md), [docs/plugins.md](docs/plugins.md)):
   bundled backend plugins add tabs next to Board and Inbox. Settings → Plugins: switch on with consent

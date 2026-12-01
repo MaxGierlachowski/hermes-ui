@@ -1,7 +1,7 @@
-// The home tabs: board and inbox, then one tab per tab of every switched-on plugin (in catalog order).
+// The home tabs: board, inbox and the Skills & MCPs library, then one tab per tab of every switched-on plugin (in catalog order).
 // One list for the phone's bottom bar, the desktop header, the ⌘ shortcuts and the command palette.
 import { useMemo } from 'react'
-import { Inbox, LayoutGrid, type LucideIcon } from 'lucide-react-native'
+import { Blocks, Inbox, LayoutGrid, type LucideIcon } from 'lucide-react-native'
 import { parsePluginTab, type PluginInfo } from '@shared/plugins'
 import type { Tab } from './store'
 import { useStore } from './store'
@@ -12,6 +12,7 @@ export type TabDef = { id: Tab; label: string; icon: LucideIcon; plugin?: string
 const BUILTIN: TabDef[] = [
   { id: 'board', label: 'Board', icon: LayoutGrid },
   { id: 'inbox', label: 'Inbox', icon: Inbox },
+  { id: 'library', label: 'Skills & MCPs', icon: Blocks },
 ]
 
 /** Plugin tabs show while a plugin is switched on (also in setup or error, so the tab can say why). */
