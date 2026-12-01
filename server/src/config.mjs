@@ -169,6 +169,19 @@ export function loadConfig(argv = []) {
       ignore: (get('HERMES_UI_AUTOMATIONS_IGNORE', 'automations-ignore', '') || '').split(',').map((x) => x.trim()).filter(Boolean),
       intervalS: Math.max(5, Number(get('HERMES_UI_AUTOMATIONS_INTERVAL', 'automations-interval', 15)) || 15),
     },
+    // Library tab: skills and MCP servers of Hermes and the agents Paseo starts (src/library/, ADR 0015).
+    library: {
+      enabled: get('HERMES_UI_LIBRARY', 'library', 'on') !== 'off',
+      // How often outside changes (agents writing skills, hand edits) are looked for, in seconds.
+      intervalS: Math.max(2, Number(get('HERMES_UI_LIBRARY_INTERVAL', 'library-interval', 10)) || 10),
+      // The hermes CLI ("Test connection" of Hermes servers, the skills registry); "off" = never call it.
+      hermesBin: (() => { const b = get('HERMES_UI_HERMES_BIN', 'hermes-bin', 'hermes'); return b === 'off' ? '' : expand(b); })(),
+      env: {
+        HERMES_UI_LIBRARY_TARGETS: get('HERMES_UI_LIBRARY_TARGETS', 'library-targets', ''),
+        HERMES_UI_CLAUDE_DIR: get('HERMES_UI_CLAUDE_DIR', 'claude-dir', ''),
+        CODEX_HOME: get('CODEX_HOME', 'codex-home', ''),
+      },
+    },
     tailscale: { authKey: get('TS_AUTHKEY', 'ts-authkey', ''), hostname: get('TS_HOSTNAME', 'ts-hostname', 'hermes-ui') },
     paseo: {
       mode: get('HERMES_UI_PASEO', 'paseo', 'auto'), // auto | off
