@@ -20,7 +20,7 @@ import { FileOpenContext } from '@/components/files/FileChip'
 import { TransitionReady } from '@/components/Media'
 import { Sheet } from '@/components/Sheet'
 import { SyncBar } from '@/components/SyncBar'
-import { COLUMN_COLOR, StatusDot, sourceIcon } from '@/components/status'
+import { COLUMN_COLOR, StatusDot, agentBusy, sourceIcon } from '@/components/status'
 import { ThreadList, type Row } from './ThreadList'
 import { SUMMARY_PILL_SPACE, SummaryPill, useSummaryPill } from './SummaryPill'
 import { getState, interrupt, openThread, sendMessage, setColumn, useStore } from '@/lib/store'
@@ -117,7 +117,7 @@ export function ThreadPane({ sessionId, embedded = false }: { sessionId: string;
   const summary = useSummaryPill(sessionId, session?.draft ? 0 : messages.length, !!session?.running || !!session?.pending?.length)
 
   const agents = session?.paseo?.length || 0
-  const agentsRunning = session?.paseo?.filter((a) => a.state === 'running' && a.rel !== 'watches').length || 0
+  const agentsRunning = session?.paseo?.filter((a) => agentBusy(a.state) && a.rel !== 'watches').length || 0
   return (
     <View className="flex-1 bg-background">
       <View className={cn('flex-row gap-1 border-b border-border', embedded ? 'items-start px-2 py-2' : 'items-center px-1 pb-1')} style={embedded ? undefined : { paddingTop: insets.top + 2 }}>

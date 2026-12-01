@@ -18,6 +18,16 @@ All notable changes. The backend + web UI and the app share one repository; app 
 - Tokens and rules: [design.md, Layout](docs/design.md#layout). Screenshots of every tab at 1024, 1440,
   1920, 1440 with the chat pane and on a phone, light and dark, both engines: `docs/images/layout/`.
 
+### Agents working in the background
+- **A Paseo agent whose turn ended but whose background tasks still run** (subagents started with
+  `run_in_background`, background shells, monitors) is no longer "idle": it has the new state
+  **background**, keeps its card in Doing with the note "2 background tasks running: <agent>" (DE:
+  "2 Hintergrundaufgaben laufen: …"), and the agent list shows "working in the background (2)" with what
+  runs. The inbox's "agent finished" entry comes when the last background task is done. Needs
+  **paseo-mcp 0.6** (its `backgroundTasks`); with an older one or the daemon source only shells and
+  monitors count. **Backend changed.** See [ADR 0018](docs/decisions/0018-background-tasks-keep-agents-busy.md),
+  [features.md](docs/features.md#linking-agents-to-chats).
+
 ### Settings, redone; installing plugins
 - **Settings keep the app header** (desktop): they open as an area of the home screen under the same
   header as Board, Inbox and Skills & MCPs, with the sections on the left (General, Board, Notifications,
