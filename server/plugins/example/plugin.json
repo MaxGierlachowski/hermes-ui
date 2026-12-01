@@ -1,0 +1,21 @@
+{
+  "id": "example",
+  "name": "Example",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "description": "A tiny plugin without external I/O: a three-column board kept in its own storage. Shows every view section and the approval flow; doubles as the test fixture of the plugin host.",
+  "icon": "puzzle",
+  "dev": true,
+  "capabilities": ["storage", "inbox"],
+  "tabs": [{ "id": "example", "label": "Example", "view": "board" }],
+  "settings": [
+    { "key": "greeting", "type": "string", "label": "Greeting", "description": "Shown on every card's detail.", "default": "Hello" },
+    { "key": "mode", "type": "enum", "label": "Mode", "options": [{ "value": "calm", "label": "Calm" }, { "value": "busy", "label": "Busy" }], "default": "calm" },
+    { "key": "limit", "type": "number", "label": "Cards", "min": 1, "max": 50, "default": 3 },
+    { "key": "allowPublish", "type": "boolean", "label": "Allow publishing", "description": "The external action (approval needed).", "default": true },
+    { "key": "tags", "type": "string[]", "label": "Tags" },
+    { "key": "token", "type": "secret", "label": "API token", "description": "Write-only: never shown again." },
+    { "key": "failBoard", "type": "boolean", "label": "Fail the board (test)", "default": false },
+    { "key": "failTimer", "type": "boolean", "label": "Fail a timer (test)", "default": false }
+  ]
+}

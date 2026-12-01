@@ -137,7 +137,8 @@ export type Device = { id: string; name: string; via: string; remote: boolean; i
 export type Upload = { name?: string; type: string; data: string }
 export type OutgoingMessage = { text: string; title?: string; test?: boolean; draft?: boolean; images: Upload[]; audio: Upload | null }
 
-export type Tab = 'board' | 'inbox'
+/** A home tab: board, inbox or a plugin's tab (`plugin:<id>`, shared/plugins.ts). */
+export type Tab = 'board' | 'inbox' | `plugin:${string}`
 
 export type PaseoPermission = {
   id: string
@@ -161,9 +162,9 @@ export type OpenItem =
 
 export type InboxKind = 'approval' | 'clarify' | 'permission' | 'done' | 'error' | 'paseo-done' | 'paseo-error' | 'paseo-limit' | 'automation'
 
-/** Where an inbox entry comes from: chats, agents, or automations (cron runs, webhook runs, `POST /api/notify`). */
-export type InboxSource = 'hermes' | 'paseo' | 'cron' | 'webhook' | 'notify'
-export const AUTOMATION_SOURCES: readonly InboxSource[] = ['cron', 'webhook', 'notify']
+/** Where an inbox entry comes from: chats, agents, or automations (cron runs, webhook runs, `POST /api/notify`, plugins). */
+export type InboxSource = 'hermes' | 'paseo' | 'cron' | 'webhook' | 'notify' | 'plugin'
+export const AUTOMATION_SOURCES: readonly InboxSource[] = ['cron', 'webhook', 'notify', 'plugin']
 
 /** One entry of the inbox history (backend data/inbox.json). */
 export type InboxItem = {
@@ -193,6 +194,9 @@ export type InboxItem = {
   jobId?: string
   /** The same error again (same group, same text): folded into this entry instead of a new one. */
   repeat?: number
+  /** source plugin: the plugin's id, and the item an entry is about (opens `#/plugin:<id>/<item>`). */
+  plugin?: string
+  pluginItem?: string
 }
 
 export type PushSettings = {
@@ -206,6 +210,8 @@ export type PushSettings = {
   automationErrors: boolean
   /** Messages sent with `POST /api/notify` / `hermes-ui notify` (level error counts as automationErrors). */
   notify: boolean
+  /** Plugins with the push capability (`plugins`). */
+  plugins?: boolean
   skipWhenVisible: boolean
   quiet: { enabled: boolean; from: string; to: string }
   tz: string | null

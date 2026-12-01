@@ -27,12 +27,18 @@ export function fakeUi(dir) {
 
 /**
  * @param {Record<string,string>} env extra environment (HERMES_UI_AUTH, HERMES_UI_BASE_PATH, …)
- * @param {{ sessions?: Parameters<typeof fakeHermesState>[1], stateDb?: (file: string) => Promise<void> | void }} [opts]
- *   sessions: Hermes sessions to put into state.db; stateDb: builds state.db itself (large fixtures)
- * @returns {Promise<{ port: number, base: string, log: () => string, stop: () => Promise<void> }>}
+ * @param {{ sessions?: Parameters<typeof fakeHermesState>[1], stateDb?: (file: string) => Promise<void> | void, data?: Record<string, unknown> }} [opts]
+ *   sessions: Hermes sessions to put into state.db; stateDb: builds state.db itself (large fixtures);
+ *   data: files to put into the data dir before the start (relative path → JSON value)
+ * @returns {Promise<{ port: number, base: string, dataDir: string, log: () => string, stop: () => Promise<void> }>}
  */
-export async function startServer(env = {}, { sessions, stateDb } = {}) {
+export async function startServer(env = {}, { sessions, stateDb, data } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-ui-test-'));
+  for (const [rel, value] of Object.entries(data || {})) {
+    const file = path.join(tmp, 'data', rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(value));
+  }
   if (sessions) await fakeHermesState(path.join(tmp, 'hermes', 'state.db'), sessions);
   if (stateDb) { fs.mkdirSync(path.join(tmp, 'hermes'), { recursive: true }); await stateDb(path.join(tmp, 'hermes', 'state.db')); }
   const port = await freePort();
@@ -65,7 +71,7 @@ export async function startServer(env = {}, { sessions, stateDb } = {}) {
   }
   const stop = async () => { if (child.exitCode === null && child.signalCode === null) { child.kill('SIGTERM'); await exited; } fs.rmSync(tmp, { recursive: true, force: true }); };
   if (!started) { await stop(); throw Object.assign(new Error(`server did not start:\n${out}`), { output: out }); }
-  return { port, base: `http://127.0.0.1:${port}`, log: () => out, stop };
+  return { port, base: `http://127.0.0.1:${port}`, dataDir: path.join(tmp, 'data'), log: () => out, stop };
 }
 
 /** Runs the server expecting it to refuse to start; resolves with its output. */

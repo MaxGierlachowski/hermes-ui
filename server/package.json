@@ -13,7 +13,7 @@
   "scripts": {
     "serve": "node bin/hermes-ui.mjs serve",
     "pair": "node bin/hermes-ui.mjs pair",
-    "check": "for f in server.mjs bin/*.mjs src/*.mjs scripts/*.mjs ../scripts/release-tarball.mjs; do node --check \"$f\" || exit 1; done",
+    "check": "for f in server.mjs bin/*.mjs src/*.mjs src/plugins/*.mjs plugins/*/*.mjs scripts/*.mjs ../scripts/release-tarball.mjs; do node --check \"$f\" || exit 1; done",
     "test": "node --test \"test/*.test.mjs\""
   },
   "dependencies": {
@@ -22,5 +22,5 @@
     "qrcode": "^1.5.4",
     "web-push": "4.0.0"
   },
-  "files": ["bin/", "src/", "scripts/", "server.mjs"]
+  "files": ["bin/", "src/", "plugins/", "scripts/", "server.mjs"]
 }

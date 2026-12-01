@@ -36,6 +36,7 @@ import { linkRel, mergeLink, outputIds, paseoTerminal, REL_RANK } from './src/pa
 import { HermesAgents } from './src/hermes-agents.mjs';
 import { agentColumn, agentsBusy, sortAgents } from './src/agent-column.mjs';
 import { extraLinks, mergeCardLinks } from './src/agent-links.mjs';
+import { createPluginHost } from './src/plugins/host.mjs';
 import QRCode from 'qrcode';
 
 const cfg = loadConfig(process.argv.slice(2));
@@ -920,6 +921,12 @@ if (automations) {
   setInterval(scan, cfg.automations.intervalS * 1000);
 }
 
+// Plugins (src/plugins/, ADR 0015): bundled first-party plugins, switched on in Settings → Plugins.
+const plugins = await createPluginHost({
+  cfg, broadcast, inbox, notify, gateway,
+  startSession: ({ title, text }) => startSession({ title, text }),
+});
+
 function recordRequest(sid, pr) {
   if (!pr?.prompt_id || inbox.has(`req:${pr.prompt_id}`)) return;
   const title = sessionTitle(sid) || t('newSession');
@@ -1199,6 +1206,9 @@ const server = http.createServer(async (req, res) => {
     if (!auth) return send(res, 401, { error: 'unauthorized' });
     // Who did something, for logs and inbox entries: the paired device, the proxy's user or "token".
     const actor = auth.device?.name || auth.user || auth.via;
+
+    // ---- plugins: catalog, settings, views and actions (src/plugins/host.mjs) ----
+    if (p === '/api/plugins' || p.startsWith('/api/plugins/')) return plugins.http(req, res, { url, path: p, actor, send });
 
     if (p === '/api/logout' && req.method === 'POST') {
       if (auth.device) { devices.revoke(auth.device.id); push?.removeDevice(auth.device.id); }
@@ -1570,6 +1580,7 @@ server.listen(PORT, HOST, () => {
   syncIrohAccess();
   remote.start();
   hermesAgents.scan();
+  plugins.startAll().catch((err) => console.error('plugins', err));
   if (PASEO_ON) {
     scanPaseoRefs();
     paseo.connect();
