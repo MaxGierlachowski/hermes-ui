@@ -1,11 +1,12 @@
 // The wide layout (desktop app, browser window, large tablet): header with the window's drag region,
 // the board as four columns, the chat in a resizable split pane next to it, search as the ⌘K palette
-// and "new chat" as a dialog. Keyboard: ⌘K / ⌘N / ⌘1–4 / ↑↓←→ / Enter / Esc / ⌘, (see KEYS below).
+// and "new chat" as a dialog, the Skills & MCPs library as a third tab. Keyboard: ⌘K / ⌘N / ⌘B / ⌘I / ⌘L /
+// ⌘1–4 / ↑↓←→ / Enter / Esc / ⌘, (see KEYS below).
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react'
 import { Pressable, View, useWindowDimensions } from 'react-native'
 import { router } from 'expo-router'
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import { Inbox as InboxIcon, LayoutGrid, Plus, Search, Settings, X } from 'lucide-react-native'
+import { Blocks, Inbox as InboxIcon, LayoutGrid, Plus, Search, Settings, X } from 'lucide-react-native'
 import { COLUMNS } from '@shared/types'
 import { Text } from '@/components/ui/text'
 import { Button } from '@/components/ui/button'
@@ -14,6 +15,7 @@ import { Kbd } from '@/components/ui/kbd'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Inbox } from '@/components/Inbox'
+import { Library, focusLibrarySearch } from '@/components/library/Library'
 import { OfflineBanner, SyncBar } from '@/components/SyncBar'
 import { SearchPanel } from '@/components/SearchPanel'
 import { Composer } from '@/components/Composer'
@@ -43,8 +45,8 @@ function Header() {
   const tab = useStore((s) => s.tab)
   const demo = useStore((s) => s.demo)
   const badge = useStore((s) => badgeCount(s))
-  const Tab = ({ id, icon, label }: { id: 'board' | 'inbox'; icon: typeof LayoutGrid; label: string }) => (
-    <Pressable onPress={() => setTab(id)} className={cn('h-7 flex-row items-center gap-1.5 rounded-md border border-transparent px-2.5 web:transition-colors', tab === id ? 'bg-background dark:border-input dark:bg-input/30' : 'web:hover:bg-background/50')} style={tab === id ? shadow('sm') : undefined} accessibilityRole="tab" accessibilityState={{ selected: tab === id }}>
+  const Tab = ({ id, icon, label }: { id: 'board' | 'inbox' | 'library'; icon: typeof LayoutGrid; label: string }) => (
+    <Pressable testID={`tab-${id}`} onPress={() => setTab(id)} className={cn('h-7 flex-row items-center gap-1.5 rounded-md border border-transparent px-2.5 web:transition-colors', tab === id ? 'bg-background dark:border-input dark:bg-input/30' : 'web:hover:bg-background/50')} style={tab === id ? shadow('sm') : undefined} accessibilityRole="tab" accessibilityState={{ selected: tab === id }}>
       <Icon as={icon} size={14} tone={tab === id ? 'foreground' : 'muted-foreground'} />
       <Text className={cn('text-[13px] font-medium', tab !== id && 'text-muted-foreground')}>{label}</Text>
       {id === 'inbox' && badge > 0 && <View className="h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1"><Text className="text-[10px] font-semibold tabular-nums text-primary-foreground">{badge > 99 ? '99+' : badge}</Text></View>}
@@ -66,6 +68,7 @@ function Header() {
       <View className="flex-row items-center gap-0.5 rounded-lg bg-muted p-0.5">
         <Tab id="board" icon={LayoutGrid} label="Board" />
         <Tab id="inbox" icon={InboxIcon} label="Inbox" />
+        <Tab id="library" icon={Blocks} label="Skills & MCPs" />
       </View>
       <Pressable onPress={showSearch} className="ml-2 h-8 w-64 flex-row items-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 web:transition-colors web:hover:bg-muted" accessibilityLabel={t('Suche')} {...({ dataSet: { tip: 'off' } } as object)}>
         <Icon as={Search} size={14} tone="muted-foreground" />
@@ -129,7 +132,7 @@ function Overlay() {
             onCommand={(id) => {
               setOverlay(null)
               if (id === 'new-chat') showNewChat()
-              else if (id === 'board' || id === 'inbox') setTab(id)
+              else if (id === 'board' || id === 'inbox' || id === 'library') setTab(id)
               else if (id === 'settings') router.push('/settings')
             }}
           />
@@ -163,7 +166,8 @@ export function DesktopHome() {
   const { lists } = useMemo(() => groupSessions(sessions), [sessions])
   const [sel, setSel] = useState<{ col: number; idx: number } | null>(null)
   const [inboxSeen, setInboxSeen] = useState(tab === 'inbox')
-  useEffect(() => { if (tab === 'inbox') setInboxSeen(true) }, [tab])
+  const [librarySeen, setLibrarySeen] = useState(tab === 'library')
+  useEffect(() => { if (tab === 'inbox') setInboxSeen(true); if (tab === 'library') setLibrarySeen(true) }, [tab])
 
   // Split view: thread width in px, remembered; the board keeps at least 520 px.
   const [split, setSplit] = useState(Math.round(width * 0.42))
@@ -178,28 +182,28 @@ export function DesktopHome() {
   const act = (id: string) => {
     if (id === 'search') showSearch()
     else if (id === 'new-chat') showNewChat()
-    else if (id === 'board' || id === 'inbox') setTab(id)
+    else if (id === 'board' || id === 'inbox' || id === 'library') setTab(id)
     else if (id === 'settings') router.push('/settings')
     else if (id === 'close') { if (overlay) setOverlay(null); else if (openId) closeThread() }
     else if (id.startsWith('column-')) { setTab('board'); move(Number(id.slice(7)) - 1, 0) }
   }
   useEffect(() => onShellAction(act), [overlay, openId, lists])
 
-  // KEYS: ⌘K or / search · ⌘N or n new chat · ⌘B / ⌘I board / inbox · ⌘1–4 a column · ↑ ↓ ← → move
-  // in the board · Enter open · Esc close the dialog, then the chat · ⌘, settings.
+  // KEYS: ⌘K or / search (in the library: its own search) · ⌘N or n new chat · ⌘B / ⌘I / ⌘L board / inbox /
+  // library · ⌘1–4 a column · ↑ ↓ ← → move in the board · Enter open · Esc close the dialog, then the chat · ⌘, settings.
   useKeydown((e) => {
     if (hasLayer()) return // a lightbox, sheet or menu is open: Esc and the keys are its own
     if (e.meta && e.key.toLowerCase() === 'k') { e.preventDefault(); setOverlay(overlay === 'search' ? null : 'search'); return }
     if (e.meta && e.key.toLowerCase() === 'n') { e.preventDefault(); act('new-chat'); return }
     if (e.meta && e.key === ',') { e.preventDefault(); act('settings'); return }
-    if (e.meta && (e.key === 'b' || e.key === 'i')) { e.preventDefault(); setTab(e.key === 'b' ? 'board' : 'inbox'); return }
+    if (e.meta && (e.key === 'b' || e.key === 'i' || e.key === 'l')) { e.preventDefault(); setTab(e.key === 'b' ? 'board' : e.key === 'i' ? 'inbox' : 'library'); return }
     if (e.meta && /^[1-4]$/.test(e.key)) { e.preventDefault(); act(`column-${e.key}`); return }
     if (e.key === 'Escape') {
       if (overlay) { e.preventDefault(); setOverlay(null) } else if (openId && !e.typing) { e.preventDefault(); closeThread() } else if (sel && !e.typing) setSel(null)
       return
     }
     if (e.typing || overlay || e.meta) return
-    if (e.key === '/') { e.preventDefault(); showSearch(); return }
+    if (e.key === '/') { e.preventDefault(); if (tab === 'library') focusLibrarySearch(); else showSearch(); return }
     if (e.key === 'n') { e.preventDefault(); showNewChat(); return }
     if (tab !== 'board') return
     if (!sel && ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'j', 'k'].includes(e.key)) { e.preventDefault(); move(Math.max(0, COLUMNS.findIndex((c) => lists[c.id].length)), 0); return }
@@ -222,6 +226,7 @@ export function DesktopHome() {
           {/* The inbox stays mounted after its first visit: switching back is instant and keeps its scroll position. */}
           <View className="flex-1" style={tab === 'board' ? undefined : HIDDEN}><BoardColumns lists={lists} visible={4} selection={sel} openId={openId} /></View>
           {inboxSeen && <View className="mx-auto w-full max-w-[760px] flex-1" style={tab === 'inbox' ? undefined : HIDDEN}><Inbox /></View>}
+          {librarySeen && <View className="flex-1" style={tab === 'library' ? undefined : HIDDEN}><Library /></View>}
         </View>
         {openId && (
           <>

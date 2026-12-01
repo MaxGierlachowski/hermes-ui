@@ -58,6 +58,8 @@ ${isDesktop ? 'html { cursor: default; } a, [role="button"], [role="tab"] { curs
 [data-hk-anim="overlay"] { animation: hk-fade-in 150ms ease-out; }
 [data-hk-anim="dialog"] { animation: hk-zoom-in 180ms cubic-bezier(0.16, 1, 0.3, 1); }
 [data-hk-anim="menu"] { animation: hk-pop-in 120ms ease-out; transform-origin: top left; }
+@keyframes hk-slide-in { from { opacity: 0.6; transform: translateX(24px) } }
+[data-hk-anim="sheet"] { animation: hk-slide-in 200ms cubic-bezier(0.16, 1, 0.3, 1); }
 @media (prefers-reduced-motion: reduce) { [data-hk-anim], .hk-tip { animation: none !important; } }
 /* Tooltip for icon buttons (tooltip.web.ts): shadcn's dark-on-light pill. */
 .hk-tip { position: fixed; z-index: 100; pointer-events: none; max-width: 280px; padding: 6px 12px; border-radius: 6px;

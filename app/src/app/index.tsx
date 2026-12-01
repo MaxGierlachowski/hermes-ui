@@ -4,7 +4,7 @@ import { Pager, type PagerHandle } from '@/components/Pager'
 import { FlashList } from '@shopify/flash-list'
 import { Redirect, router } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { Inbox as InboxIcon, LayoutGrid, Plus, Search, Settings, WifiOff } from 'lucide-react-native'
+import { Blocks, Inbox as InboxIcon, LayoutGrid, Plus, Search, Settings, WifiOff } from 'lucide-react-native'
 import { COLUMNS, type Column, type Session } from '@shared/types'
 import { Text } from '@/components/ui/text'
 import { Button } from '@/components/ui/button'
@@ -12,6 +12,7 @@ import { Icon } from '@/components/ui/icon'
 import { SessionCard } from '@/components/SessionCard'
 import { LoadMoreFooter, onColumnScroll } from '@/components/LoadMore'
 import { Inbox } from '@/components/Inbox'
+import { Library } from '@/components/library/Library'
 import { OfflineBanner, SyncBar } from '@/components/SyncBar'
 import { badgeCount, bootstrap, exitDemo, loadSessions, prefetchThread, setPrefs, setTab, useStore } from '@/lib/store'
 import { groupSessions } from '@/lib/board'
@@ -36,8 +37,8 @@ function Header() {
     <View className="flex-row items-center gap-1 border-b border-border bg-background px-2 pb-1" style={{ paddingTop: insets.top + 4 }}>
       <View className="flex-1 flex-row items-center gap-2 pl-2">
         {/* The web UI's brand: logo tile + name; the inbox tab shows its own title. */}
-        {tab === 'inbox'
-          ? <Text className="text-[17px] font-semibold">Inbox</Text>
+        {tab !== 'board'
+          ? <Text className="text-[17px] font-semibold">{tab === 'inbox' ? 'Inbox' : 'Skills & MCPs'}</Text>
           : <>
             <View className="h-7 w-7 items-center justify-center rounded-lg bg-primary"><Text className="text-[13px] font-bold text-primary-foreground">H</Text></View>
             <Text className="text-[17px] font-semibold tracking-tight">Hermes UI</Text>
@@ -167,8 +168,8 @@ function BottomBar() {
   const tab = useStore((s) => s.tab)
   const badge = useStore((s) => badgeCount(s))
   const insets = useSafeAreaInsets()
-  const Item = ({ id, icon, label }: { id: 'board' | 'inbox'; icon: typeof LayoutGrid; label: string }) => (
-    <Pressable onPress={() => { haptic('select'); setTab(id) }} className="h-14 flex-1 items-center justify-center gap-0.5" accessibilityRole="tab" accessibilityState={{ selected: tab === id }}>
+  const Item = ({ id, icon, label }: { id: 'board' | 'inbox' | 'library'; icon: typeof LayoutGrid; label: string }) => (
+    <Pressable testID={`tab-${id}`} onPress={() => { haptic('select'); setTab(id) }} className="h-14 flex-1 items-center justify-center gap-0.5" accessibilityRole="tab" accessibilityState={{ selected: tab === id }}>
       <View>
         <Icon as={icon} size={22} tone={tab === id ? 'primary' : 'muted-foreground'} />
         {id === 'inbox' && badge > 0 && (
@@ -182,6 +183,7 @@ function BottomBar() {
     <View className="flex-row border-t border-border bg-background" style={{ paddingBottom: insets.bottom }}>
       <Item id="board" icon={LayoutGrid} label="Board" />
       <Item id="inbox" icon={InboxIcon} label="Inbox" />
+      <Item id="library" icon={Blocks} label={t('Skills & MCPs')} />
     </View>
   )
 }
@@ -212,6 +214,8 @@ export default function Home() {
   const hydrated = useStore((s) => s.hydrated)
   const insets = useSafeAreaInsets()
   const layout = layoutFor(useWindowDimensions().width)
+  const [librarySeen, setLibrarySeen] = useState(tab === 'library')
+  useEffect(() => { if (tab === 'library') setLibrarySeen(true) }, [tab])
   if (auth === 'unknown') return <View className="flex-1 bg-background" />
   if (auth === 'unpaired') return <Redirect href="/pair" />
   // With a cached board the app shows it at once, also while connecting or offline.
@@ -233,10 +237,12 @@ export default function Home() {
       <SyncBar />
       <OfflineBanner />
       {content ? (
-        // Both tabs stay mounted: switching is instant and keeps each one's scroll position.
+        // Board and inbox stay mounted: switching is instant and keeps each one's scroll position. The library
+        // mounts on its first visit (it loads its own data then).
         <View className="flex-1">
-          <View className="flex-1" style={tab === 'inbox' ? HIDDEN : undefined}>{layout === 'tablet' ? <TwoColumnBoard /> : <Board />}</View>
-          <View className="flex-1" style={tab === 'board' ? HIDDEN : undefined}><Inbox /></View>
+          <View className="flex-1" style={tab !== 'board' ? HIDDEN : undefined}>{layout === 'tablet' ? <TwoColumnBoard /> : <Board />}</View>
+          <View className="flex-1" style={tab !== 'inbox' ? HIDDEN : undefined}><Inbox /></View>
+          {librarySeen && <View className="flex-1" style={tab !== 'library' ? HIDDEN : undefined}><Library /></View>}
         </View>
       ) : auth === 'connecting' ? (
         <View className="flex-1 items-center justify-center gap-3"><ActivityIndicator size="large" /><Text className="text-muted-foreground">{t('Verbinde über iroh …')}</Text></View>

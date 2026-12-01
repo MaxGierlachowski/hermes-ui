@@ -1,6 +1,6 @@
 # Features
 
-What the board, the thread panel and the inbox do, in detail. The mobile app: [app.md](app.md).
+What the board, the thread panel, the inbox and the Skills & MCPs library do, in detail. The mobile app: [app.md](app.md).
 
 
 - **Board:** drag & drop (dnd-kit). On a phone it switches to tabs per column.
@@ -28,7 +28,7 @@ What the board, the thread panel and the inbox do, in detail. The mobile app: [a
   - A deep link (`paseo://h/<server>/agent/<id>`) opens the agent in the Paseo app.
   - Images that agents reference by local path (`file:///…`, `/Users/…`) are served read-only by `/api/file`: image types only, only below the allowed roots (see `HERMES_UI_IMAGE_ROOTS`), checked on the real path. Missing files show a placeholder; a click opens a lightbox.
   - Files Hermes attaches to a reply with `MEDIA:<path>` (what Slack shows as attachments) appear under the message: images, audio players, other files by name. Only exactly those referenced files become readable, the tags never show up in the text, not even while streaming.
-- **Tabs:** Board and Inbox, in the header on a desktop and as a bottom tab bar on a phone. The tab is part of the URL (`#/board`, `#/inbox`, `#/inbox/<session>`, `#/inbox/item/<entry>`), so a reload or a link keeps it. `g b` / `g i` switch.
+- **Tabs:** Board, Inbox and [Skills & MCPs](#skills--mcps-the-library) (app: ⌘B / ⌘I / ⌘L), in the header on a desktop and as a bottom tab bar on a phone. The tab is part of the URL (`#/board`, `#/inbox`, `#/inbox/<session>`, `#/inbox/item/<entry>`), so a reload or a link keeps it. `g b` / `g i` switch.
 - **Inbox (across all chats):**
   - *Needs you:* every open Hermes approval and clarify question of every followed session, answerable in place with the same controls and countdown as in the thread, and every Paseo agent with a pending permission (agent, tool, command or description), answerable with Allow / Deny via paseo-mcp's `paseo_respond_permission`. Each entry names its chat and links to the thread.
   - *History:* requests and how they were answered (here, elsewhere, expired), finished chats, errors, Paseo agents that finished, failed or hit a usage limit, and automations (below). Read/unread, "mark all read", filters by kind and by source (Chats / Agents / Automations), grouped by day. Stored in `<data-dir>/inbox.json` (30 days / 1000 entries by default).
@@ -111,10 +111,48 @@ Decision and details: [ADR 0014](decisions/0014-automations-in-the-inbox.md).
   default). Title = job / route / group, text = the entry's one-line title; a tap opens the chat, or the
   entry in the inbox.
 
+## Skills & MCPs (the library)
+
+A third tab next to Board and Inbox (desktop and phone; ⌘L, `/` focuses its search) manages the skills
+and MCP servers of Hermes and of the agents Paseo starts, like Claude's settings for skills and
+connectors. Decision and details: [ADR 0015](decisions/0015-library-skills-and-mcp-servers.md).
+
+- **Targets** are found on their own: the Hermes home and every profile, `~/.claude` plus the Claude
+  config dir of every Paseo provider that extends `claude` (multi-account setups; disabled providers
+  appear as optional targets), and Codex when `~/.codex` exists. More: `HERMES_UI_LIBRARY_TARGETS`
+  ([configuration.md](configuration.md#library-skills--mcps)).
+- **One card per skill or server** with the targets it is on (amber = a different version, struck
+  through = off), a status dot when its copies disagree, and a switch for all of them. Segmented
+  control *Skills | MCP servers*, search, filters by target, *out of sync* and on / off. Grid on wide
+  screens, a list on phones.
+- **Details** (side sheet; full screen on a phone): one row per target with its state (in sync /
+  differs / missing / off), an on/off switch and *Add*; *Always keep in sync* (the item's target set,
+  edits go to all of them) and *Take over outside changes* (auto-sync, off by default); the SKILL.md
+  rendered with its files, or the server's command / URL with env and header **names** (values are
+  never shown); *Test connection* (starts the server once, only on a click) with its tool list; and a
+  danger zone that lists the targets before removing.
+- **Skills:** create (SKILL.md template, frontmatter checked while typing), edit SKILL.md and its
+  supporting files with a Markdown preview, import (paste, a folder or `.zip`, a public git repository,
+  Hermes' registry), remove, switch on/off per target, sync as a copy (default) or a link. Linked
+  skill folders stay links; edits go to their target.
+- **MCP servers:** add with a form (stdio: command, args, env; HTTP / SSE: URL, headers) or by pasting
+  the `mcpServers` JSON most READMEs show (Hermes YAML and Codex TOML work too; several servers at
+  once), edit, remove, switch on/off per target, test, sync. Each target gets the server in its own
+  format. Secret values are write-only: stored ones show as "set" and stay unless replaced.
+- **Drift:** copies that differ, or an item missing from a target of its set, are flagged. *Sync …*
+  picks the copy that wins, the targets, copy or link, and shows per target what happens with a diff
+  before anything is written. Changes made outside (an agent writing a skill, a hand edit) appear
+  within ~10 s and are never overwritten silently.
+- **Undo:** every action ends in a toast with *Undo* (15 minutes): files come back from their `.bak`,
+  removed skill folders from Hermes UI's trash.
+- **Applies to new chats:** MCP changes take effect in new Hermes chats and newly started agents.
+- **Demo:** `/demo?tab=library` (made-up targets, skills and servers; nothing leaves the device).
+
 ## How it talks to Hermes
 
 - **Read:** `$HERMES_HOME/state.db`, opened read-only (`node:sqlite`) and polled every 1.5 s, plus the Hermes gateway's event stream.
   Also read-only, every 15 s: `$HERMES_HOME/cron/output/` (run archives) and `cron/jobs.json` (job names) for [automations](#automations-in-the-inbox).
 - **Write:** like the Hermes desktop app does it. The backend gets a single-use ticket from `gateway.sock`, then uses the gateway WebSocket with JSON-RPC `session.create`, `prompt.submit`, `session.resume`, `session.interrupt`, `approval.respond` and `clarify.respond`. Images go through `/api/chat/image-upload`, voice through `/api/audio/transcribe`.
-- **Never:** it writes nothing under `$HERMES_HOME`, never restarts the Hermes gateway, and sends no commands to the Paseo daemon. The one write to Paseo is your own answer to a permission request from the inbox, through paseo-mcp.
+- **Library writes:** only when you act in the Skills & MCPs tab (or for an item with auto-sync on): one server in `config.yaml` / `.claude.json` / `config.toml`, `skills.disabled`, and skill folders. Atomic, with a `.bak`; never `auth.json`, token stores or `.credentials.json` ([ADR 0015](decisions/0015-library-skills-and-mcp-servers.md)).
+- **Never:** it writes nothing else under `$HERMES_HOME`, never restarts the Hermes gateway, and sends no commands to the Paseo daemon. The one write to Paseo is your own answer to a permission request from the inbox, through paseo-mcp.
 

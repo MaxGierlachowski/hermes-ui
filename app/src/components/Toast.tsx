@@ -46,7 +46,8 @@ function ToastCard({ item, depth, offset, paused, wide, onHeight, onHover }: { i
   const y = useSharedValue(0)
   const scale = useSharedValue(1)
   const [leaving, setLeaving] = useState(false)
-  const remaining = useRef<number>(TOAST.durationMs[item.kind])
+  // A toast with a button (Undo) stays longer: there has to be time to press it.
+  const remaining = useRef<number>(TOAST.durationMs[item.kind] + (item.action ? 4000 : 0))
   const started = useRef(Date.now())
 
   const leave = () => {
@@ -97,6 +98,16 @@ function ToastCard({ item, depth, offset, paused, wide, onHeight, onHover }: { i
               <Text className="text-[13px] font-medium leading-[18px] text-popover-foreground" numberOfLines={2}>{item.text}</Text>
               {!!item.description && <Text className="text-xs leading-4 text-muted-foreground" numberOfLines={2}>{item.description}</Text>}
             </View>
+            {item.action && (
+              <Pressable
+                onPress={() => { leave(); item.action!.run() }}
+                hitSlop={6}
+                accessibilityRole="button"
+                className="-my-0.5 rounded-md border border-border bg-background px-2 py-1 web:hover:bg-muted"
+              >
+                <Text className="text-xs font-medium">{item.action.label}</Text>
+              </Pressable>
+            )}
             <Pressable
               onPress={leave}
               hitSlop={8}

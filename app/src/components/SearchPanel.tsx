@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, FlatList, Pressable, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { ArrowLeft, Bot, Inbox, LayoutGrid, MessagesSquare, Plus, Search as SearchIcon, Settings, type LucideIcon } from 'lucide-react-native'
+import { ArrowLeft, Blocks, Bot, Inbox, LayoutGrid, MessagesSquare, Plus, Search as SearchIcon, Settings, type LucideIcon } from 'lucide-react-native'
 import { COLUMNS } from '@shared/types'
 import { Input } from '@/components/ui/input'
 import { Text } from '@/components/ui/text'
@@ -22,6 +22,7 @@ export const PALETTE_COMMANDS: Command[] = [
   { id: 'new-chat', label: 'Neuer Chat', icon: Plus, hint: '⌘N' },
   { id: 'board', label: 'Board', icon: LayoutGrid, hint: '⌘B' },
   { id: 'inbox', label: 'Inbox', icon: Inbox, hint: '⌘I' },
+  { id: 'library', label: 'Skills & MCPs', icon: Blocks, hint: '⌘L' },
   { id: 'settings', label: 'Einstellungen', icon: Settings, hint: '⌘,' },
 ]
 

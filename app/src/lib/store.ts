@@ -13,9 +13,10 @@ import { wantsNotification } from './push-settings'
 import { t } from './i18n'
 import { agentTimelinePath } from './agents'
 import { deadline, makeTrack } from './sync'
+import { emitLibraryEvent } from './library-events'
 
 export type Auth = 'unknown' | 'unpaired' | 'connecting' | 'ok' | 'refused' | 'offline'
-export type Tab = 'board' | 'inbox'
+export type Tab = 'board' | 'inbox' | 'library'
 
 type State = {
   auth: Auth
@@ -87,12 +88,17 @@ export function useStore<T>(select: (s: State) => T): T {
   return useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l) }, () => select(state))
 }
 
-/** A tap opens `sessionId`'s chat, else `itemId`'s inbox entry (an automation without a chat). */
-export type ToastItem = { id: number; kind: 'info' | 'error' | 'success'; text: string; description?: string; sessionId?: string | null; itemId?: string }
+/** A tap opens `sessionId`'s chat, else `itemId`'s inbox entry (an automation without a chat). `action`: a button (e.g. Undo). */
+export type ToastItem = { id: number; kind: 'info' | 'error' | 'success'; text: string; description?: string; sessionId?: string | null; itemId?: string; action?: ToastAction }
+export type ToastAction = { label: string; run: () => void }
 let toastId = 0
 /** A notice: `text` is the title, `description` an optional second line; a click opens `sessionId`. */
 export function toast(text: string, kind: 'info' | 'error' | 'success' = 'info', sessionId?: string | null, description?: string, itemId?: string) {
   set((s) => ({ toasts: [...s.toasts, { id: ++toastId, kind, text, description, sessionId, itemId }].slice(-5) }))
+}
+/** A notice with a button (the library's "Undo"); it stays a little longer than a plain one. */
+export function toastAction(text: string, kind: 'info' | 'error' | 'success', action: ToastAction, description?: string) {
+  set((s) => ({ toasts: [...s.toasts, { id: ++toastId, kind, text, description, action }].slice(-5) }))
 }
 export const dismissToast = (id?: number) => set((s) => ({ toasts: id == null ? [] : s.toasts.filter((x) => x.id !== id) }))
 
@@ -205,6 +211,7 @@ export async function startDemo(opts: { longThread?: number; board?: number } = 
   stopEvents()
   clearCache()
   setDemoBackend(new DemoBackend(opts))
+  emitLibraryEvent({ rev: -1, reason: 'reset' })
   set({ demo: true, auth: 'connecting', error: null, sessions: {}, openId: null, messages: [], hydrated: false, boardAt: null })
   await start()
 }
@@ -212,6 +219,7 @@ export async function startDemo(opts: { longThread?: number; board?: number } = 
 export async function exitDemo() {
   stopEvents()
   setDemoBackend(null)
+  emitLibraryEvent({ rev: -1, reason: 'reset' })
   clearCache()
   clearMedia()
   set({ demo: false, auth: 'unpaired', sessions: {}, openId: null, messages: [], streaming: null, hydrated: false, boardAt: null, inbox: { ...state.inbox, open: [], items: [], unread: 0, loaded: false } })
@@ -221,6 +229,7 @@ export async function unpair() {
   if (state.demo) return exitDemo()
   stopEvents()
   await forgetGateway()
+  emitLibraryEvent({ rev: -1, reason: 'reset' })
   clearCache()
   clearMedia()
   set({ auth: 'unpaired', sessions: {}, openId: null, messages: [], hydrated: false, boardAt: null, inbox: { ...state.inbox, open: [], items: [], unread: 0, loaded: false } })
@@ -495,6 +504,8 @@ export function connectEvents() {
         break
       case 'removed': remove(d.id); break
       case 'gateway': set({ gateway: d.connected }); break
+      // Skills or MCP servers changed (an edit here, an agent, a hand edit): the library tab refetches.
+      case 'library': emitLibraryEvent(d); break
       case 'inbox': set((st) => ({ inbox: { ...st.inbox, open: d.open, unread: d.unread } })); persistInbox(); break
       case 'inbox-item': {
         const item = d as InboxItem

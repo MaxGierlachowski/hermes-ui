@@ -209,8 +209,26 @@ it that a chat mentions becomes readable by paired devices.
 | Browser | iroh key and remembered endpoint, preferences, the device cookie | Browser storage |
 | Mobile app | iroh key and gateway in Keystore / Keychain; cache and media in the app's documents directory | OS app sandbox |
 
-The backend writes nothing to `$HERMES_HOME`. Backups and moving to a new machine:
+The backend writes to `$HERMES_HOME` (and to Claude Code's and Codex's config) only through the Skills & MCPs
+library, on your action: one MCP server entry, `skills.disabled`, skill folders; atomically with a `.bak`,
+never `auth.json`, token stores or `.credentials.json` (see [Library](#library-skills-and-mcp-servers)).
+Backups and moving to a new machine:
 [secrets-and-state.md](secrets-and-state.md).
+
+## Library (skills and MCP servers)
+
+- Every `/api/library/…` route is behind the same auth as the rest of the API.
+- **Secrets:** MCP env and header values never leave the server. Views carry key names, a "set" flag
+  and `${VAR}` reference names; secret-looking arguments and URL query values are masked. Updates are
+  write-only (a key without a value keeps the stored one). Nothing logs them; *Test connection* output
+  is scrubbed of them. Disabled Claude servers parked in `data/library/disabled-mcp.json` keep their
+  values (`0600`).
+- **Paths:** skill files are addressed relative to their skill folder; absolute paths, `..`, hidden
+  segments and symlinks that lead out of the folder are refused (checked on the real path). Names of
+  new skills and servers: letters, digits, `- _ .`. Uploads: at most 500 files and 10 MB.
+- **Processes:** *Test connection* starts the server (stdio) or calls it (HTTP), only on an explicit
+  click, with a timeout. Git import clones only public https URLs (no credentials in the URL, no
+  prompts). The registry runs `hermes skills install` into a scratch home, never with `--force`.
 
 ## Known limits
 

@@ -7,7 +7,7 @@ import { showInboxItem, showThread } from '@/lib/nav'
 
 /**
  * <scheme>://demo starts the demo mode without the pairing screen (for reviewers and screenshots).
- * Optional: ?tab=inbox, ?thread=<demo chat id>, ?item=<inbox entry id> (the inbox at that entry, like a notification's tap), ?long=<n> (adds a chat with n messages, id demo-long), ?board=<n> (n chats in Done),
+ * Optional: ?tab=inbox|library, ?thread=<demo chat id>, ?item=<inbox entry id> (the inbox at that entry, like a notification's tap), ?long=<n> (adds a chat with n messages, id demo-long), ?board=<n> (n chats in Done),
  * ?selftest=microphone|camera (asks for the device at once; checks a build's permission setup). Ignored while the app is paired with a backend.
  */
 async function selfTest(kind: 'microphone' | 'camera') {
@@ -25,7 +25,7 @@ export default function DemoRoute() {
     if (auth === 'unknown') return
     ;(async () => {
       if (!demo && auth !== 'ok') await startDemo({ longThread: Number(long) || undefined, board: Number(board) || undefined })
-      setTab(tab === 'inbox' ? 'inbox' : 'board')
+      setTab(tab === 'inbox' || tab === 'library' ? tab : 'board')
       router.replace('/')
       if (thread) showThread(thread)
       if (item) showInboxItem(item)

@@ -49,6 +49,11 @@ the backend starts itself (iroh by default; see [self-hosting.md](self-hosting.m
 
 The backend never changes Hermes' files or configuration and never restarts the gateway.
 
+**Library.** `server/src/library/` discovers targets (Hermes profiles, Claude config dirs from Paseo's
+providers, Codex), reads skills and MCP configs into one inventory with drift per item, and writes
+through one model in three formats (YAML / JSON / TOML), atomically with `.bak`. A 10 s stat poll marks
+outside changes and emits the `library` SSE event. [ADR 0015](decisions/0015-library-skills-and-mcp-servers.md).
+
 **Read path.** `server/src/store.mjs` opens `$HERMES_HOME/state.db` with `node:sqlite` in read-only
 mode. A poll every 1.5 s uses a watermark (highest message id, last activity, running admissions and
 turn leases) to find changed sessions. Sessions from every source appear this way: desktop app, chat

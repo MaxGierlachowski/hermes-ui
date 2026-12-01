@@ -9,6 +9,7 @@ import type { Backend } from './connection'
 import { lang } from './i18n'
 import { DEMO_IMAGE_URI } from './demo-image'
 import { DEMO_FILES_SESSION, demoFileBytes, demoFileMessages, demoFileText, demoFileUrl } from './demo-files'
+import { DemoLibrary } from './demo-library'
 
 const L = (en: string, de: string) => (lang === 'de' ? de : en)
 const now = () => Math.floor(Date.now() / 1000)
@@ -253,6 +254,8 @@ export class DemoBackend implements Backend {
   private listeners = new Set<(event: string, data: string) => void>()
   private timers = new Set<ReturnType<typeof setTimeout>>()
   private nextId = 1000
+  /** The Skills & MCPs tab's sample data (demo-library.ts). */
+  private library = new DemoLibrary((event, data) => this.emit(event, data))
 
   /** `longThread`: adds a chat with that many messages (/demo?long=450); `board`: that many chats in Done (/demo?board=250). */
   constructor(opts: { longThread?: number; board?: number } = {}) {
@@ -304,6 +307,8 @@ export class DemoBackend implements Backend {
     const d = this.data
     let m: RegExpMatchArray | null
 
+    const lib = this.library.handle(p, method, body, params)
+    if (lib) return reply(lib.status, lib.body)
     const fileText = demoFileText(path)
     if (fileText) return reply(fileText.status, fileText.body)
     if (p === '/api/sessions' && method === 'GET') return reply(200, { sessions: [...d.sessions.values()], gateway: true })
