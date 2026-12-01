@@ -134,6 +134,7 @@ on the same primitives:
 | `empty` → `EmptyBox` | the dashed empty state | board columns, inbox, Skills & MCPs |
 | `section-label` | the uppercase 12 px heading | settings, plugin details, Skills & MCPs details, sheets |
 | `dialog` | `OVERLAY`, `DIALOG` and `DialogHeader`: the web UI's dialog | New chat, plugin confirmations, Skills & MCPs dialogs |
+| `board/ColumnTabs` | the phone board's column tabs over the pager (pill follows the finger, `warning` dot when a card waits) | board, plugin boards on the board's columns |
 | `button`, `input`, `segmented`, `switch`, `kbd`, `spinner`, `icon` | controls | everywhere |
 
 Wide screens show details as a side sheet with the thread pane's header (status dot, 15 px title,
@@ -188,3 +189,12 @@ SHOTS_DIR=/tmp/shots-after npx playwright test    # on the change
 
 Running dots pulse and the inbox shows the real clock, so those pixels differ between runs anyway.
 
+The comparison images of the Skills & MCPs redesign are in `docs/images/library/`:
+`compare-<engine>-<form>-<scheme>-<screen>.png` (before left, after right; `board`, `library`,
+`library-detail`), next to the current screenshots of the tab (`<engine>-<form>-<screen>.png`).
+
+To check that a folder of components uses no raw colours:
+
+```sh
+grep -rnE '(bg|text|border|ring|fill|stroke)-(red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|slate|gray|zinc|neutral|stone)-[0-9]|#[0-9a-fA-F]{3,8}\b|rgba?\(|text-\[[0-9.]+px\]' app/src/components/library
+```
