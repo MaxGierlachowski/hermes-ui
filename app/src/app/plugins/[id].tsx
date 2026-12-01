@@ -146,7 +146,7 @@ export default function PluginSettingsScreen() {
               <View key={c} className="flex-row items-center gap-2">
                 <Icon as={Check} size={14} tone={p.granted.includes(c) ? 'primary' : 'muted-foreground'} />
                 <Text className={cn('flex-1 text-sm', !p.granted.includes(c) && 'text-muted-foreground')}>{capabilityLabel(c)}</Text>
-                <Text className="font-mono text-[11px] text-muted-foreground">{c}</Text>
+                <Text className="font-mono text-meta text-muted-foreground">{c}</Text>
               </View>
             ))}
             {p.requires.hermesPlugins.length > 0 && <Text className="pt-2 text-xs text-muted-foreground">{t('Braucht in Hermes: {list}', { list: p.requires.hermesPlugins.join(', ') })}</Text>}

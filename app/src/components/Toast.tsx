@@ -12,7 +12,7 @@ import { CircleCheck, Info, OctagonAlert, X, type LucideIcon } from 'lucide-reac
 import { showInboxItem, showThread } from '@/lib/nav'
 import { dismissToast, useStore, type ToastItem } from '@/lib/store'
 import { Text } from '@/components/ui/text'
-import { Icon } from '@/components/ui/icon'
+import { Icon, type IconTone } from '@/components/ui/icon'
 import { t } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 
@@ -31,10 +31,10 @@ export const TOAST = {
   shadowLight: '0 1px 2px rgba(0, 0, 0, 0.05), 0 4px 12px rgba(0, 0, 0, 0.06)',
 } as const
 
-const ICON: Record<ToastItem['kind'], { icon: LucideIcon; color: string }> = {
-  success: { icon: CircleCheck, color: '#10b981' },
-  error: { icon: OctagonAlert, color: '#ef4444' },
-  info: { icon: Info, color: '#6366f1' },
+const ICON: Record<ToastItem['kind'], { icon: LucideIcon; tone: IconTone }> = {
+  success: { icon: CircleCheck, tone: 'success' },
+  error: { icon: OctagonAlert, tone: 'destructive' },
+  info: { icon: Info, tone: 'info' },
 }
 
 const EASE = Easing.out(Easing.cubic)
@@ -75,7 +75,7 @@ function ToastCard({ item, depth, offset, paused, wide, onHeight, onHover }: { i
     opacity: shown.value * (depth >= TOAST.visible ? 0 : 1),
     transform: [{ translateY: y.value + (1 - shown.value) * 12 }, { scale: scale.value }],
   }))
-  const { icon, color } = ICON[item.kind]
+  const { icon, tone } = ICON[item.kind]
   return (
     <Animated.View
       style={[{ position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 100 - depth }, style]}
@@ -93,9 +93,9 @@ function ToastCard({ item, depth, offset, paused, wide, onHeight, onHover }: { i
         {/* react-native-web adds `hovered` to the state; on phones it is undefined (no close button, a tap dismisses). */}
         {(state) => { const hovered = (state as { hovered?: boolean }).hovered; return (
           <>
-            <Icon as={icon} size={15} color={color} style={{ marginTop: 1 }} />
+            <Icon as={icon} size={15} tone={tone} style={{ marginTop: 1 }} />
             <View className="flex-1 gap-0.5">
-              <Text className="text-[13px] font-medium leading-[18px] text-popover-foreground" numberOfLines={2}>{item.text}</Text>
+              <Text className="text-dense font-medium leading-[18px] text-popover-foreground" numberOfLines={2}>{item.text}</Text>
               {!!item.description && <Text className="text-xs leading-4 text-muted-foreground" numberOfLines={2}>{item.description}</Text>}
             </View>
             {item.action && (

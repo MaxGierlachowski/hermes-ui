@@ -56,15 +56,24 @@ Web tokens are CSS variables in `web/src/index.css` (OKLCH). The app uses the sa
 | `primary`, `ring` | `#615fff` (oklch 0.585 0.233 277) | same |
 | `destructive` | `#e7000b` | `#ff6467` |
 
-**Status colours** (Tailwind palette, same on web and app):
+**State colours.** One token per meaning. The base colour is for dots and tinted surfaces
+(`bg-warning`, `bg-warning/10`, `border-warning/30`). `-foreground` is for text and icons on the canvas
+or on a tinted surface (`text-warning-foreground`, icon tone `warning-foreground`). In the app they
+are CSS variables in `app/src/global.css`, Tailwind colours in `app/tailwind.config.js`, and hex
+values for icons in `app/src/lib/theme.ts`. The web UI uses the same Tailwind palette values.
 
-| State | Colour |
-|---|---|
-| New Task | zinc-400 (zinc-500 in dark) |
-| Doing | indigo-500, pulsing while a turn runs |
-| Waiting, open approval | amber-500 |
-| Done, connected, success | emerald-500 |
-| Error, disconnected | red-500 |
+| Token | Light | Dark | Used for |
+|---|---|---|---|
+| `success` / `success-foreground` | `#10b981` / `#047857` | `#10b981` / `#6ee7b7` | Done, connected, in sync, test passed, added diff lines |
+| `warning` / `warning-foreground` | `#f59e0b` / `#b45309` | `#f59e0b` / `#fcd34d` | Waiting, open approval, permission notices, out of sync ("Weicht ab") |
+| `info` / `info-foreground` | `#6366f1` / `#4338ca` | `#6366f1` / `#a5b4fc` | Doing (pulsing while a turn runs), a running agent, "will be written" |
+| `neutral` | `#a1a1aa` | `#71717a` | New Task, idle, off (`neutral/50`: archived, unknown) |
+| `destructive` | see above | | Error, disconnected, removed diff lines, danger buttons |
+
+`app/src/components/ui/tone.ts` maps the plugin API's tones (`default info success warning danger
+muted`) to these classes: `TONE_DOT`, `TONE_SURFACE` (badge and notice border + tint), `TONE_TEXT`,
+`TONE_ICON`. Columns, agent chips, plugin cards, notices, inbox icons, toasts and Skills & MCPs all go
+through it. No component uses raw palette colours (`amber-500`, `emerald-…`) or hex for a state.
 
 Approval and permission blocks use a 3 px amber left border with a light amber tint. The installed
 PWA's `theme-color` is `#fafafa` / `#09090b` and follows the theme at runtime. Code blocks use Shiki
@@ -77,6 +86,17 @@ with a light and a dark theme.
 - **App:** the platform's system font, so text scales with the OS settings; monospace for code.
 - **Sizes:** dense on desktop. On touch screens no text is below 11 px and every input field uses
   16 px.
+- **App type scale** (`app/tailwind.config.js`), besides Tailwind's `xs` 12, `sm` 14 and `base` 16:
+
+  | Class | Size | Used for |
+  |---|---|---|
+  | `text-meta` | 11 px | meta lines, chips and small badges, timestamps, counts |
+  | `text-label` | 12.5 px | column and section headers (desktop) |
+  | `text-dense` | 13 px | card titles and dense text with a mouse, small buttons, field labels |
+  | `text-touch` | 15 px | body text and card titles on touch screens |
+
+  They set the size only (line heights stay with the element), and `cn()` knows them
+  (`app/src/lib/utils.ts`). Use them instead of `text-[11px]`, `text-[13px]` and the like.
 - Long URLs and code wrap anywhere; wide tables scroll inside themselves. Nothing may make a thread
   wider than the screen.
 
@@ -100,8 +120,27 @@ Touch sizing is built into the base components ([ADR 0011](decisions/0011-touch-
 so there is no separate mobile component set.
 
 **App (`app/`):** NativeWind 4 (Tailwind classes in React Native) with the same tokens, a small
-set of own primitives (button, input, badge, text, icon), lucide icons, react-native-marked for
-Markdown, FlashList for lists, a native pager for the board columns, and Reanimated for motion.
+set of own primitives in `app/src/components/ui/`, lucide icons, react-native-marked for Markdown,
+FlashList for lists, a native pager for the board columns, and Reanimated for motion. Every tab builds
+on the same primitives:
+
+| Primitive | What it is | Used by |
+|---|---|---|
+| `card` → `CardShell` | the board card: 8 px radius, `px-3 py-2.5` with a mouse; 11 px radius, `px-3.5 py-3` on touch; hover border | session cards, plugin cards, Skills & MCPs items |
+| `card` → `Card` | a box of grouped content: 11 px radius, border, `bg-card` | settings sections, detail blocks (targets, files, config, sync plans) |
+| `badge` | a pill (`default`) or the board's chip (`size="sm"`: 6 px radius, 11 px), tones `muted info success warning danger` | plugin card badges, target chips, copy states |
+| `status.tsx` → `StatusDot` | the 8 / 10 px status dot, pulsing while running; a column or a tone | board, thread header, Skills & MCPs items |
+| `notice` | a tinted box with icon, title and indented body | plugin notices, out-of-sync notice, connection test, skill problems |
+| `empty` → `EmptyBox` | the dashed empty state | board columns, inbox, Skills & MCPs |
+| `section-label` | the uppercase 12 px heading | settings, plugin details, Skills & MCPs details, sheets |
+| `dialog` | `OVERLAY`, `DIALOG` and `DialogHeader`: the web UI's dialog | New chat, plugin confirmations, Skills & MCPs dialogs |
+| `board/ColumnTabs` | the phone board's column tabs over the pager (pill follows the finger, `warning` dot when a card waits) | board, plugin boards on the board's columns |
+| `button`, `input`, `segmented`, `switch`, `kbd`, `spinner`, `icon` | controls | everywhere |
+
+Wide screens show details as a side sheet with the thread pane's header (status dot, 15 px title,
+12 px meta line); phones show them as a full screen with the plugin detail's header (back arrow, 16 px
+title). Toolbars follow the inbox (a bordered bar above the list: segmented controls, ghost and small
+buttons).
 
 ## Motion
 
@@ -134,3 +173,28 @@ notification labels) follow `HERMES_UI_LANG`.
 
 The product is called **Hermes UI** everywhere a user sees a name: page title, PWA manifest,
 Home Screen title, app name, icons. "Kanban" describes the layout, not the product.
+
+## Checking a design change
+
+`app/e2e/design-shots.spec.ts` screenshots Board and Skills & MCPs in every look (desktop 1440×900 and
+phone 390×844, light and dark) when `SHOTS_DIR` is set; `home-unchanged.spec.ts`,
+`inbox-automations.spec.ts` and `plugins.spec.ts` do the same for the inbox and plugins. Take them on
+the base branch and on the change, in both engines, and compare:
+
+```sh
+cd app && npm run web:export
+SHOTS_DIR=/tmp/shots-before npx playwright test   # on the base branch
+SHOTS_DIR=/tmp/shots-after npx playwright test    # on the change
+```
+
+Running dots pulse and the inbox shows the real clock, so those pixels differ between runs anyway.
+
+The comparison images of the Skills & MCPs redesign are in `docs/images/library/`:
+`compare-<engine>-<form>-<scheme>-<screen>.png` (before left, after right; `board`, `library`,
+`library-detail`), next to the current screenshots of the tab (`<engine>-<form>-<screen>.png`).
+
+To check that a folder of components uses no raw colours:
+
+```sh
+grep -rnE '(bg|text|border|ring|fill|stroke)-(red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|slate|gray|zinc|neutral|stone)-[0-9]|#[0-9a-fA-F]{3,8}\b|rgba?\(|text-\[[0-9.]+px\]' app/src/components/library
+```

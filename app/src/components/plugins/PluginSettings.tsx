@@ -15,7 +15,7 @@ import { cn } from '@/lib/utils'
 import { t } from '@/lib/i18n'
 
 export const STATE_LABEL: Record<PluginInfo['state'], string> = { off: 'aus', consent: 'wartet auf Zustimmung', starting: 'startet', ok: 'läuft', setup: 'Einrichtung nötig', error: 'Fehler' }
-export const STATE_COLOR: Record<PluginInfo['state'], string> = { off: 'bg-zinc-400', consent: 'bg-amber-500', starting: 'bg-indigo-500', ok: 'bg-emerald-500', setup: 'bg-amber-500', error: 'bg-red-500' }
+export const STATE_COLOR: Record<PluginInfo['state'], string> = { off: 'bg-neutral', consent: 'bg-warning', starting: 'bg-info', ok: 'bg-success', setup: 'bg-warning', error: 'bg-destructive' }
 
 /** The consent question for switching a plugin on (or granting what a newer version wants). */
 export function consentText(p: PluginInfo) {

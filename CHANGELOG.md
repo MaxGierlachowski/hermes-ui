@@ -11,6 +11,18 @@ All notable changes. The backend + web UI and the app share one repository; app 
   The list now ignores links it has no note for, `t()` tolerates a missing key, and render errors stay in
   the split pane (message + retry) or the screen (route error boundary) instead of taking the window down.
 
+### One design system: Skills & MCPs on the app's tokens and primitives
+- The Skills & MCPs tab now looks like the rest of the app: cards on the board's card shell with its status
+  dot and type, target chips as the board's chips (`ui/badge`), notices, dialogs, side sheet, empty states
+  and section headings from the same components as Board, Inbox, Settings and the plugin views.
+- Semantic state tokens `success`, `warning`, `info`, `neutral` (each with `-foreground`, light and dark)
+  replace raw palette colours across the app; type scale `text-meta` 11, `text-label` 12.5, `text-dense` 13,
+  `text-touch` 15 px replaces the arbitrary sizes. Shared primitives in `app/src/components/ui/`: `card`,
+  `dialog`, `empty`, `notice`, `section-label`, `spinner`, `tone`. Plugin boards (also on the board's
+  columns) use them too.
+- Other tabs: identical layout; only state shades moved to the tokens (e.g. the approval label amber-600 →
+  `warning-foreground`). Before/after: `docs/images/library/compare-*.png`. See [design.md](docs/design.md).
+
 ### Mails plugin
 - **Mails** tab (`server/plugins/mails/`): one card per mail thread on the board's own columns *New, Doing,
   Waiting, Done* (same meaning as the board; the finer status *Vorschlag, Überarbeitet, Entwurf angelegt,

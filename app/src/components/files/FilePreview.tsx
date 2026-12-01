@@ -212,9 +212,9 @@ export function FilePreview({ file, onClose }: { file: FileInfo | null; onClose:
     <View className={cn('flex-row items-center gap-2 border-b border-border', modal ? 'px-3 py-2' : 'px-2 pb-2')} style={modal ? undefined : { paddingTop: insets.top + 6 }}>
       <View className="h-8 w-8 items-center justify-center rounded-lg border border-border/60 bg-muted"><Icon as={fileIcon(file.name)} size={16} tone="muted-foreground" /></View>
       <View className="min-w-0 flex-1">
-        <Text className={cn('font-semibold', modal ? 'text-sm' : 'text-[15px]')} numberOfLines={1} selectable>{file.name}</Text>
+        <Text className={cn('font-semibold', modal ? 'text-sm' : 'text-touch')} numberOfLines={1} selectable>{file.name}</Text>
         <Pressable onPress={() => copyText(file.path)} accessibilityRole="button" accessibilityLabel={t('Pfad kopieren')} {...({ dataSet: { tip: t('Pfad kopieren') } } as object)} className={cn('max-w-full flex-row items-center gap-1 self-start', !D && 'min-h-6')}>
-          <Text className="shrink font-mono text-[11px] text-muted-foreground" numberOfLines={1} ellipsizeMode="middle">{file.path}</Text>
+          <Text className="shrink font-mono text-meta text-muted-foreground" numberOfLines={1} ellipsizeMode="middle">{file.path}</Text>
           <Icon as={Copy} size={11} tone="muted-foreground" />
         </Pressable>
       </View>
@@ -239,9 +239,9 @@ export function FilePreview({ file, onClose }: { file: FileInfo | null; onClose:
   )
   const meta = (
     <View className="flex-row flex-wrap gap-x-3 border-b border-border px-4 py-1.5">
-      <Text className="text-[11px] text-muted-foreground">{formatBytes(file.size)}</Text>
-      <Text className="text-[11px] text-muted-foreground">{file.mime}</Text>
-      <Text className="text-[11px] text-muted-foreground">{t('geändert {when}', { when: clock(file.mtime) })}</Text>
+      <Text className="text-meta text-muted-foreground">{formatBytes(file.size)}</Text>
+      <Text className="text-meta text-muted-foreground">{file.mime}</Text>
+      <Text className="text-meta text-muted-foreground">{t('geändert {when}', { when: clock(file.mtime) })}</Text>
     </View>
   )
   const panel = (

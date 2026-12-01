@@ -29,7 +29,7 @@ export const PALETTE_COMMANDS: Command[] = [
 
 type Item = { kind: 'hit'; hit: SearchHit } | { kind: 'cmd'; cmd: Command } | { kind: 'group'; label: string }
 
-const MARK = 'rounded-sm bg-amber-300/50 text-foreground dark:bg-amber-400/30'
+const MARK = 'rounded-sm bg-warning/30 text-foreground'
 const escape = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /** Backend snippets mark hits with \u0002 … \u0003; titles get the query words marked here. */
@@ -53,18 +53,18 @@ function HitRow({ hit: { session: s, hit }, query, selected, palette }: { hit: S
       <StatusDot column={s.column} running={s.running} pending={!!s.pending?.length} className="mt-1.5" />
       <View className="min-w-0 flex-1">
         <View className="flex-row items-baseline gap-2">
-          <Text className={cn('flex-1 font-medium', palette ? 'text-sm' : 'text-[15px]')} numberOfLines={1}><Marked text={s.title || t('Ohne Titel')} query={query} /></Text>
-          <Text className="text-[11px] tabular-nums text-muted-foreground">{relTime(s.updatedAt)}</Text>
+          <Text className={cn('flex-1 font-medium', palette ? 'text-sm' : 'text-touch')} numberOfLines={1}><Marked text={s.title || t('Ohne Titel')} query={query} /></Text>
+          <Text className="text-meta tabular-nums text-muted-foreground">{relTime(s.updatedAt)}</Text>
         </View>
         <View className="mt-0.5 flex-row flex-wrap items-center gap-x-2">
-          <View className="flex-row items-center gap-1"><Icon as={SourceIcon} size={12} tone="muted-foreground" /><Text className="text-[11px] text-muted-foreground">{s.source}</Text></View>
-          {col && <View className="flex-row items-center gap-1"><View className={cn('h-1.5 w-1.5 rounded-full', COLUMN_COLOR[s.column])} /><Text className="text-[11px] text-muted-foreground">{col.label}</Text></View>}
-          {s.messageCount > 0 && <View className="flex-row items-center gap-1"><Icon as={MessagesSquare} size={12} tone="muted-foreground" /><Text className="text-[11px] text-muted-foreground">{s.messageCount}</Text></View>}
-          {agents > 0 && <View className="flex-row items-center gap-1"><Icon as={Bot} size={12} tone="muted-foreground" /><Text className="text-[11px] text-muted-foreground">{agents}</Text></View>}
-          {!!hit && hit.hits > 1 && <Text className="text-[11px] text-muted-foreground">{t('{n} Treffer', { n: hit.hits })}</Text>}
+          <View className="flex-row items-center gap-1"><Icon as={SourceIcon} size={12} tone="muted-foreground" /><Text className="text-meta text-muted-foreground">{s.source}</Text></View>
+          {col && <View className="flex-row items-center gap-1"><View className={cn('h-1.5 w-1.5 rounded-full', COLUMN_COLOR[s.column])} /><Text className="text-meta text-muted-foreground">{col.label}</Text></View>}
+          {s.messageCount > 0 && <View className="flex-row items-center gap-1"><Icon as={MessagesSquare} size={12} tone="muted-foreground" /><Text className="text-meta text-muted-foreground">{s.messageCount}</Text></View>}
+          {agents > 0 && <View className="flex-row items-center gap-1"><Icon as={Bot} size={12} tone="muted-foreground" /><Text className="text-meta text-muted-foreground">{agents}</Text></View>}
+          {!!hit && hit.hits > 1 && <Text className="text-meta text-muted-foreground">{t('{n} Treffer', { n: hit.hits })}</Text>}
         </View>
         {!!hit?.snippet && (
-          <Text className={cn('mt-1 text-muted-foreground', palette ? 'text-xs leading-5' : 'text-[13px]')} numberOfLines={2}>
+          <Text className={cn('mt-1 text-muted-foreground', palette ? 'text-xs leading-5' : 'text-dense')} numberOfLines={2}>
             <Text className="font-medium text-foreground/70">{hit.role === 'user' ? t('Du') : hit.role === 'event' ? t('Event') : 'Hermes'}: </Text>
             <Marked text={hit.snippet} />
           </Text>
@@ -186,9 +186,9 @@ export function SearchPanel({ palette = false, onClose, onPick, onCommand }: { p
       />
       {palette && (
         <View className="h-9 flex-row items-center justify-end gap-3 border-t border-border px-3">
-          <View className="flex-row items-center gap-1"><Kbd>↑</Kbd><Kbd>↓</Kbd><Text className="text-[11px] text-muted-foreground">{t('wählen')}</Text></View>
-          <View className="flex-row items-center gap-1"><Kbd>↵</Kbd><Text className="text-[11px] text-muted-foreground">{t('öffnen')}</Text></View>
-          <View className="flex-row items-center gap-1"><Kbd>esc</Kbd><Text className="text-[11px] text-muted-foreground">{t('schließen')}</Text></View>
+          <View className="flex-row items-center gap-1"><Kbd>↑</Kbd><Kbd>↓</Kbd><Text className="text-meta text-muted-foreground">{t('wählen')}</Text></View>
+          <View className="flex-row items-center gap-1"><Kbd>↵</Kbd><Text className="text-meta text-muted-foreground">{t('öffnen')}</Text></View>
+          <View className="flex-row items-center gap-1"><Kbd>esc</Kbd><Text className="text-meta text-muted-foreground">{t('schließen')}</Text></View>
         </View>
       )}
     </View>

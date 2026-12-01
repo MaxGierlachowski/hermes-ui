@@ -2,7 +2,7 @@
 // the frontmatter checked while typing. A new skill also gets a name, an optional category (Hermes
 // sorts skills into category folders) and the targets it is written to.
 import { useEffect, useMemo, useState } from 'react'
-import { ActivityIndicator, Platform, TextInput, View } from 'react-native'
+import { Platform, TextInput, View } from 'react-native'
 import { useColorScheme } from 'nativewind'
 import { AlertCircle, Plus } from 'lucide-react-native'
 import { skillProblems } from '@shared/library'
@@ -10,7 +10,9 @@ import { Text } from '@/components/ui/text'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { Input } from '@/components/ui/input'
+import { Notice } from '@/components/ui/notice'
 import { Segmented } from '@/components/ui/segmented'
+import { Spinner } from '@/components/ui/spinner'
 import { Markdown } from '@/components/Markdown'
 import { api } from '@/lib/connection'
 import { createSkill, errorText, rowOf, saveSkill, skillDetail, skillTemplate, useLibrary } from '@/lib/library'
@@ -117,8 +119,8 @@ export function SkillEditor({ name: editName, target: editTarget, onClose }: { n
       footer={
         <>
           {!!error && <Text className="mr-auto flex-1 text-xs text-destructive" numberOfLines={3} testID="editor-error">{error}</Text>}
-          <Button variant="ghost" onPress={onClose}><Text>{t('Abbrechen')}</Text></Button>
-          <Button disabled={!can} onPress={save} testID="skill-save">{busy && <ActivityIndicator size="small" color="#fff" />}<Text>{editing ? t('Speichern') : t('Anlegen')}</Text></Button>
+          <Button variant="outline" onPress={onClose}><Text>{t('Abbrechen')}</Text></Button>
+          <Button disabled={!can} onPress={save} testID="skill-save">{busy && <Spinner tone="primary-foreground" />}<Text>{editing ? t('Speichern') : t('Anlegen')}</Text></Button>
         </>
       }
     >
@@ -147,17 +149,15 @@ export function SkillEditor({ name: editName, target: editTarget, onClose }: { n
           <Text className="flex-1 font-mono text-xs text-muted-foreground">{file}</Text>
           {isMd && <Segmented value={view} onChange={setView} options={[{ id: 'edit', label: t('Bearbeiten') }, { id: 'preview', label: t('Vorschau'), testID: 'editor-preview' }]} />}
         </View>
-        {loading ? <ActivityIndicator /> : view === 'preview' && isMd ? (
-          <View className="min-h-[320px] rounded-lg border border-border bg-card px-4 py-1" testID="editor-preview-body"><Markdown text={file === 'SKILL.md' ? md : text} /></View>
+        {loading ? <Spinner /> : view === 'preview' && isMd ? (
+          <View className="hk-thread min-h-[320px] rounded-lg border border-border/70 bg-background px-3 py-1" testID="editor-preview-body"><Markdown text={file === 'SKILL.md' ? md : text} /></View>
         ) : (
           <CodeInput testID="skill-text" value={text} onChangeText={(v) => setTexts((x) => ({ ...x, [file]: v }))} minHeight={wide ? 380 : 300} />
         )}
         {problems.length > 0 && (
-          <View className="gap-1 rounded-md bg-destructive/5 px-3 py-2" testID="skill-problems">
-            {problems.map((p) => <View key={p} className="flex-row items-center gap-1.5"><Icon as={AlertCircle} size={13} tone="destructive" /><Text className="text-xs text-destructive">{p}</Text></View>)}
-          </View>
+          <Notice tone="danger" icon={AlertCircle} testID="skill-problems" title={<View className="gap-1 pt-px">{problems.map((p) => <Text key={p} className="text-xs text-destructive">{p}</Text>)}</View>} />
         )}
-        {D && <Text className="text-[11px] text-muted-foreground">{t('Vor jedem Speichern legt Hermes UI eine .bak-Kopie neben die Datei.')}</Text>}
+        {D && <Text className="text-meta text-muted-foreground">{t('Vor jedem Speichern legt Hermes UI eine .bak-Kopie neben die Datei.')}</Text>}
       </View>
     </Panel>
   )

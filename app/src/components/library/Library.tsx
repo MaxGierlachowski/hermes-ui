@@ -4,7 +4,7 @@
 // filter chips, a card grid (a list on phones), a detail sheet and dialogs to add, edit and sync.
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react'
 import { Pressable, ScrollView, TextInput, View } from 'react-native'
-import { AlertTriangle, ChevronRight, Download, FilePlus2, Globe, Plug, Plus, RefreshCw, Search, SearchX, SquareTerminal, X } from 'lucide-react-native'
+import { AlertTriangle, Download, FilePlus2, Folder, Globe, Link2, Plug, Plus, RefreshCw, Search, SquareTerminal, X } from 'lucide-react-native'
 import type { LibraryTarget, McpRow, SkillRow } from '@shared/library'
 import { matchesQuery } from '@shared/library'
 import { Text } from '@/components/ui/text'
@@ -14,6 +14,11 @@ import { Input } from '@/components/ui/input'
 import { Kbd } from '@/components/ui/kbd'
 import { Switch } from '@/components/ui/switch'
 import { Segmented } from '@/components/ui/segmented'
+import { CARD_RADIUS, CardShell } from '@/components/ui/card'
+import { EmptyBox } from '@/components/ui/empty'
+import { Notice } from '@/components/ui/notice'
+import { SectionLabel } from '@/components/ui/section-label'
+import { StatusDot } from '@/components/status'
 import { Sheet } from '@/components/Sheet'
 import { getLibrary, loadLibrary, setEnabledAll, setLibrary, useLibrary, type Dialog } from '@/lib/library'
 import { openMenu } from '@/lib/menu'
@@ -21,7 +26,7 @@ import { isWebDesktop as D } from '@/lib/web-input'
 import { shadow } from '@/lib/shadow'
 import { cn } from '@/lib/utils'
 import { t } from '@/lib/i18n'
-import { Chip, ItemTile, SkeletonCard, TargetBadges, useWide } from './parts'
+import { Chip, SkeletonCard, TargetBadges, isOn, itemTone, useWide } from './parts'
 import { Detail } from './Detail'
 import { SkillEditor } from './SkillEditor'
 import { McpForm } from './McpForm'
@@ -34,61 +39,61 @@ type Row = SkillRow | McpRow
 let searchRef: ComponentRef<typeof TextInput> | null = null
 export const focusLibrarySearch = () => searchRef?.focus()
 
-const isOn = (r: Row) => Object.values(r.status).some((s) => s === 'same' || s === 'different')
 const presentIn = (r: Row) => Object.entries(r.status).filter(([, s]) => s !== 'missing').map(([id]) => id)
+// Meta lines like a board card's (11 px with a mouse, 12 on touch screens).
+const META = D ? 'text-meta text-muted-foreground' : 'text-xs text-muted-foreground'
+const ICON = D ? 12 : 13
 
-function Card({ row, targets, grid }: { row: Row; targets: LibraryTarget[]; grid: boolean }) {
+/** One item as a board card: status dot, name, its one switch, the description, target chips and meta. */
+function ItemCard({ row, targets, grid }: { row: Row; targets: LibraryTarget[]; grid: boolean }) {
   const on = isOn(row)
-  const meta = row.kind === 'skill' ? row.category : row.transport === 'stdio' ? 'stdio' : row.transport.toUpperCase()
   const linked = row.kind === 'skill' && Object.values(row.copies).some((c) => c.linked)
   return (
-    <Pressable
-      testID="library-card"
-      accessibilityRole="button"
-      accessibilityLabel={row.name}
-      onPress={() => setLibrary({ open: { kind: row.kind, name: row.name } })}
-      className={cn('gap-3 bg-card web:transition-shadow', grid ? 'h-full rounded-xl border border-border/80 p-4 web:hover:border-border' : 'border-b border-border/70 px-4 py-3.5 active:bg-muted/50')}
-      style={grid ? shadow('sm') : undefined}
-    >
-      <View className="flex-row items-start gap-3">
-        <ItemTile name={row.name} kind={row.kind} size={grid ? 36 : 40} />
-        <View className="min-w-0 flex-1 gap-0.5">
-          <View className="flex-row items-center gap-1.5">
-            <Text className={cn('shrink font-medium', D ? 'text-sm' : 'text-[15px]')} numberOfLines={1}>{row.name}</Text>
-            {row.outOfSync && <View testID="drift-dot" className="h-2 w-2 rounded-full bg-amber-500" accessibilityLabel={t('Nicht synchron')} {...({ dataSet: { tip: t('Nicht synchron') } } as object)} />}
+    // data-hk-card: the board card's hover shadow and focus ring (PlatformShell.web.tsx).
+    <View {...({ dataSet: { hkCard: '' } } as object)} className={cn(CARD_RADIUS, grid && 'h-full')}>
+      <CardShell
+        testID="library-card"
+        accessibilityLabel={row.name}
+        onPress={() => setLibrary({ open: { kind: row.kind, name: row.name } })}
+        className={cn('gap-2', grid && 'h-full')}
+      >
+        <View className={cn('flex-row items-start', D ? 'gap-2' : 'gap-2.5')}>
+          <StatusDot tone={itemTone(row)} className={D ? 'mt-[5px]' : 'mt-1.5'} testID={row.outOfSync ? 'drift-dot' : undefined} label={row.outOfSync ? t('Nicht synchron') : undefined} />
+          <Text className={cn('flex-1 font-medium', D ? 'text-dense leading-[18px]' : 'text-touch leading-snug')} numberOfLines={1}>{row.name}</Text>
+          {/* One switch for all its targets; per target in the details. */}
+          <View onStartShouldSetResponder={() => true}>
+            <Switch value={on} onValueChange={(v) => setEnabledAll({ kind: row.kind, name: row.name }, presentIn(row), v)} accessibilityLabel={`${row.name} ${on ? t('ausschalten') : t('einschalten')}`} />
           </View>
-          <Text className={cn('text-muted-foreground', D ? 'text-xs leading-[18px]' : 'text-[13px] leading-[18px]')} numberOfLines={grid ? 2 : 1}>
-            {row.kind === 'skill' ? row.description || t('Keine Beschreibung') : row.summary}
-          </Text>
         </View>
-        {/* One switch for all its targets; per target in the details. */}
-        <View onStartShouldSetResponder={() => true} className="pt-0.5">
-          <Switch value={on} onValueChange={(v) => setEnabledAll({ kind: row.kind, name: row.name }, presentIn(row), v)} accessibilityLabel={`${row.name} ${on ? t('ausschalten') : t('einschalten')}`} />
+        <Text className={cn('text-muted-foreground', D ? 'text-xs leading-4' : 'text-dense')} numberOfLines={2}>
+          {row.kind === 'skill' ? row.description || t('Keine Beschreibung') : row.summary}
+        </Text>
+        <View className={cn('flex-row items-center gap-2', grid && 'mt-auto')}>
+          <View className="min-w-0 flex-1"><TargetBadges targets={targets} status={row.status} max={grid ? 4 : 3} /></View>
+          {row.kind === 'mcp' ? (
+            <View className="flex-row items-center gap-1"><Icon as={row.transport === 'stdio' ? SquareTerminal : Globe} size={ICON} tone="muted-foreground" /><Text className={META}>{row.transport === 'stdio' ? 'stdio' : row.transport.toUpperCase()}</Text></View>
+          ) : !!row.category && (
+            <View className="shrink flex-row items-center gap-1"><Icon as={Folder} size={ICON} tone="muted-foreground" /><Text className={cn(META, 'shrink')} numberOfLines={1}>{row.category}</Text></View>
+          )}
+          {linked && <View className="flex-row items-center gap-0.5" {...({ dataSet: { tip: t('verlinkt') } } as object)}><Icon as={Link2} size={ICON} tone="muted-foreground" /><Text className={META}>{t('verlinkt')}</Text></View>}
         </View>
-      </View>
-      <View className={cn('flex-row items-center gap-2', grid && 'mt-auto')}>
-        <View className="min-w-0 flex-1"><TargetBadges targets={targets} status={row.status} max={grid ? 4 : 3} /></View>
-        {row.kind === 'mcp' && <Icon as={row.transport === 'stdio' ? SquareTerminal : Globe} size={13} tone="muted-foreground" />}
-        {!!meta && row.kind === 'skill' && <Text className="text-[11px] text-muted-foreground" numberOfLines={1}>{meta}</Text>}
-        {linked && <Text className="text-[11px] text-muted-foreground">· {t('verlinkt')}</Text>}
-        {!grid && <Icon as={ChevronRight} size={16} tone="muted-foreground" />}
-      </View>
-    </Pressable>
-  )
-}
-
-function Empty({ icon, title, text, action }: { icon: typeof Plug; title: string; text: string; action?: { label: string; onPress: () => void } }) {
-  return (
-    <View className="items-center gap-3 px-6 py-16" testID="library-empty">
-      <View className="h-12 w-12 items-center justify-center rounded-2xl bg-muted"><Icon as={icon} size={22} tone="muted-foreground" /></View>
-      <Text className="text-base font-medium">{title}</Text>
-      <Text className="max-w-md text-center text-sm text-muted-foreground">{text}</Text>
-      {action && <Button variant="outline" onPress={action.onPress}><Text>{action.label}</Text></Button>}
+      </CardShell>
     </View>
   )
 }
 
-const ADD: { id: Dialog['kind']; label: string; icon: typeof Plug; skills?: boolean }[] = [
+/** Nothing to show: the board's dashed box with a title, a line and an action. */
+function Empty({ title, text, action }: { title: string; text: string; action?: { label: string; onPress: () => void } }) {
+  return (
+    <EmptyBox className="items-center gap-2 px-6 py-10" testID="library-empty">
+      <Text className="text-sm font-medium">{title}</Text>
+      <Text className="max-w-md text-center text-xs text-muted-foreground">{text}</Text>
+      {action && <Button size="sm" variant="outline" className="mt-1" onPress={action.onPress}><Text>{action.label}</Text></Button>}
+    </EmptyBox>
+  )
+}
+
+const ADD: { id: Dialog['kind']; label: string; icon: typeof Plug }[] = [
   { id: 'new-skill', label: 'Neuer Skill', icon: FilePlus2 },
   { id: 'import-skill', label: 'Skill importieren', icon: Download },
   { id: 'add-mcp', label: 'MCP-Server hinzufügen', icon: Plug },
@@ -129,96 +134,100 @@ export function Library() {
     })
   }
 
-  const header = (
-    <View className={cn('gap-4', wide ? 'px-6 pt-6' : 'px-4 pt-3')}>
-      {wide && (
-        <View className="flex-row items-start gap-3">
-          <View className="min-w-0 flex-1 gap-1">
-            <Text className="text-xl font-semibold tracking-tight">{t('Skills & MCPs')}</Text>
-            <Text className="text-sm text-muted-foreground">{t('Skills und MCP-Server für Hermes und die Agents, die Paseo startet: an einem Ort, synchron über alle Profile und Konten.')}</Text>
-          </View>
-          <Button variant="ghost" size="icon-sm" onPress={() => loadLibrary()} accessibilityLabel={t('Neu laden')} {...({ dataSet: { tip: t('Neu laden') } } as object)}><Icon as={RefreshCw} size={15} /></Button>
-          <View ref={addRef} collapsable={false}>
-            <Button onPress={add} testID="library-add"><Icon as={Plus} size={BUTTON_ICON} tone="primary-foreground" /><Text>{t('Hinzufügen')}</Text></Button>
-          </View>
+  const search_ = (
+    <View className={cn('flex-row items-center', wide && 'w-64')}>
+      <Icon as={Search} size={14} tone="muted-foreground" style={{ position: 'absolute', left: 9, zIndex: 1 }} />
+      <Input
+        ref={search}
+        testID="library-search"
+        value={q}
+        onChangeText={(v) => setLibrary({ q: v })}
+        placeholder={segment === 'skills' ? t('Skills suchen …') : t('MCP-Server suchen …')}
+        className={cn('flex-1 pl-8', D && 'h-7 min-h-7 text-xs', q ? 'pr-8' : wide ? 'pr-9' : '')}
+        autoCorrect={false}
+        autoCapitalize="none"
+      />
+      {q ? (
+        <Pressable onPress={() => setLibrary({ q: '' })} hitSlop={8} className="absolute right-2" accessibilityLabel={t('Suche leeren')}><Icon as={X} size={14} tone="muted-foreground" /></Pressable>
+      ) : wide ? <Kbd className="absolute right-1.5">/</Kbd> : null}
+    </View>
+  )
+  const segments = (
+    <Segmented
+      value={segment}
+      grow={!wide}
+      onChange={(v) => setLibrary({ segment: v })}
+      options={[
+        { id: 'skills', label: `${t('Skills')}${inv ? `  ${inv.skills.length}` : ''}`, testID: 'segment-skills' },
+        { id: 'mcps', label: `${t('MCP-Server')}${inv ? `  ${inv.mcps.length}` : ''}`, testID: 'segment-mcps' },
+      ]}
+    />
+  )
+  const chips = (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="gap-1.5 pr-4" keyboardShouldPersistTaps="handled">
+      {driftCount > 0 && <Chip testID="filter-drift" on={drift} tone="warning" label={t('Nicht synchron')} count={driftCount} onPress={() => setLibrary({ drift: !drift })} />}
+      <Chip on={!target} label={t('Alle Ziele')} onPress={() => setLibrary({ target: null })} />
+      {targets.map((tg) => (
+        <Chip key={tg.id} testID={`filter-target-${tg.id}`} on={target === tg.id} label={`${tg.label}${tg.enabled ? '' : ` (${t('aus')})`}`}
+          count={all.filter((r) => r.status[tg.id] && r.status[tg.id] !== 'missing').length}
+          onPress={() => setLibrary({ target: target === tg.id ? null : tg.id })} />
+      ))}
+    </ScrollView>
+  )
+  // The inbox's toolbar: one row of controls on wide screens, stacked rows on phones; the filter chips under it.
+  const toolbar = wide ? (
+    <View className="gap-2 border-b border-border px-4 py-2">
+      <View className="flex-row items-center gap-2">
+        {segments}
+        {search_}
+        <Segmented value={enabled} onChange={(v) => setLibrary({ enabled: v })} options={[{ id: 'all', label: t('Alle') }, { id: 'on', label: t('Ein') }, { id: 'off', label: t('Aus') }]} />
+        <View className="flex-1" />
+        <Button variant="ghost" size="icon-sm" onPress={() => loadLibrary()} accessibilityLabel={t('Neu laden')} {...({ dataSet: { tip: t('Neu laden') } } as object)}><Icon as={RefreshCw} size={14} /></Button>
+        <View ref={addRef} collapsable={false}>
+          <Button size="sm" onPress={add} testID="library-add"><Icon as={Plus} size={14} tone="primary-foreground" /><Text>{t('Hinzufügen')}</Text></Button>
         </View>
-      )}
-      <View className={cn('gap-2.5', wide && 'flex-row items-center')}>
-        <Segmented
-          value={segment}
-          grow={!wide}
-          onChange={(v) => setLibrary({ segment: v })}
-          options={[
-            { id: 'skills', label: `${t('Skills')}${inv ? `  ${inv.skills.length}` : ''}`, testID: 'segment-skills' },
-            { id: 'mcps', label: `${t('MCP-Server')}${inv ? `  ${inv.mcps.length}` : ''}`, testID: 'segment-mcps' },
-          ]}
-        />
-        <View className={cn('flex-row items-center', wide ? 'w-72' : '')}>
-          <Icon as={Search} size={15} tone="muted-foreground" style={{ position: 'absolute', left: 10, zIndex: 1 }} />
-          <Input
-            ref={search}
-            testID="library-search"
-            value={q}
-            onChangeText={(v) => setLibrary({ q: v })}
-            placeholder={segment === 'skills' ? t('Skills suchen …') : t('MCP-Server suchen …')}
-            className={cn('flex-1 pl-8', q ? 'pr-8' : wide ? 'pr-9' : '')}
-            autoCorrect={false}
-            autoCapitalize="none"
-          />
-          {q ? (
-            <Pressable onPress={() => setLibrary({ q: '' })} hitSlop={8} className="absolute right-2" accessibilityLabel={t('Suche leeren')}><Icon as={X} size={14} tone="muted-foreground" /></Pressable>
-          ) : wide ? <Kbd className="absolute right-2">/</Kbd> : null}
-        </View>
-        {wide && <View className="flex-1" />}
-        {wide && (
-          <Segmented value={enabled} onChange={(v) => setLibrary({ enabled: v })} options={[{ id: 'all', label: t('Alle') }, { id: 'on', label: t('Ein') }, { id: 'off', label: t('Aus') }]} />
-        )}
       </View>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="gap-1.5 pr-4" keyboardShouldPersistTaps="handled">
-        {driftCount > 0 && <Chip testID="filter-drift" on={drift} tone="warning" label={t('Nicht synchron')} count={driftCount} onPress={() => setLibrary({ drift: !drift })} />}
-        <Chip on={!target} label={t('Alle Ziele')} onPress={() => setLibrary({ target: null })} />
-        {targets.map((tg) => (
-          <Chip key={tg.id} testID={`filter-target-${tg.id}`} on={target === tg.id} label={`${tg.label}${tg.enabled ? '' : ` (${t('aus')})`}`}
-            count={all.filter((r) => r.status[tg.id] && r.status[tg.id] !== 'missing').length}
-            onPress={() => setLibrary({ target: target === tg.id ? null : tg.id })} />
-        ))}
-      </ScrollView>
-      {!!targets.find((tg) => tg.error) && (
-        <View className="flex-row items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2">
-          <Icon as={AlertTriangle} size={14} color="#d97706" />
-          <Text className="flex-1 text-xs text-amber-800 dark:text-amber-200">{targets.filter((tg) => tg.error).map((tg) => `${tg.label}: ${tg.error}`).join(' · ')}</Text>
-        </View>
-      )}
+      {chips}
+    </View>
+  ) : (
+    <View className="gap-2 border-b border-border px-3 py-2">
+      <View className="flex-row">{segments}</View>
+      {search_}
+      {chips}
     </View>
   )
 
   let body
   if (!inv && (loading || !error)) {
-    body = <View className={cn(wide ? 'flex-row flex-wrap px-5' : '')}>{[0, 1, 2, 3, 4, 5].map((i) => <View key={i} className={wide ? 'p-1.5' : ''} style={wide ? { width: `${100 / Math.max(cols, 1)}%` } : undefined}><SkeletonCard row={!wide} /></View>)}</View>
+    body = wide
+      ? <View className="-m-1 flex-row flex-wrap">{[0, 1, 2, 3, 4, 5].map((i) => <View key={i} className="p-1" style={{ width: `${100 / Math.max(cols, 1)}%` }}><SkeletonCard /></View>)}</View>
+      : <View className="gap-2">{[0, 1, 2, 3, 4].map((i) => <SkeletonCard key={i} />)}</View>
   } else if (!inv) {
-    body = <Empty icon={AlertTriangle} title={t('Bibliothek nicht erreichbar')} text={error || ''} action={{ label: t('Erneut versuchen'), onPress: () => loadLibrary() }} />
+    body = <Empty title={t('Bibliothek nicht erreichbar')} text={error || ''} action={{ label: t('Erneut versuchen'), onPress: () => loadLibrary() }} />
   } else if (!targets.length) {
-    body = <Empty icon={Plug} title={t('Keine Ziele gefunden')} text={t('Hermes UI sucht in ~/.hermes (mit Profilen), ~/.claude, den Claude-Konten aus Paseos Providern und ~/.codex. Weitere Ziele: HERMES_UI_LIBRARY_TARGETS.')} />
+    body = <Empty title={t('Keine Ziele gefunden')} text={t('Hermes UI sucht in ~/.hermes (mit Profilen), ~/.claude, den Claude-Konten aus Paseos Providern und ~/.codex. Weitere Ziele: HERMES_UI_LIBRARY_TARGETS.')} />
   } else if (!rows.length) {
     body = filtered
-      ? <Empty icon={SearchX} title={t('Nichts gefunden')} text={t('Kein Eintrag passt zu Suche und Filtern.')} action={{ label: t('Filter zurücksetzen'), onPress: () => setLibrary({ q: '', target: null, drift: false, enabled: 'all' }) }} />
+      ? <Empty title={t('Nichts gefunden')} text={t('Kein Eintrag passt zu Suche und Filtern.')} action={{ label: t('Filter zurücksetzen'), onPress: () => setLibrary({ q: '', target: null, drift: false, enabled: 'all' }) }} />
       : segment === 'skills'
-        ? <Empty icon={FilePlus2} title={t('Noch keine Skills')} text={t('Lege einen Skill an oder importiere einen; er landet in den Zielen, die du wählst.')} action={{ label: t('Neuer Skill'), onPress: () => openDialog('new-skill') }} />
-        : <Empty icon={Plug} title={t('Noch keine MCP-Server')} text={t('Füge einen Server hinzu, per Formular oder als JSON aus einer README.')} action={{ label: t('MCP-Server hinzufügen'), onPress: () => openDialog('add-mcp') }} />
+        ? <Empty title={t('Noch keine Skills')} text={t('Lege einen Skill an oder importiere einen; er landet in den Zielen, die du wählst.')} action={{ label: t('Neuer Skill'), onPress: () => openDialog('new-skill') }} />
+        : <Empty title={t('Noch keine MCP-Server')} text={t('Füge einen Server hinzu, per Formular oder als JSON aus einer README.')} action={{ label: t('MCP-Server hinzufügen'), onPress: () => openDialog('add-mcp') }} />
   } else if (wide) {
     body = (
-      <View className="flex-row flex-wrap px-[18px]">
-        {rows.map((r) => <View key={r.name} className="p-1.5" style={{ width: `${100 / cols}%` }}><Card row={r} targets={targets} grid /></View>)}
+      <View className="-m-1 flex-row flex-wrap">
+        {rows.map((r) => <View key={r.name} className="p-1" style={{ width: `${100 / cols}%` }}><ItemCard row={r} targets={targets} grid /></View>)}
       </View>
     )
   } else {
-    body = <View className="border-t border-border/70">{rows.map((r) => <Card key={r.name} row={r} targets={targets} grid={false} />)}</View>
+    body = <View className="gap-2">{rows.map((r) => <ItemCard key={r.name} row={r} targets={targets} grid={false} />)}</View>
   }
+  const errors = targets.filter((tg) => tg.error)
 
   return (
     <View className="flex-1" onLayout={(e) => setWidth(e.nativeEvent.layout.width)} testID="library">
-      <ScrollView className="flex-1" contentContainerClassName={cn('mx-auto w-full max-w-[1240px] gap-4', wide ? 'pb-10' : 'pb-28')} keyboardShouldPersistTaps="handled">
-        {header}
+      {toolbar}
+      <ScrollView className="flex-1" contentContainerClassName={cn('gap-4', wide ? 'p-4 pb-10' : 'px-3 pb-28 pt-4')} keyboardShouldPersistTaps="handled">
+        {errors.length > 0 && <Notice tone="warning" icon={AlertTriangle} title={errors.map((tg) => `${tg.label}: ${tg.error}`).join(' · ')} />}
         {body}
       </ScrollView>
       {!wide && (
@@ -227,14 +236,13 @@ export function Library() {
         </Button>
       )}
       <Sheet open={addSheet} onClose={() => setAddSheet(false)}>
-        <View className="gap-1 pb-2">
-          {ADD.map((a) => (
-            // The dialog opens once the sheet is gone: two modals at once fight over the focus (react-native-web's focus trap).
-            <Pressable key={a.id} onPress={() => { setAddSheet(false); setTimeout(() => openDialog(a.id), 240) }} className="h-14 flex-row items-center gap-3 rounded-lg px-2 active:bg-muted" accessibilityRole="button">
-              <Icon as={a.icon} size={20} /><Text className="text-[15px]">{t(a.label)}</Text>
-            </Pressable>
-          ))}
-        </View>
+        <SectionLabel className="mb-1 px-1">{t('Hinzufügen')}</SectionLabel>
+        {ADD.map((a) => (
+          // The dialog opens once the sheet is gone: two modals at once fight over the focus (react-native-web's focus trap).
+          <Pressable key={a.id} onPress={() => { setAddSheet(false); setTimeout(() => openDialog(a.id), 240) }} className="min-h-12 flex-row items-center gap-3 rounded-lg px-2 active:bg-accent" accessibilityRole="button">
+            <Icon as={a.icon} size={18} tone="muted-foreground" /><Text className="flex-1 text-touch">{t(a.label)}</Text>
+          </Pressable>
+        ))}
       </Sheet>
       <Detail />
       <Dialogs />

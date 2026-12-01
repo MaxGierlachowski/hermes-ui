@@ -14,6 +14,7 @@ import { Icon } from '@/components/ui/icon'
 import { Kbd } from '@/components/ui/kbd'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
+import { DIALOG, DialogHeader, OVERLAY } from '@/components/ui/dialog'
 import { Inbox } from '@/components/Inbox'
 import { Library, focusLibrarySearch } from '@/components/library/Library'
 import { OfflineBanner, SyncBar } from '@/components/SyncBar'
@@ -53,7 +54,7 @@ function Header() {
   const Tab = ({ id, icon, label, plugin }: TabDef & { n: number }) => (
     <Pressable testID={`tab-${id}`} onPress={() => setTab(id)} {...(plugin ? ({ dataSet: { tip: label } } as object) : {})} className={cn('h-7 flex-row items-center gap-1.5 rounded-md border border-transparent px-2.5 web:transition-colors', tab === id ? 'bg-background dark:border-input dark:bg-input/30' : 'web:hover:bg-background/50')} style={tab === id ? shadow('sm') : undefined} accessibilityRole="tab" accessibilityState={{ selected: tab === id }}>
       <Icon as={icon} size={14} tone={tab === id ? 'foreground' : 'muted-foreground'} />
-      <Text className={cn('text-[13px] font-medium', tab !== id && 'text-muted-foreground')}>{label}</Text>
+      <Text className={cn('text-dense font-medium', tab !== id && 'text-muted-foreground')}>{label}</Text>
       {id === 'inbox' && badge > 0 && <View className="h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1"><Text className="text-[10px] font-semibold tabular-nums text-primary-foreground">{badge > 99 ? '99+' : badge}</Text></View>}
     </Pressable>
   )
@@ -61,9 +62,9 @@ function Header() {
     // 48 px like the web UI's header; 52 px in the desktop app, where the traffic lights sit in it.
     <View {...drag} className={cn('flex-row items-center gap-2 border-b border-border bg-background pr-3', isDesktop ? 'h-[52px]' : 'h-12')} style={{ paddingLeft: TRAFFIC_LIGHTS || 16 }}>
       <View {...drag} className="mr-1 flex-row items-center gap-2">
-        <View className="h-6 w-6 items-center justify-center rounded-md bg-primary"><Text className="text-[11px] font-bold text-primary-foreground">H</Text></View>
+        <View className="h-6 w-6 items-center justify-center rounded-md bg-primary"><Text className="text-meta font-bold text-primary-foreground">H</Text></View>
         <Text {...drag} className="text-sm font-semibold tracking-tight">Hermes UI</Text>
-        <View className={cn('h-1.5 w-1.5 rounded-full', live && gateway ? 'bg-emerald-500' : live ? 'bg-amber-500' : 'bg-zinc-400')} {...({ dataSet: { tip: live && gateway ? t('Live mit dem Hermes-Gateway verbunden') : live ? t('Gateway nicht verbunden (nur Lesen)') : t('Nicht verbunden') } } as object)} accessibilityLabel={live ? 'live' : 'offline'} />
+        <View className={cn('h-1.5 w-1.5 rounded-full', live && gateway ? 'bg-success' : live ? 'bg-warning' : 'bg-neutral')} {...({ dataSet: { tip: live && gateway ? t('Live mit dem Hermes-Gateway verbunden') : live ? t('Gateway nicht verbunden (nur Lesen)') : t('Nicht verbunden') } } as object)} accessibilityLabel={live ? 'live' : 'offline'} />
         {demo && (
           <Pressable onPress={async () => { await exitDemo(); router.replace('/pair') }} className="flex-row items-center gap-1 rounded-full bg-primary/15 px-2.5 py-0.5">
             <Text className="text-xs font-medium text-primary">Demo</Text><Icon as={X} size={12} tone="primary" />
@@ -90,14 +91,8 @@ function NewChatDialog() {
   const [draft, setDraft] = useState(false)
   return (
     // The web UI's dialog: popover surface, hairline ring, 16 px padding, title 16 px medium.
-    <View {...anim('dialog')} className="w-[576px] max-w-full overflow-hidden rounded-xl border border-foreground/10 bg-popover" style={shadow('lg')}>
-      <View className="flex-row items-start gap-2 pl-4 pr-2 pt-3">
-        <View className="flex-1 gap-1 pt-1">
-          <Text className="text-base font-medium leading-none">{t('Neuer Chat')}</Text>
-          <Text className="text-sm text-muted-foreground">{t('Hermes startet eine neue Session. Text, Bilder oder eine Sprachnachricht.')}</Text>
-        </View>
-        <Button variant="ghost" size="icon-sm" onPress={() => setOverlay(null)} accessibilityLabel={t('Schließen')}><Icon as={X} size={16} /></Button>
-      </View>
+    <View {...anim('dialog')} className={cn(DIALOG, 'w-[576px] max-w-full')} style={shadow('lg')}>
+      <DialogHeader title={t('Neuer Chat')} subtitle={t('Hermes startet eine neue Session. Text, Bilder oder eine Sprachnachricht.')} onClose={() => setOverlay(null)} />
       <View className="px-4 pt-3">
         <Input value={title} onChangeText={setTitle} placeholder={t('Titel (optional)')} className="min-h-9" />
       </View>
@@ -125,7 +120,7 @@ function Overlay() {
   return (
     // The palette sits high like the web UI's command dialog; the new-chat dialog is centred like its Dialog.
     <View className={cn('absolute inset-0 z-40 items-center', overlay === 'search' ? 'pt-[12vh]' : 'justify-center')}>
-      <Pressable {...anim('overlay')} className="absolute inset-0 bg-black/10 web:backdrop-blur-[2px] dark:bg-black/40" onPress={() => setOverlay(null)} accessibilityRole="none" />
+      <Pressable {...anim('overlay')} className={OVERLAY} onPress={() => setOverlay(null)} accessibilityRole="none" />
       {overlay === 'search' ? (
         <View {...anim('dialog')} className="w-[640px] max-w-[92%]">
           <SearchPanel

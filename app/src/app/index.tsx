@@ -42,10 +42,10 @@ function Header() {
         {tab !== 'board'
           ? <Text className="text-[17px] font-semibold" numberOfLines={1}>{tab === 'inbox' ? 'Inbox' : tabs.find((x) => x.id === tab)?.label || 'Plugin'}</Text>
           : <>
-            <View className="h-7 w-7 items-center justify-center rounded-lg bg-primary"><Text className="text-[13px] font-bold text-primary-foreground">H</Text></View>
+            <View className="h-7 w-7 items-center justify-center rounded-lg bg-primary"><Text className="text-dense font-bold text-primary-foreground">H</Text></View>
             <Text className="text-[17px] font-semibold tracking-tight">Hermes UI</Text>
           </>}
-        <View className={cn('h-2 w-2 rounded-full', live && gateway ? 'bg-emerald-500' : live ? 'bg-amber-500' : 'bg-zinc-400')} accessibilityLabel={live ? 'live' : 'offline'} />
+        <View className={cn('h-2 w-2 rounded-full', live && gateway ? 'bg-success' : live ? 'bg-warning' : 'bg-neutral')} accessibilityLabel={live ? 'live' : 'offline'} />
         {demo && (
           <Pressable onPress={async () => { await exitDemo(); router.replace('/pair') }} accessibilityRole="button" accessibilityLabel={t('Demo beenden')} hitSlop={8} className="ml-1 flex-row items-center gap-1 rounded-full bg-primary/15 px-2.5 py-1">
             <Text className="text-xs font-semibold text-primary">{t('Demo')}</Text>
@@ -144,7 +144,7 @@ function BottomBar() {
       <View>
         <Icon as={icon} size={22} tone={tab === id ? 'primary' : 'muted-foreground'} />
         {id === 'inbox' && badge > 0 && (
-          <View className="absolute -right-2.5 -top-1.5 h-[18px] min-w-[18px] items-center justify-center rounded-full bg-primary px-1"><Text className="text-[11px] font-semibold text-primary-foreground">{badge > 99 ? '99+' : badge}</Text></View>
+          <View className="absolute -right-2.5 -top-1.5 h-[18px] min-w-[18px] items-center justify-center rounded-full bg-primary px-1"><Text className="text-meta font-semibold text-primary-foreground">{badge > 99 ? '99+' : badge}</Text></View>
         )}
       </View>
       <Text className={cn('text-xs', tab === id ? 'font-medium text-primary' : 'text-muted-foreground')} numberOfLines={1}>{label}</Text>

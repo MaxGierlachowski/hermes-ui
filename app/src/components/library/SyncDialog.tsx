@@ -1,13 +1,17 @@
 // Sync an item: pick the copy that wins (the source), the targets it goes to and, for skills, copy or
 // link; the preview shows per target what happens and the diff before anything is written.
 import { useEffect, useState } from 'react'
-import { ActivityIndicator, View } from 'react-native'
+import { View } from 'react-native'
 import { ArrowRight } from 'lucide-react-native'
 import type { SyncPlan } from '@shared/library'
 import { Text } from '@/components/ui/text'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
+import { Badge } from '@/components/ui/badge'
+import { Card } from '@/components/ui/card'
+import { SectionLabel } from '@/components/ui/section-label'
 import { Segmented } from '@/components/ui/segmented'
+import { Spinner } from '@/components/ui/spinner'
 import { errorText, rowOf, sync, syncPlan, useLibrary, type Item } from '@/lib/library'
 import { NO_TARGETS } from '@/lib/library'
 import { cn } from '@/lib/utils'
@@ -57,8 +61,8 @@ export function SyncDialog({ item, source: initialSource, targets: initialTarget
       footer={
         <>
           {!!error && <Text className="mr-auto flex-1 text-xs text-destructive" numberOfLines={3}>{error}</Text>}
-          <Button variant="ghost" onPress={onClose}><Text>{t('Abbrechen')}</Text></Button>
-          <Button disabled={busy || !work.length} onPress={go} testID="sync-apply">{busy && <ActivityIndicator size="small" color="#fff" />}<Text>{work.length === 1 ? t('Auf 1 Ziel übertragen') : work.length ? t('Auf {n} Ziele übertragen', { n: work.length }) : t('Nichts zu tun')}</Text></Button>
+          <Button variant="outline" onPress={onClose}><Text>{t('Abbrechen')}</Text></Button>
+          <Button disabled={busy || !work.length} onPress={go} testID="sync-apply">{busy && <Spinner tone="primary-foreground" />}<Text>{work.length === 1 ? t('Auf 1 Ziel übertragen') : work.length ? t('Auf {n} Ziele übertragen', { n: work.length }) : t('Nichts zu tun')}</Text></Button>
         </>
       }
     >
@@ -74,24 +78,22 @@ export function SyncDialog({ item, source: initialSource, targets: initialTarget
         </Field>
       )}
       <View className="gap-3" testID="sync-preview">
-        <Text className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{t('Vorschau')}</Text>
-        {!dests.length ? <Text className="text-sm text-muted-foreground">{t('Wähle mindestens ein Ziel.')}</Text> : !plan ? <ActivityIndicator /> : plan.changes.map((c) => (
-          <View key={c.target} className="gap-2 rounded-lg border border-border p-3" testID={`plan-${c.target}`}>
+        <SectionLabel className="px-0.5">{t('Vorschau')}</SectionLabel>
+        {!dests.length ? <Text className="text-sm text-muted-foreground">{t('Wähle mindestens ein Ziel.')}</Text> : !plan ? <Spinner /> : plan.changes.map((c) => (
+          <Card key={c.target} className="gap-2 p-3" testID={`plan-${c.target}`}>
             <View className="flex-row items-center gap-2">
-              <Text className="text-[13px] text-muted-foreground" numberOfLines={1}>{label(source)}</Text>
+              <Text className="text-dense text-muted-foreground" numberOfLines={1}>{label(source)}</Text>
               <Icon as={ArrowRight} size={13} tone="muted-foreground" />
-              <Text className="flex-1 text-[13px] font-medium" numberOfLines={1}>{label(c.target)}</Text>
+              <Text className="flex-1 text-dense font-medium" numberOfLines={1}>{label(c.target)}</Text>
               {row.status[c.target] && <StatusPill status={row.status[c.target]} />}
-              <View className={cn('rounded-full px-2 py-0.5', c.action === 'create' || c.action === 'update' ? 'bg-primary/10' : 'bg-muted')}>
-                <Text className={cn('text-[11px] font-medium', c.action === 'create' || c.action === 'update' ? 'text-primary' : 'text-muted-foreground')}>{t(ACTION[c.action])}</Text>
-              </View>
+              <Badge variant={c.action === 'create' || c.action === 'update' ? 'info' : 'muted'}><Text>{t(ACTION[c.action])}</Text></Badge>
             </View>
             {!!c.note && <Text className="text-xs text-muted-foreground">{c.note}</Text>}
-            {(c.notes ?? []).map((n) => <Text key={n} className="text-xs text-amber-700 dark:text-amber-300">{n}</Text>)}
+            {(c.notes ?? []).map((n) => <Text key={n} className="text-xs text-warning-foreground">{n}</Text>)}
             {c.linked && c.action === 'update' && <Text className="text-xs text-muted-foreground">{t('Verlinkte Kopie: der Ordner hinter dem Link wird aktualisiert.')}</Text>}
-            {!!c.files?.length && <Text className="font-mono text-[11px] text-muted-foreground">{c.files.map((f) => `${f.change === 'added' ? '+' : f.change === 'removed' ? '−' : '~'} ${f.path}`).join('   ')}</Text>}
+            {!!c.files?.length && <Text className="font-mono text-meta text-muted-foreground">{c.files.map((f) => `${f.change === 'added' ? '+' : f.change === 'removed' ? '−' : '~'} ${f.path}`).join('   ')}</Text>}
             {!!c.diff?.length && <DiffView lines={c.diff} />}
-          </View>
+          </Card>
         ))}
       </View>
     </Panel>
