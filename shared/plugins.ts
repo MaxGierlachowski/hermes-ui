@@ -52,7 +52,8 @@ export type SettingDef = {
   placeholder?: string
 }
 
-export type PluginTabDef = { id: string; label: string; view: 'board' }
+/** `columns`: the tab's own columns. Without them a board uses the board's columns (BOARD_COLUMNS). */
+export type PluginTabDef = { id: string; label: string; view: 'board'; columns?: BoardColumnDef[] }
 
 export type PluginManifest = {
   id: string
@@ -142,12 +143,26 @@ export type CardDef = {
 
 export type NoticeDef = { tone: Tone; title: string; text?: string; buttons?: ButtonDef[] }
 
+/**
+ * The board's own columns (shared/types.ts COLUMNS, ADR 0007), the default of every plugin board:
+ * New (not looked at yet), Doing (work in progress), Waiting (your turn), Done (only by you).
+ */
+export const BOARD_COLUMNS: BoardColumnDef[] = [
+  { id: 'new', label: 'New', tone: 'default' },
+  { id: 'doing', label: 'Doing', tone: 'info' },
+  { id: 'waiting', label: 'Waiting', tone: 'warning' },
+  { id: 'done', label: 'Done', tone: 'success' },
+]
+
 export type BoardView = {
   viewVersion: number
   kind: 'board'
+  /** Filled in by the backend: the view's own, else the manifest tab's, else BOARD_COLUMNS. */
   columns: BoardColumnDef[]
+  /** True when the columns are the board's (BOARD_COLUMNS): clients draw them like the board. */
+  boardColumns?: boolean
   cards: CardDef[]
-  /** Allowed moves: column → target columns ('*' = any). Missing = cards cannot be moved. */
+  /** Allowed moves: column → target columns ('*' = any). Missing = cards cannot be moved, except on the board's columns, which move freely like the board. */
   moves?: Record<string, string[] | '*'>
   /** Tab-level buttons (POST …/tabs/:tab/actions/:action). */
   actions?: ButtonDef[]

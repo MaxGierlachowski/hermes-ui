@@ -107,7 +107,7 @@ export default definePlugin({
   async start(ctx) {},                                // switched on, or the backend started
   async stop(ctx) {},                                 // switched off; settings changed (unless settingsChanged)
   async settingsChanged(ctx, settings) {},            // optional: instead of stop + start
-  async board(ctx, { tab, lang }) { return boardView({ columns, cards, moves, actions, notice, updatedAt }); },
+  async board(ctx, { tab, lang }) { return boardView({ cards, moves, actions, notice, updatedAt }); },  // + columns only if not the board's
   async detail(ctx, { item, lang }) { return detailView({ id: item, title, subtitle, column, revision, sections }); },
   async move(ctx, { item, to, lang }) {},
   actions: {
@@ -133,10 +133,19 @@ export default definePlugin({
 
 Types: `shared/plugins.ts`.
 
-**Board:** `columns: [{ id, label, tone }]`, `cards: [{ id, column, title, subtitle, preview, badges:
-[{ label, tone }], time, unread }]`, `moves`, `actions` (tab buttons), `notice: { tone, title, text,
-buttons }` (setup hints, errors), `updatedAt`. Tones: `default`, `info`, `success`, `warning`, `danger`,
-`muted`.
+**Board:** `cards: [{ id, column, title, subtitle, preview, badges: [{ label, tone }], time, unread }]`,
+`moves`, `actions` (tab buttons), `notice: { tone, title, text, buttons }` (setup hints, errors),
+`updatedAt`. Tones: `default`, `info`, `success`, `warning`, `danger`, `muted`.
+
+**Columns: the board's by default.** A board without columns gets the board's own (`BOARD_COLUMNS` in
+`shared/plugins.ts` and `api.mjs`: `new`, `doing`, `waiting`, `done`, the meaning of
+[ADR 0007](decisions/0007-done-only-by-user.md): New = not looked at, Doing = work in progress, Waiting =
+the user's turn, Done = only by the user). The view then carries `boardColumns: true` and clients draw it
+with the board's parts (the phone's column tabs, the status dot that pulses in Doing); cards move freely
+unless the view sets `moves`. Put a finer status into a **badge** instead of another column. Own columns
+are possible but not the default: `columns: [{ id, label, tone }]` in the manifest tab
+(`"tabs": [{ "id": "x", "label": "X", "view": "board", "columns": [...] }]`) or in the view; the example
+plugin does that.
 
 **Detail:** `revision` (changes whenever the item changes) and `sections`, in order:
 

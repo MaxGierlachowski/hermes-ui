@@ -151,7 +151,8 @@ connectors. Decision and details: [ADR 0016](decisions/0016-library-skills-and-m
 ## Plugins
 
 Additions you switch on in Settings → Plugins get their own tab next to Board and Inbox (phone bottom
-bar, desktop header with ⌘5–⌘9, ⌘K palette). A plugin's board has its own columns and cards; a card opens a
+bar, desktop header with ⌘5–⌘9, ⌘K palette). A plugin's board uses the board's columns (New, Doing, Waiting,
+Done, same meaning and look as the board) unless it brings its own; a card opens a
 detail view with sections (summary, facts, messages, proposed actions, an editable draft, feedback,
 buttons). Moving cards: drag or right-click on the desktop, long-press on touch screens.
 
@@ -165,8 +166,15 @@ buttons). Moving cards: drag or right-click on the desktop, long-press on touch 
 
 ### Mails
 
-The bundled **Mails** plugin puts your inbox on a board, one card per thread, in the columns *New → Proposed
-→ Revising → Draft created → Sent → Done / Ignored*.
+The bundled **Mails** plugin puts your inbox on a board, one card per thread, in the board's own columns
+with the board's meaning; the finer status is a badge on the card:
+
+| Column | A thread is here when … |
+|---|---|
+| **New** | it is new or has a new message, not analysed yet |
+| **Doing** | Hermes works on it: analysing, proposing again after feedback, creating the draft, sending |
+| **Waiting** | it is your turn: a proposal (*Vorschlag* / *Überarbeitet*), a draft created (*Entwurf angelegt*), an error (*Fehler*) |
+| **Done** | only by you: done, ignore (*Ignoriert*) or a send you confirmed (*Gesendet*); a new message puts it back to New |
 
 - Hermes reads every new thread and writes a **summary of the whole thread**, **proposed actions** and a
   **reply draft** (in the thread's language, with your style and signature from the settings).

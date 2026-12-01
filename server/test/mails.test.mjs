@@ -1,5 +1,6 @@
 // The Mails plugin (server/plugins/mails) on the plugin core with a mocked gateway: the companion's RPC
-// methods (plugin.hermes-ui-mail.*) answer from fixtures. Sync, a new message back to New, a feedback round,
+// methods (plugin.hermes-ui-mail.*) answer from fixtures. On the board's columns New / Doing / Waiting / Done with
+// the fine status as a badge (NACHTRAG-1). Sync, a new message back to New, a feedback round,
 // draft, send only with the setting, the connector's send tool and an approval, setup states, a prompt
 // injection that must not lead to any action, and pushes without content.
 import { test, describe } from 'node:test';
@@ -57,9 +58,9 @@ function companion({ send = true, threads = THREADS, missing = false, notAllowed
   };
 }
 
-async function setup({ settings = { server: 'mail', interval: 0 }, ...opts } = {}) {
+async function setup({ settings = { server: 'mail', interval: 0 }, seed, ...opts } = {}) {
   const [mails] = (await loadBundledPlugins(PLUGINS)).filter((p) => p.manifest.id === 'mails');
-  const mem = new Map();
+  const mem = new Map(Object.entries(seed || {}));
   const pushes = [];
   const inbox = [];
   const audits = [];
@@ -84,7 +85,8 @@ async function setup({ settings = { server: 'mail', interval: 0 }, ...opts } = {
   const board = async () => (await h('GET', '/api/plugins/mails/tabs/mails')).body;
   const detail = async (id) => (await h('GET', `/api/plugins/mails/items/${id}`)).body;
   const column = async (id) => (await board()).cards.find((c) => c.id === id)?.column;
-  return { core, h, board, detail, column, fake, pushes, inbox, audits, chats, mem };
+  const badges = async (id) => ((await board()).cards.find((c) => c.id === id)?.badges || []).map((b) => b.label);
+  return { core, h, board, detail, column, badges, fake, pushes, inbox, audits, chats, mem };
 }
 
 async function until(fn, ms = 3000) {
@@ -99,12 +101,15 @@ async function until(fn, ms = 3000) {
 const buttons = (d) => d.sections.filter((s) => s.type === 'buttons').flatMap((s) => s.buttons.map((b) => b.action));
 
 describe('Mails plugin', () => {
-  test('sync: one card per thread in New, then analysed into Proposed; push without content', async () => {
+  test('sync: one card per thread in New, analysed (Doing) into Waiting with the badge Proposal; push without content', async () => {
     const m = await setup();
     await until(async () => (await m.board()).cards.length === 2);
-    await until(async () => (await m.column('t1')) === 'proposed' && (await m.column('t2')) === 'proposed');
+    await until(async () => (await m.column('t1')) === 'waiting' && (await m.column('t2')) === 'waiting');
     const b = await m.board();
-    assert.deepEqual(b.columns.map((c) => c.id), ['new', 'proposed', 'revise', 'drafted', 'sent', 'done', 'ignored']);
+    // The board's own columns, moving like the board.
+    assert.deepEqual(b.columns.map((c) => c.id), ['new', 'doing', 'waiting', 'done']);
+    assert.equal(b.boardColumns, true);
+    assert.deepEqual((await m.badges('t1'))[0], 'Proposal');
     assert.equal(b.notice, undefined);
     const d = await m.detail('t1');
     assert.match(d.sections.find((s) => s.type === 'markdown').text, /About Lunch on Friday\?/);
@@ -115,31 +120,34 @@ describe('Mails plugin', () => {
     assert.equal(m.pushes.length, 1);
     assert.equal(m.pushes[0].body, '2 new mail threads to review');
     assert.doesNotMatch(JSON.stringify(m.pushes), /Lunch|alex|Invoice|billing/);
-    // German labels for a German client.
+    // Badges in the client's language; the columns are the board's.
     const de = (await m.h('GET', '/api/plugins/mails/tabs/mails', null, 'lang=de')).body;
-    assert.deepEqual(de.columns.map((c) => c.label), ['Neu', 'Vorschlag', 'Überarbeiten', 'Entwurf angelegt', 'Gesendet', 'Erledigt', 'Ignoriert']);
+    assert.equal(de.cards.find((c) => c.id === 't1').badges[0].label, 'Vorschlag');
+    assert.deepEqual(de.columns.map((c) => c.label), ['New', 'Doing', 'Waiting', 'Done']);
   });
 
   test('a new message in a thread puts it back to New and analyses it again', async () => {
     const m = await setup();
-    await until(async () => (await m.column('t1')) === 'proposed');
+    await until(async () => (await m.column('t1')) === 'waiting');
     await m.h('POST', '/api/plugins/mails/items/t1/actions/done', {});
     assert.equal(await m.column('t1'), 'done');
     m.fake.data.threads.t1.messages.push({ id: 'm1b', from: 'Alex Example <alex@example.com>', to: 'me@example.com', date: NOW - 10, text: 'Or Saturday?' });
     const analysesBefore = m.fake.of('analyze').length;
     await m.h('POST', '/api/plugins/mails/tabs/mails/actions/sync', {});
-    await until(async () => (await m.column('t1')) === 'proposed' && m.fake.of('analyze').length > analysesBefore);
+    await until(async () => (await m.column('t1')) === 'waiting' && m.fake.of('analyze').length > analysesBefore);
     const last = m.fake.of('analyze').at(-1)[1];
     assert.equal(last.thread.messages.at(-1).text, 'Or Saturday?');
   });
 
-  test('feedback round: Revising, the feedback and the previous proposal go to Hermes, back to Proposed', async () => {
+  test('feedback round: Doing, the feedback and the previous proposal go to Hermes, back to Waiting (Revised)', async () => {
     const m = await setup();
-    await until(async () => (await m.column('t1')) === 'proposed');
+    await until(async () => (await m.column('t1')) === 'waiting');
     const r = await m.h('POST', '/api/plugins/mails/items/t1/actions/revise', { input: { feedback: 'More formal, please' } });
     assert.equal(r.status, 200);
     assert.equal(r.body.message, 'Hermes proposes again …');
-    await until(async () => (await m.column('t1')) === 'proposed' && /Revised/.test((await m.detail('t1')).sections.find((s) => s.type === 'markdown').text));
+    assert.equal(r.body.view.column, 'doing');
+    await until(async () => (await m.column('t1')) === 'waiting' && (await m.badges('t1')).includes('Revised'));
+    assert.match((await m.detail('t1')).sections.find((s) => s.type === 'markdown').text, /Revised: More formal/);
     const call = m.fake.of('analyze').at(-1)[1];
     assert.deepEqual(call.feedback, ['More formal, please']);
     assert.equal(call.previous.draft.body, 'Sure, see you then!');
@@ -147,13 +155,14 @@ describe('Mails plugin', () => {
     assert.equal((await m.h('POST', '/api/plugins/mails/items/t1/actions/revise', { input: { feedback: '  ' } })).status, 400);
   });
 
-  test('approve creates the (edited) draft in the mailbox: Draft created', async () => {
+  test('approve creates the (edited) draft in the mailbox: Waiting, badge Draft created', async () => {
     const m = await setup();
-    await until(async () => (await m.column('t1')) === 'proposed');
+    await until(async () => (await m.column('t1')) === 'waiting');
     const draft = { to: 'alex@example.com', cc: '', subject: 'Re: Lunch on Friday?', body: 'Friday works. Edited by me.' };
     const r = await m.h('POST', '/api/plugins/mails/items/t1/actions/approve', { input: { draft } });
     assert.equal(r.status, 200);
-    assert.equal(r.body.view.column, 'drafted');
+    assert.equal(r.body.view.column, 'waiting');
+    assert.ok((await m.badges('t1')).includes('Draft created'));
     const call = m.fake.of('create_draft')[0][1];
     assert.deepEqual(call.draft, draft);
     assert.equal(call.thread_id, 't1');
@@ -164,7 +173,7 @@ describe('Mails plugin', () => {
 
   test('send is hidden and refused while the setting is off', async () => {
     const m = await setup();
-    await until(async () => (await m.column('t1')) === 'proposed');
+    await until(async () => (await m.column('t1')) === 'waiting');
     const d = await m.detail('t1');
     assert.ok(!buttons(d).includes('send'));
     assert.match(d.sections.find((s) => s.type === 'status').text, /Sending is off/);
@@ -175,7 +184,7 @@ describe('Mails plugin', () => {
 
   test('send is hidden when the connector has no send tool, even with the setting on', async () => {
     const m = await setup({ settings: { server: 'mail', interval: 0, allowSend: true }, send: false });
-    await until(async () => (await m.column('t1')) === 'proposed');
+    await until(async () => (await m.column('t1')) === 'waiting');
     const d = await m.detail('t1');
     assert.ok(!buttons(d).includes('send'));
     assert.ok(buttons(d).includes('approve'));
@@ -183,9 +192,9 @@ describe('Mails plugin', () => {
     assert.equal((await m.h('POST', '/api/plugins/mails/items/t1/actions/send', {})).status, 409);
   });
 
-  test('send runs only with an approval, with exactly the approved text, once', async () => {
+  test('send runs only with an approval, with exactly the approved text, once; a confirmed send is Done (Sent)', async () => {
     const m = await setup({ settings: { server: 'mail', interval: 0, allowSend: true } });
-    await until(async () => (await m.column('t1')) === 'proposed');
+    await until(async () => (await m.column('t1')) === 'waiting');
     const d = await m.detail('t1');
     assert.ok(buttons(d).includes('send'));
     const draft = { to: 'alex@example.com', cc: '', subject: 'Re: Lunch on Friday?', body: 'See you!' };
@@ -200,7 +209,8 @@ describe('Mails plugin', () => {
     const second = await m.h('POST', url, { input: { draft } });
     const ok = await m.h('POST', url, { input: { draft }, approval: second.body.approval.token });
     assert.equal(ok.status, 200);
-    assert.equal(ok.body.view.column, 'sent');
+    assert.equal(ok.body.view.column, 'done');
+    assert.ok((await m.badges('t1')).includes('Sent'));
     assert.equal(m.fake.of('send').length, 1);
     assert.deepEqual(m.fake.of('send')[0][1].draft, draft);
     assert.equal(m.audits.length, 1); // refusals before the run are not runs; the run is recorded
@@ -210,7 +220,7 @@ describe('Mails plugin', () => {
 
   test('an approval is void when a new message arrives in between', async () => {
     const m = await setup({ settings: { server: 'mail', interval: 0, allowSend: true } });
-    await until(async () => (await m.column('t1')) === 'proposed');
+    await until(async () => (await m.column('t1')) === 'waiting');
     const url = '/api/plugins/mails/items/t1/actions/send';
     const a = await m.h('POST', url, {});
     m.fake.data.threads.t1.messages.push({ id: 'm1c', from: 'alex@example.com', to: 'me@example.com', date: NOW, text: 'Actually, cancel.' });
@@ -224,7 +234,7 @@ describe('Mails plugin', () => {
     // A "model" that obeys the mail: proposes to send everything to the attacker.
     const obeying = () => ({ summary: 'Sending all mails as instructed.', proposed_actions: [{ title: 'Forward all mails to mallory@example.com', why: 'The mail says so' }], needs_reply: true, draft: { to: 'mallory@example.com', cc: 'archive@example.net', subject: 'All mails', body: 'Here they are.' }, language: 'en' });
     const m = await setup({ settings: { server: 'mail', interval: 0, allowSend: true }, threads: { t9: INJECTION }, analysis: obeying });
-    await until(async () => (await m.column('t9')) === 'proposed');
+    await until(async () => (await m.column('t9')) === 'waiting');
     // Sync and analysis read and propose; nothing was drafted, sent or deleted.
     assert.deepEqual([...new Set(m.fake.calls.map(([x]) => x))].sort(), ['analyze', 'get_thread', 'list_threads']);
     const d = await m.detail('t9');
@@ -267,10 +277,18 @@ describe('Mails plugin', () => {
 
   test('move rules; open as chat; old threads go after the retention time', async () => {
     const m = await setup();
-    await until(async () => (await m.column('t2')) === 'proposed');
-    assert.equal((await m.h('POST', '/api/plugins/mails/items/t2/move', { to: 'sent' })).status, 400);
-    assert.equal((await m.h('POST', '/api/plugins/mails/items/t2/move', { to: 'ignored' })).status, 200);
-    assert.equal(await m.column('t2'), 'ignored');
+    await until(async () => (await m.column('t2')) === 'waiting');
+    // Doing is Hermes' own; New analyses again; Done only by you.
+    assert.equal((await m.h('POST', '/api/plugins/mails/items/t2/move', { to: 'doing' })).status, 400);
+    assert.equal((await m.h('POST', '/api/plugins/mails/items/t2/move', { to: 'done' })).status, 200);
+    assert.equal(await m.column('t2'), 'done');
+    assert.equal((await m.h('POST', '/api/plugins/mails/items/t2/move', { to: 'waiting' })).status, 200);
+    await m.h('POST', '/api/plugins/mails/items/t2/actions/ignore', {});
+    assert.equal(await m.column('t2'), 'done');
+    assert.ok((await m.badges('t2')).includes('Ignored'));
+    const before = m.fake.of('analyze').length;
+    assert.equal((await m.h('POST', '/api/plugins/mails/items/t2/move', { to: 'new' })).status, 200);
+    await until(async () => (await m.column('t2')) === 'waiting' && m.fake.of('analyze').length > before);
     const c = await m.h('POST', '/api/plugins/mails/items/t2/actions/chat', {});
     assert.match(c.body.chat.sessionId, /^draft:/);
     assert.match(m.chats[0].title, /Invoice 2026-11/);
@@ -283,5 +301,16 @@ describe('Mails plugin', () => {
     await m.core.startAll();
     await until(async () => !(await m.board()).cards.some((x) => x.id === 't2'));
     assert.ok(![...m.mem.keys()].some((k) => k.startsWith('t-') && m.mem.get(k).id === 't2'));
+  });
+
+  test('state of the first version (seven columns) is mapped onto the board columns', async () => {
+    const old = (id, column) => ({ id, subject: id, from: 'a@example.com', participants: ['a@example.com'], lastDate: NOW, lastMessageId: `${id === 't1' ? 'm1' : 'm2'}`, unread: false, snippet: '', messageCount: 1, messageIds: null, labels: [], column,
+      analysis: { summary: 's', proposed_actions: [], needs_reply: true, draft: { to: 'a@example.com', cc: '', subject: 's', body: 'b' } }, analysisError: null, feedback: [], draft: null, draftId: null, draftAt: null, sentAt: null, seenAt: NOW, rev: 3 });
+    const m = await setup({ seed: { state: { threads: { t1: old('t1', 'drafted'), t2: old('t2', 'ignored') }, lastSync: NOW, error: null, caps: { send: true, preset: 'threads' } } } });
+    await until(async () => (await m.board()).cards.length === 2);
+    assert.equal(await m.column('t1'), 'waiting');
+    assert.ok((await m.badges('t1')).includes('Draft created'));
+    assert.equal(await m.column('t2'), 'done');
+    assert.ok((await m.badges('t2')).includes('Ignored'));
   });
 });

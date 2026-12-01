@@ -82,12 +82,11 @@ const summary = (id) => {
   const people = [...byMail.values()];
   return { id, subject: t.subject, from: last.from, participants: people, last_date: last.date, last_message_id: last.id, unread: id !== 'invoice', labels: t.labels, snippet: last.text.slice(0, 120), message_count: t.messages.length };
 };
-const stamp = (id, column, extra = {}) => ({ ...summary(id), column, ...extra });
-const seeded = (id, column, extra) => {
-  const s = stamp(id, column, extra);
+const seeded = (id, column, stage, extra) => {
+  const s = summary(id);
   return {
     id, subject: s.subject, from: s.from, participants: s.participants, lastDate: s.last_date, lastMessageId: s.last_message_id, unread: false, snippet: s.snippet,
-    messageCount: s.message_count, messageIds: null, labels: s.labels, column, analysis: { ...PROPOSALS[id], at: NOW - H, forMessageId: s.last_message_id },
+    messageCount: s.message_count, messageIds: null, labels: s.labels, column, stage, queued: null, busy: null, analysis: { ...PROPOSALS[id], at: NOW - H, forMessageId: s.last_message_id },
     analysisError: null, feedback: [], draft: null, draftId: null, draftAt: null, sentAt: null, seenAt: NOW, rev: 2, ...extra,
   };
 };
@@ -101,9 +100,9 @@ export default {
   storage: {
     state: {
       threads: {
-        invoice: seeded('invoice', 'done'),
-        parcel: seeded('parcel', 'ignored'),
-        party: seeded('party', 'drafted', { draftId: 'demo-draft', draftAt: NOW - 2 * H }),
+        invoice: seeded('invoice', 'done', null),
+        parcel: seeded('parcel', 'done', 'ignored'),
+        party: seeded('party', 'waiting', 'drafted', { draftId: 'demo-draft', draftAt: NOW - 2 * H }),
       },
       lastSync: NOW - 600,
       error: null,

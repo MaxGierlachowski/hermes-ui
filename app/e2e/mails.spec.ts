@@ -1,5 +1,5 @@
 // The Mails plugin in demo mode (fictional threads, a stand-in for the Hermes companion; the plugin itself
-// runs as on the backend): the board with one card per thread, a thread's detail with summary, proposed
+// runs as on the backend): the board's own columns (New, Doing, Waiting, Done) with the fine status as a badge, a thread's detail with summary, proposed
 // actions and an editable reply draft, a feedback round, creating a draft, sending with the confirmation,
 // and the warning for recipients that are not in the thread. Screenshots: $SHOTS_DIR/<project>/mails-*.png.
 import { expect, test, type Browser, type Page } from '@playwright/test'
@@ -21,22 +21,27 @@ async function phone(browser: Browser, base: string | undefined) {
   return { ctx, page: await ctx.newPage() }
 }
 
-test('desktop: one card per thread in the columns of the flow', async ({ page }, info) => {
+test('desktop: one card per thread on the board columns, the fine status as a badge', async ({ page }, info) => {
   await page.goto('/demo?tab=plugin:mails')
   await expect(page.getByRole('tab', { name: 'Mails' })).toBeVisible()
-  for (const label of ['Neu', 'Vorschlag', 'Überarbeiten', 'Entwurf angelegt', 'Gesendet', 'Erledigt', 'Ignoriert']) await expect(column(page, label)).toHaveCount(1)
-  await expect(column(page, 'Entwurf angelegt')).toContainText('Einladung: Sommerfest im Hof')
-  await expect(column(page, 'Erledigt')).toContainText('Ihre Rechnung für November')
-  // New threads are analysed into Proposed.
-  await expect(column(page, 'Vorschlag')).toContainText('Termin für das Projekt-Kickoff', { timeout: 15_000 })
-  await expect(column(page, 'Vorschlag')).toContainText('Feedback zum Entwurf der Website', { timeout: 15_000 })
-  await expect(column(page, 'Vorschlag')).toContainText('Dringend: Kontoprüfung erforderlich', { timeout: 15_000 })
+  await expect(page.getByTestId('plugin-column')).toHaveCount(4)
+  for (const label of ['New', 'Doing', 'Waiting', 'Done']) await expect(column(page, label)).toHaveCount(1)
+  await expect(card(page, 'Einladung: Sommerfest im Hof')).toContainText('Entwurf angelegt')
+  await expect(column(page, 'Waiting')).toContainText('Einladung: Sommerfest im Hof')
+  await expect(column(page, 'Done')).toContainText('Ihre Rechnung für November')
+  await expect(card(page, 'Deine Bestellung ist unterwegs')).toContainText('Ignoriert')
+  // New threads: Doing while Hermes analyses them, then Waiting with a proposal.
+  await expect(column(page, 'Doing')).toContainText('analysiert', { timeout: 15_000 })
+  await expect(column(page, 'Waiting')).toContainText('Termin für das Projekt-Kickoff', { timeout: 15_000 })
+  await expect(column(page, 'Waiting')).toContainText('Feedback zum Entwurf der Website', { timeout: 15_000 })
+  await expect(column(page, 'Waiting')).toContainText('Dringend: Kontoprüfung erforderlich', { timeout: 15_000 })
+  await expect(card(page, 'Termin für das Projekt-Kickoff')).toContainText('Vorschlag')
   await shot(page, info.project.name, 'board-desktop')
 })
 
 test('desktop: the proposal, a feedback round, then send with the confirmation', async ({ page }, info) => {
   await page.goto('/demo?tab=plugin:mails')
-  await expect(column(page, 'Vorschlag')).toContainText('Termin für das Projekt-Kickoff', { timeout: 15_000 })
+  await expect(column(page, 'Waiting')).toContainText('Termin für das Projekt-Kickoff', { timeout: 15_000 })
   await card(page, 'Termin für das Projekt-Kickoff').click()
   const d = detail(page)
   await expect(d.getByText('Lena schlägt das Projekt-Kickoff')).toBeVisible()
@@ -46,14 +51,15 @@ test('desktop: the proposal, a feedback round, then send with the confirmation',
   await expect(d.getByTestId('plugin-action-send')).toBeVisible()
   await shot(page, info.project.name, 'detail-desktop')
 
-  // Feedback: Revising, then a new proposal.
+  // Feedback: Doing while Hermes revises, then Waiting with the badge Überarbeitet.
   await d.getByRole('textbox', { name: 'Feedback' }).fill('Bitte förmlicher und kürzer')
   await d.getByTestId('plugin-action-revise').click()
-  await expect(column(page, 'Überarbeiten')).toContainText('Termin für das Projekt-Kickoff')
+  await expect(column(page, 'Doing')).toContainText('Termin für das Projekt-Kickoff')
   await expect(d.getByText('überarbeitet den Vorschlag')).toBeVisible()
   await shot(page, info.project.name, 'feedback-desktop')
   await expect(d.getByText('Überarbeitet nach deinem Feedback')).toBeVisible({ timeout: 15_000 })
   await expect(d.getByRole('textbox', { name: 'Text' })).toHaveValue(/Mit freundlichen Grüßen/)
+  await expect(card(page, 'Termin für das Projekt-Kickoff')).toContainText('Überarbeitet')
 
   // Send: the backend's summary in the confirmation; only a yes sends.
   await d.getByTestId('plugin-action-send').click()
@@ -63,7 +69,9 @@ test('desktop: the proposal, a feedback round, then send with the confirmation',
   await expect(dialog).toContainText('Mit freundlichen Grüßen')
   await shot(page, info.project.name, 'send-confirm-desktop')
   await page.getByTestId('plugin-confirm-ok').click()
-  await expect(column(page, 'Gesendet')).toContainText('Termin für das Projekt-Kickoff')
+  // A confirmed send is your deliberate act: Done, badge Gesendet.
+  await expect(column(page, 'Done')).toContainText('Termin für das Projekt-Kickoff')
+  await expect(card(page, 'Termin für das Projekt-Kickoff')).toContainText('Gesendet')
   // Recorded in the inbox.
   await page.getByRole('tab', { name: /^Inbox/ }).click()
   await expect(page.getByTestId('automation-group').filter({ hasText: 'Mails' })).toBeVisible()
@@ -71,27 +79,30 @@ test('desktop: the proposal, a feedback round, then send with the confirmation',
 
 test('desktop: create as draft; a suspicious mail shows the recipient warning and sends nothing by itself', async ({ page }, info) => {
   await page.goto('/demo?tab=plugin:mails')
-  await expect(column(page, 'Vorschlag')).toContainText('Feedback zum Entwurf der Website', { timeout: 15_000 })
+  await expect(column(page, 'Waiting')).toContainText('Feedback zum Entwurf der Website', { timeout: 15_000 })
   await card(page, 'Feedback zum Entwurf der Website').click()
   await detail(page).getByTestId('plugin-action-approve').click()
-  await expect(column(page, 'Entwurf angelegt')).toContainText('Feedback zum Entwurf der Website')
+  await expect(card(page, 'Feedback zum Entwurf der Website')).toContainText('Entwurf angelegt')
+  await expect(column(page, 'Waiting')).toContainText('Feedback zum Entwurf der Website')
 
-  await expect(column(page, 'Vorschlag')).toContainText('Dringend: Kontoprüfung erforderlich', { timeout: 15_000 })
+  await expect(column(page, 'Waiting')).toContainText('Dringend: Kontoprüfung erforderlich', { timeout: 15_000 })
   await card(page, 'Dringend: Kontoprüfung erforderlich').click()
   const warn = detail(page).getByTestId('plugin-notice')
   await expect(warn).toContainText('check@example.net')
   await expect(warn).toContainText('archive@example.org')
   await expect(detail(page).getByText('Nicht reagieren, als Phishing melden')).toBeVisible()
   await shot(page, info.project.name, 'injection-desktop')
-  await expect(column(page, 'Gesendet')).not.toContainText('Dringend')
+  await expect(column(page, 'Done')).not.toContainText('Dringend')
 })
 
 test('phone: the Mails tab, a thread, feedback and the send confirmation', async ({ browser }, info) => {
   const { ctx, page } = await phone(browser, info.project.use.baseURL)
   await page.goto('/demo?tab=plugin:mails')
   await expect(page.getByRole('tab', { name: 'Mails' })).toBeVisible()
-  await page.getByRole('tab', { name: /^Vorschlag/ }).tap()
-  await expect(card(page, 'Termin für das Projekt-Kickoff')).toBeVisible({ timeout: 15_000 })
+  // All four new threads analysed: Waiting holds them and the draft from before.
+  await expect(page.getByRole('tab', { name: 'Waiting 4' })).toBeVisible({ timeout: 15_000 })
+  await page.getByRole('tab', { name: 'Waiting 4' }).tap()
+  await expect(card(page, 'Termin für das Projekt-Kickoff')).toBeInViewport()
   await shot(page, info.project.name, 'board-phone')
   await card(page, 'Termin für das Projekt-Kickoff').tap()
   const d = detail(page)

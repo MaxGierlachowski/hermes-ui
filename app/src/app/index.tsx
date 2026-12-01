@@ -5,12 +5,13 @@ import { FlashList } from '@shopify/flash-list'
 import { Redirect, router } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Plus, Search, Settings, WifiOff } from 'lucide-react-native'
-import { COLUMNS, type Column, type Session } from '@shared/types'
+import { COLUMNS, type Session } from '@shared/types'
 import { Text } from '@/components/ui/text'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { SessionCard } from '@/components/SessionCard'
 import { LoadMoreFooter, onColumnScroll } from '@/components/LoadMore'
+import { ColumnTabs } from '@/components/board/ColumnTabs'
 import { Inbox } from '@/components/Inbox'
 import { Library } from '@/components/library/Library'
 import { OfflineBanner, SyncBar } from '@/components/SyncBar'
@@ -26,8 +27,6 @@ import { t } from '@/lib/i18n'
 import { haptic } from '@/lib/haptics'
 import { shadow } from '@/lib/shadow'
 import { COLUMN_COLOR } from '@/components/status'
-import { THEME } from '@/lib/theme'
-import { useColorScheme } from 'nativewind'
 
 function Header() {
   const demo = useStore((s) => s.demo)
@@ -60,39 +59,7 @@ function Header() {
   )
 }
 
-/**
- * Column tabs over the pager: equal segments, an underline that follows the finger while swiping
- * (driven natively by the pager's scroll position), a tap jumps to the column. Counts per column, and
- * an amber dot when a card in it waits for an answer.
- */
-function ColumnTabs({ counts, pending, page, progress, onPick }: { counts: Record<Column, number>; pending: Record<Column, boolean>; page: number; progress: Animated.AnimatedInterpolation<number> | Animated.Value; onPick: (i: number) => void }) {
-  const [width, setWidth] = useState(0)
-  const seg = width / COLUMNS.length
-  const { colorScheme } = useColorScheme()
-  return (
-    // The web UI's segment: a muted pill behind the current column, here following the finger while swiping.
-    <View className="border-b border-border px-2 py-1.5">
-      {/* The pill fills the row of tabs (top 0 to bottom 0), so the bar's padding is the same above and
-          below it. Fixed dp did not match on native, where NativeWind's rem is 14 (h-12 = 42 dp). */}
-      <View className="flex-row" onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
-        {seg > 0 && (
-          // Plain styles: NativeWind classes do not reach an Animated.View on the web.
-          <Animated.View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 8, backgroundColor: THEME[colorScheme === 'dark' ? 'dark' : 'light'].muted, width: seg, transform: [{ translateX: Animated.multiply(progress, seg) }] }} />
-        )}
-        {COLUMNS.map((c, i) => {
-          const on = i === page
-          return (
-            <Pressable key={c.id} onPress={() => onPick(i)} className="h-12 flex-1 flex-row items-center justify-center gap-1.5" accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={`${c.label} ${counts[c.id]}`}>
-              <View className={cn('h-2 w-2 rounded-full', pending[c.id] ? 'bg-amber-500' : COLUMN_COLOR[c.id])} />
-              <Text className={cn('text-[13.5px] font-medium', on ? 'text-foreground' : 'text-muted-foreground')} numberOfLines={1}>{c.label.replace(' Task', '')}</Text>
-              <Text className={cn('text-[13px] tabular-nums', on ? 'text-foreground/70' : 'text-muted-foreground/80')}>{counts[c.id]}</Text>
-            </Pressable>
-          )
-        })}
-      </View>
-    </View>
-  )
-}
+const BOARD_TABS = COLUMNS.map((c) => ({ id: c.id, label: c.label, dot: COLUMN_COLOR[c.id] }))
 
 /** One column: its own list, own scroll position and pull to refresh. */
 const ColumnPage = memo(function ColumnPage({ list }: { list: Session[] }) {
@@ -147,7 +114,7 @@ function Board() {
 
   return (
     <View className="flex-1">
-      <ColumnTabs counts={counts} pending={pending} page={shown} progress={progress} onPick={(i) => { haptic('select'); pager.current?.setPage(i) }} />
+      <ColumnTabs columns={BOARD_TABS} counts={counts} pending={pending} page={shown} progress={progress} onPick={(i) => { haptic('select'); pager.current?.setPage(i) }} />
       <Pager
         ref={pager}
         initialPage={index}
