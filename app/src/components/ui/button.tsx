@@ -25,7 +25,7 @@ const buttonVariants = cva('flex-row items-center justify-center rounded-lg bord
   defaultVariants: { variant: 'default', size: 'default' },
 })
 
-const buttonTextVariants = cva(isWebDesktop ? 'text-sm font-medium' : 'text-[15px] font-medium', {
+const buttonTextVariants = cva(isWebDesktop ? 'text-sm font-medium' : 'text-touch font-medium', {
   variants: {
     variant: {
       default: 'text-primary-foreground',
@@ -34,7 +34,7 @@ const buttonTextVariants = cva(isWebDesktop ? 'text-sm font-medium' : 'text-[15p
       secondary: 'text-secondary-foreground',
       ghost: 'text-foreground',
     },
-    size: { default: '', sm: isWebDesktop ? 'text-[13px]' : '', lg: '', icon: '', 'icon-sm': '' },
+    size: { default: '', sm: isWebDesktop ? 'text-dense' : '', lg: '', icon: '', 'icon-sm': '' },
   },
   defaultVariants: { variant: 'default' },
 })

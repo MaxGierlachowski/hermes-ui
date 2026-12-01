@@ -20,7 +20,7 @@ export function LoadMoreFooter() {
     <View className="items-center py-2">
       <Pressable onPress={() => loadMore()} disabled={loading} accessibilityRole="button" className="h-10 flex-row items-center justify-center gap-2 rounded-lg px-4 active:bg-muted/60">
         {loading && <ActivityIndicator size="small" />}
-        <Text className="text-[13px] text-muted-foreground">{loading ? t('Lädt …') : t('Ältere Chats laden')}</Text>
+        <Text className="text-dense text-muted-foreground">{loading ? t('Lädt …') : t('Ältere Chats laden')}</Text>
       </Pressable>
     </View>
   )

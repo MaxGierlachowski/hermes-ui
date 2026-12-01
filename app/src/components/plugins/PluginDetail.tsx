@@ -11,6 +11,9 @@ import { Text } from '@/components/ui/text'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { Input } from '@/components/ui/input'
+import { Notice } from '@/components/ui/notice'
+import { SectionLabel } from '@/components/ui/section-label'
+import { DIALOG, OVERLAY } from '@/components/ui/dialog'
 import { Markdown } from '@/components/Markdown'
 import { Sheet } from '@/components/Sheet'
 import { TONE_BADGE, TONE_DOT, TONE_TEXT, tone } from './PluginCard'
@@ -48,7 +51,7 @@ function ActionButton({ b, busy, onRun, small }: { b: ButtonDef; busy: string | 
 function Block({ title, children, testID }: { title?: string; children: ReactNode; testID?: string }) {
   return (
     <View className="gap-2" testID={testID}>
-      {!!title && <Text className="px-0.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</Text>}
+      {!!title && <SectionLabel className="px-0.5">{title}</SectionLabel>}
       {children}
     </View>
   )
@@ -57,14 +60,10 @@ function Block({ title, children, testID }: { title?: string; children: ReactNod
 export function NoticeBox({ notice, busy, onRun }: { notice: NoticeDef; busy?: string | null; onRun?: (b: ButtonDef) => void }) {
   const tn = tone(notice.tone)
   return (
-    <View className={cn('gap-2 rounded-xl border p-3', TONE_BADGE[tn])} testID="plugin-notice">
-      <View className="flex-row items-start gap-2">
-        <Icon as={tn === 'danger' || tn === 'warning' ? AlertTriangle : Info} size={16} color={undefined} style={{ marginTop: 2 }} tone="muted-foreground" />
-        <Text className={cn('flex-1 font-medium', TONE_TEXT[tn])}>{notice.title}</Text>
-      </View>
-      {!!notice.text && <View className="pl-6"><Markdown text={notice.text} /></View>}
-      {!!notice.buttons?.length && onRun && <View className="flex-row flex-wrap gap-2 pl-6">{notice.buttons.map((b) => <ActionButton key={b.action} b={b} busy={busy ?? null} onRun={onRun} small />)}</View>}
-    </View>
+    <Notice tone={tn} icon={tn === 'danger' || tn === 'warning' ? AlertTriangle : Info} title={notice.title} testID="plugin-notice">
+      {!!notice.text && <Markdown text={notice.text} />}
+      {!!notice.buttons?.length && onRun && <View className="flex-row flex-wrap gap-2">{notice.buttons.map((b) => <ActionButton key={b.action} b={b} busy={busy ?? null} onRun={onRun} small />)}</View>}
+    </Notice>
   )
 }
 
@@ -84,7 +83,7 @@ function Messages({ s }: { s: Extract<DetailSection, { type: 'messages' }> }) {
             {!!m.date && <Text className="text-xs tabular-nums text-muted-foreground">{clock(m.date)}</Text>}
           </View>
           {!!m.to && <Text className="text-xs text-muted-foreground" numberOfLines={1}>{t('an')} {m.to}</Text>}
-          <Text selectable className={cn('text-foreground/90', D ? 'text-[13px] leading-5' : 'text-[15px] leading-6')}>{m.text}</Text>
+          <Text selectable className={cn('text-foreground/90', D ? 'text-dense leading-5' : 'text-touch leading-6')}>{m.text}</Text>
         </View>
       ))}
     </Block>
@@ -181,9 +180,9 @@ export function ConfirmDialog({ c, onDone }: { c: Confirm | null; onDone: (yes: 
   return (
     <Modal transparent visible={!!c} animationType="fade" onRequestClose={() => onDone(false)}>
       <View className="flex-1 items-center justify-center p-4">
-        <Pressable className="absolute inset-0 bg-black/30" onPress={() => onDone(false)} accessibilityRole="none" />
+        <Pressable className={OVERLAY} onPress={() => onDone(false)} accessibilityRole="none" />
         {c && (
-          <View className="w-[520px] max-w-full gap-3 rounded-xl border border-foreground/10 bg-popover p-4" style={shadow('lg')} testID="plugin-confirm" accessibilityRole="alert">
+          <View className={cn(DIALOG, 'w-[520px] max-w-full gap-3 p-4')} style={shadow('lg')} testID="plugin-confirm" accessibilityRole="alert">
             <View className="flex-row items-center gap-2">
               {c.external && <Icon as={ShieldCheck} size={18} tone="primary" />}
               <Text className="flex-1 text-base font-semibold">{c.title}</Text>
@@ -191,7 +190,7 @@ export function ConfirmDialog({ c, onDone }: { c: Confirm | null; onDone: (yes: 
             {!!c.text && <Text className="text-sm">{c.text}</Text>}
             {!!c.details && (
               <ScrollView className="max-h-60 rounded-lg border border-border bg-muted/40 p-2.5">
-                <Text selectable className="text-[13px] leading-5 text-foreground/90">{c.details}</Text>
+                <Text selectable className="text-dense leading-5 text-foreground/90">{c.details}</Text>
               </ScrollView>
             )}
             {c.external && <Text className="text-xs text-muted-foreground">{t('Wird genau so ausgeführt. Die Freigabe gilt einmal, 5 Minuten lang und nur für diesen Stand; ändert sich etwas, fragt die App erneut.')}</Text>}
@@ -240,7 +239,7 @@ export function PluginDetail({ plugin, item, embedded = false }: { plugin: strin
       <View className={cn('flex-row gap-1 border-b border-border', embedded ? 'items-start px-2 py-2' : 'items-center px-1 pb-1')} style={embedded ? undefined : { paddingTop: insets.top + 2 }}>
         {!embedded && <Button variant="ghost" size="icon" onPress={closePluginItem} accessibilityLabel={t('Zurück')}><Icon as={ArrowLeft} /></Button>}
         <View className={cn('min-w-0 flex-1', embedded ? 'gap-0.5 pl-2 pt-1' : 'gap-0')}>
-          <Text className={cn('font-semibold', embedded ? 'text-[15px] leading-5' : 'text-[16px]')} numberOfLines={2} selectable>{view?.title || info?.name || plugin}</Text>
+          <Text className={cn('font-semibold', embedded ? 'text-touch leading-5' : 'text-[16px]')} numberOfLines={2} selectable>{view?.title || info?.name || plugin}</Text>
           {!!view?.subtitle && <Text className="text-xs text-muted-foreground" numberOfLines={1}>{view.subtitle}</Text>}
         </View>
         <Button variant="ghost" size={embedded ? 'icon-sm' : 'icon'} onPress={reload} accessibilityLabel={t('Neu laden')}><Icon as={RefreshCw} size={embedded ? 16 : 20} /></Button>
@@ -283,7 +282,7 @@ export function PluginDetail({ plugin, item, embedded = false }: { plugin: strin
         {targets.map((c) => (
           <Pressable key={c.id} onPress={() => move(c.id)} className="min-h-12 flex-row items-center gap-3 rounded-lg px-2 active:bg-accent">
             <View className={cn('h-2.5 w-2.5 rounded-full', TONE_DOT[tone(c.tone)])} />
-            <Text className="flex-1 text-[15px]">{c.label}</Text>
+            <Text className="flex-1 text-touch">{c.label}</Text>
           </Pressable>
         ))}
       </Sheet>

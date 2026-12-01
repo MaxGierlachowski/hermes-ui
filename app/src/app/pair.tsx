@@ -60,7 +60,7 @@ export default function PairScreen() {
               <Text className="text-sm text-muted-foreground">{busy ? t('Gerät wird gekoppelt …') : t('Nicht verbunden')}</Text>
             </View>
           </View>
-          <Text className="text-[15px] leading-6 text-muted-foreground">
+          <Text className="text-touch leading-6 text-muted-foreground">
             {t('Diese Oberfläche enthält keine Daten. Sie verbindet sich per iroh mit deinem Hermes-UI-Backend. Starte dort {cmd} (oder Fernzugriff → Gerät koppeln) und scanne den QR-Code – oder füge den Link hier ein.', { cmd: 'hermes-ui pair' })}
           </Text>
           {Platform.OS !== 'web' && (

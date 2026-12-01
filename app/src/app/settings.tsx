@@ -9,6 +9,8 @@ import { ArrowLeft, Check } from 'lucide-react-native'
 import { Text } from '@/components/ui/text'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
+import { Card } from '@/components/ui/card'
+import { SectionLabel } from '@/components/ui/section-label'
 import { getBackend, libraryInfo, type ConnectionPath } from '@/lib/connection'
 import { registerRemotePush, setupNotifications, testNotification } from '@/lib/notify'
 import { keepAliveMode, setKeepAliveMode, type KeepAliveMode } from '@/lib/keepalive'
@@ -26,8 +28,8 @@ import { PluginsSection } from '@/components/plugins/PluginSettings'
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <View className="gap-2">
-      <Text className="px-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</Text>
-      <View className="gap-3 rounded-xl border border-border bg-card p-4">{children}</View>
+      <SectionLabel className="px-1">{title}</SectionLabel>
+      <Card className="gap-3 p-4">{children}</Card>
     </View>
   )
 }

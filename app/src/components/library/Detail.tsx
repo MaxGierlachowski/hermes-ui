@@ -1,13 +1,17 @@
 // An item's details: what it is, one row per target (state, on/off switch, add or sync), the "always
 // synced" target set, SKILL.md or the server config, the connection test and the danger zone.
 import { useEffect, useState } from 'react'
-import { ActivityIndicator, Pressable, View } from 'react-native'
-import { AlertTriangle, CircleCheck, CircleX, FileText, Link2, Pencil, Play, RefreshCw, Trash2 } from 'lucide-react-native'
+import { Pressable, View } from 'react-native'
+import { AlertTriangle, Check, CircleCheck, CircleX, FileText, Link2, Pencil, Play, RefreshCw, Trash2 } from 'lucide-react-native'
 import type { LibraryTarget, McpRow, McpTestResult, McpView, SkillDetail, SkillRow } from '@shared/library'
 import { Text } from '@/components/ui/text'
 import { Button, BUTTON_ICON } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { Switch } from '@/components/ui/switch'
+import { Card } from '@/components/ui/card'
+import { Notice } from '@/components/ui/notice'
+import { Spinner } from '@/components/ui/spinner'
+import { StatusDot } from '@/components/status'
 import { Markdown } from '@/components/Markdown'
 import { errorText, remove, rowOf, setEnabled, setLibrary, setTargets, skillDetail, testMcp, useLibrary } from '@/lib/library'
 import { NO_TARGETS } from '@/lib/library'
@@ -15,7 +19,7 @@ import { toast } from '@/lib/store'
 import { isWebDesktop as D } from '@/lib/web-input'
 import { cn } from '@/lib/utils'
 import { t } from '@/lib/i18n'
-import { Chip, ItemTile, Panel, Section, StatusPill } from './parts'
+import { Chip, Panel, Section, StatusPill, itemTone, useWide } from './parts'
 
 const fmtSize = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`)
 
@@ -24,6 +28,7 @@ export function Detail() {
   useLibrary((s) => s.inv) // re-render on every inventory change
   const row = rowOf(open)
   const targets = useLibrary((s) => s.inv?.targets ?? NO_TARGETS)
+  const wide = useWide()
   if (!open) return null
   const close = () => setLibrary({ open: null })
   if (!row) return <Panel open side onClose={close} title={open.name}><Text className="text-sm text-muted-foreground">{t('Nicht mehr vorhanden.')}</Text></Panel>
@@ -33,19 +38,20 @@ export function Detail() {
       side
       testID="library-detail"
       onClose={close}
+      // The thread pane's header: status dot and title, the meta line under it.
       title={
-        <View className="flex-row items-center gap-3">
-          <ItemTile name={row.name} kind={row.kind} size={40} />
-          <View className="min-w-0 flex-1">
-            <Text className="text-base font-semibold tracking-tight" numberOfLines={1}>{row.name}</Text>
-            <Text className="text-xs text-muted-foreground" numberOfLines={1}>
-              {row.kind === 'skill' ? [t('Skill'), row.category].filter(Boolean).join(' · ') : `${t('MCP-Server')} · ${row.transport === 'stdio' ? 'stdio' : row.transport.toUpperCase()}`}
-            </Text>
-          </View>
+        <View className="flex-row items-start gap-2">
+          <StatusDot tone={itemTone(row)} className={wide ? 'mt-[6px]' : 'mt-[7px]'} />
+          <Text className={cn('flex-1 font-semibold', wide ? 'text-touch leading-5' : 'text-base')} numberOfLines={wide ? 2 : 1} selectable>{row.name}</Text>
         </View>
       }
+      subtitle={
+        <Text className={cn('text-xs text-muted-foreground', wide ? 'pl-4' : 'pl-[18px]')} numberOfLines={1}>
+          {row.kind === 'skill' ? [t('Skill'), row.category].filter(Boolean).join(' · ') : `${t('MCP-Server')} · ${row.transport === 'stdio' ? 'stdio' : row.transport.toUpperCase()}`}
+        </Text>
+      }
     >
-      {row.kind === 'skill' && !!row.description && <Text className={cn('text-foreground/90', D ? 'text-sm leading-6' : 'text-[15px] leading-6')}>{row.description}</Text>}
+      {row.kind === 'skill' && !!row.description && <Text className={cn('text-foreground/90', D ? 'text-dense leading-5' : 'text-touch leading-6')}>{row.description}</Text>}
       {row.outOfSync && <DriftNotice row={row} targets={targets} />}
       <Targets row={row} targets={targets} />
       {row.kind === 'skill' ? <SkillFiles row={row} targets={targets} /> : <McpConfig row={row} targets={targets} />}
@@ -58,12 +64,8 @@ function DriftNotice({ row, targets }: { row: SkillRow | McpRow; targets: Librar
   const diff = targets.filter((tg) => row.status[tg.id] === 'different').map((tg) => tg.label)
   const missing = row.resolved.filter((id) => row.status[id] === 'missing').map((id) => targets.find((tg) => tg.id === id)?.label ?? id)
   return (
-    <View className="gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3" testID="drift-notice">
-      <View className="flex-row items-center gap-2">
-        <Icon as={AlertTriangle} size={15} color="#d97706" />
-        <Text className="flex-1 text-sm font-medium text-amber-800 dark:text-amber-200">{t('Nicht synchron')}</Text>
-      </View>
-      <Text className="text-[13px] text-amber-900/90 dark:text-amber-100/90">
+    <Notice tone="warning" icon={AlertTriangle} title={t('Nicht synchron')} testID="drift-notice">
+      <Text className={cn('text-foreground/90', D ? 'text-dense' : 'text-sm')}>
         {[diff.length ? t('Andere Version in: {list}', { list: diff.join(', ') }) : '', missing.length ? t('Fehlt in: {list}', { list: missing.join(', ') }) : ''].filter(Boolean).join(' · ')}
       </Text>
       <View className="flex-row">
@@ -71,7 +73,7 @@ function DriftNotice({ row, targets }: { row: SkillRow | McpRow; targets: Librar
           <Icon as={RefreshCw} size={14} /><Text>{t('Synchronisieren …')}</Text>
         </Button>
       </View>
-    </View>
+    </Notice>
   )
 }
 
@@ -80,20 +82,20 @@ function Targets({ row, targets }: { row: SkillRow | McpRow; targets: LibraryTar
   const present = Object.keys(row.copies)
   return (
     <Section title={t('Ziele')} testID="target-matrix">
-      <View className="overflow-hidden rounded-lg border border-border">
+      <Card className="overflow-hidden">
         {targets.map((tg, i) => {
           const s = row.status[tg.id]
           const copy = row.copies[tg.id] as { linked?: boolean } | undefined
           return (
-            <View key={tg.id} testID={`matrix-${tg.id}`} className={cn('flex-row items-center gap-3 px-3', D ? 'py-2.5' : 'py-3', i > 0 && 'border-t border-border', !tg.enabled && 'bg-muted/30')}>
+            <View key={tg.id} testID={`matrix-${tg.id}`} className={cn('flex-row items-center gap-3 px-3', D ? 'py-2.5' : 'py-3', i > 0 && 'border-t border-border', !tg.enabled && 'bg-muted/40')}>
               <View className="min-w-0 flex-1">
                 <View className="flex-row items-center gap-1.5">
-                  <Text className={cn('font-medium', D ? 'text-[13px]' : 'text-sm')} numberOfLines={1}>{tg.label}</Text>
+                  <Text className={cn('font-medium', D ? 'text-dense' : 'text-sm')} numberOfLines={1}>{tg.label}</Text>
                   {copy?.linked && <Icon as={Link2} size={12} tone="muted-foreground" />}
-                  {!tg.enabled && <Text className="text-[11px] text-muted-foreground">{t('Provider aus')}</Text>}
+                  {!tg.enabled && <Text className="text-meta text-muted-foreground">{t('Provider aus')}</Text>}
                   {row.resolved.includes(tg.id) && <View className="h-1.5 w-1.5 rounded-full bg-primary/70" {...({ dataSet: { tip: t('Wird synchron gehalten') } } as object)} />}
                 </View>
-                <Text className="font-mono text-[11px] text-muted-foreground" numberOfLines={1}>{row.kind === 'skill' ? tg.skillsDir : tg.mcpFile}</Text>
+                <Text className="font-mono text-meta text-muted-foreground" numberOfLines={1}>{row.kind === 'skill' ? tg.skillsDir : tg.mcpFile}</Text>
               </View>
               <StatusPill status={s} />
               {s === 'missing' ? (
@@ -105,11 +107,11 @@ function Targets({ row, targets }: { row: SkillRow | McpRow; targets: LibraryTar
             </View>
           )
         })}
-      </View>
-      <View className="gap-3 rounded-lg border border-border p-3">
+      </Card>
+      <Card className="gap-3 p-3">
         <View className="flex-row items-center gap-3">
           <View className="flex-1 gap-0.5">
-            <Text className={cn('font-medium', D ? 'text-[13px]' : 'text-sm')}>{t('Immer synchron halten')}</Text>
+            <Text className={cn('font-medium', D ? 'text-dense' : 'text-sm')}>{t('Immer synchron halten')}</Text>
             <Text className="text-xs text-muted-foreground">
               {row.managed ? t('Änderungen hier gehen an: {list}', { list: row.resolved.map((id) => targets.find((tg) => tg.id === id)?.label ?? id).join(', ') }) : t('Merkt sich die Ziele; Bearbeitungen gehen an alle, Abweichungen werden markiert.')}
             </Text>
@@ -126,14 +128,14 @@ function Targets({ row, targets }: { row: SkillRow | McpRow; targets: LibraryTar
             </View>
             <View className="flex-row items-center gap-3 border-t border-border pt-3">
               <View className="flex-1 gap-0.5">
-                <Text className={cn('font-medium', D ? 'text-[13px]' : 'text-sm')}>{t('Änderungen von außen übernehmen')}</Text>
+                <Text className={cn('font-medium', D ? 'text-dense' : 'text-sm')}>{t('Änderungen von außen übernehmen')}</Text>
                 <Text className="text-xs text-muted-foreground">{t('Ändert ein Agent eine Kopie, bekommen die anderen Ziele die Änderung automatisch. Aus: nur als Abweichung markiert.')}</Text>
               </View>
               <Switch value={row.autoSync} onValueChange={(v) => setTargets(item, { autoSync: v })} accessibilityLabel={t('Änderungen von außen übernehmen')} />
             </View>
           </>
         )}
-      </View>
+      </Card>
     </Section>
   )
 }
@@ -161,23 +163,24 @@ function SkillFiles({ row, targets }: { row: SkillRow; targets: LibraryTarget[] 
         </View>
       )}
       {copy?.linked && (
-        <View className="flex-row items-center gap-2 rounded-md bg-muted/60 px-2.5 py-1.5">
+        <View className="flex-row items-center gap-2 rounded-lg bg-muted/60 px-2.5 py-1.5 dark:bg-accent/60">
           <Icon as={Link2} size={13} tone="muted-foreground" />
           <Text className="flex-1 text-xs text-muted-foreground" numberOfLines={1}>{t('Verlinkt: Änderungen landen in {path}', { path: copy.linkTarget ?? '' })}</Text>
         </View>
       )}
-      {error ? <Text className="text-sm text-destructive">{error}</Text> : !detail ? <ActivityIndicator /> : (
+      {error ? <Text className="text-sm text-destructive">{error}</Text> : !detail ? <Spinner /> : (
         <>
-          <View className="overflow-hidden rounded-lg border border-border">
+          <Card className="overflow-hidden">
             {detail.files.map((f, i) => (
               <View key={f.path} className={cn('flex-row items-center gap-2 px-3 py-2', i > 0 && 'border-t border-border')}>
                 <Icon as={FileText} size={13} tone="muted-foreground" />
                 <Text className="flex-1 font-mono text-xs" numberOfLines={1}>{f.path}</Text>
-                <Text className="text-[11px] tabular-nums text-muted-foreground">{fmtSize(f.size)}</Text>
+                <Text className="text-meta tabular-nums text-muted-foreground">{fmtSize(f.size)}</Text>
               </View>
             ))}
-          </View>
-          {!!body.trim() && <View className="rounded-lg border border-border bg-card px-4 py-1" testID="skill-preview"><Markdown text={body} /></View>}
+          </Card>
+          {/* A report's box in the inbox: Markdown on the canvas colour with a hairline. */}
+          {!!body.trim() && <View className="hk-thread rounded-lg border border-border/70 bg-background px-3 py-1" testID="skill-preview"><Markdown text={body} /></View>}
         </>
       )}
     </Section>
@@ -216,37 +219,38 @@ function McpConfig({ row, targets }: { row: McpRow; targets: LibraryTarget[] }) 
           {present.map((tg) => <Chip key={tg.id} on={tg.id === target} label={`${tg.label}${row.status[tg.id] === 'different' ? ' ≠' : ''}`} onPress={() => setTarget(tg.id)} />)}
         </View>
       )}
-      <View className="gap-3 rounded-lg border border-border bg-card p-3" testID="mcp-config">
+      <Card className="gap-3 p-3" testID="mcp-config">
         <Text selectable className="font-mono text-xs leading-5">{v.transport === 'stdio' ? [v.command, ...v.args].join(' ') : v.url}</Text>
         <KeyRows rows={v.env} label={t('Umgebung')} />
         <KeyRows rows={v.headers} label={t('Header')} />
         {(v.tools.include || v.tools.exclude) && (
           <Text className="text-xs text-muted-foreground">{v.tools.include ? t('Nur diese Tools: {list}', { list: v.tools.include.join(', ') }) : t('Ohne: {list}', { list: (v.tools.exclude ?? []).join(', ') })}</Text>
         )}
-      </View>
+      </Card>
       <Text className="text-xs text-muted-foreground">{t('Änderungen gelten für neue Chats und neu gestartete Agents.')}</Text>
       <View className="gap-2">
         <View className="flex-row items-center gap-2">
           <Button size="sm" variant="secondary" disabled={test === 'running' || !target} onPress={run} testID="test-mcp">
-            {test === 'running' ? <ActivityIndicator size="small" /> : <Icon as={Play} size={13} />}<Text>{t('Verbindung testen')}</Text>
+            {test === 'running' ? <Spinner /> : <Icon as={Play} size={13} />}<Text>{t('Verbindung testen')}</Text>
           </Button>
-          <Text className="flex-1 text-[11px] text-muted-foreground">{v.transport === 'stdio' ? t('Startet den Server einmal mit seiner Konfiguration.') : t('Ruft den Server einmal auf.')}</Text>
+          <Text className="flex-1 text-xs text-muted-foreground">{v.transport === 'stdio' ? t('Startet den Server einmal mit seiner Konfiguration.') : t('Ruft den Server einmal auf.')}</Text>
         </View>
         {test && test !== 'running' && (
-          <View className={cn('gap-1.5 rounded-lg border p-3', test.ok ? 'border-emerald-500/40 bg-emerald-500/5' : 'border-destructive/40 bg-destructive/5')} testID="test-result">
-            <View className="flex-row items-center gap-1.5">
-              <Icon as={test.ok ? CircleCheck : CircleX} size={14} color={test.ok ? '#059669' : '#dc2626'} />
-              <Text className="text-[13px] font-medium">{test.ok ? t('Verbunden: {n} Tools', { n: test.tools.length }) : t('Keine Verbindung')}</Text>
-              <Text className="ml-auto text-[11px] tabular-nums text-muted-foreground">{test.ms} ms</Text>
-            </View>
+          <Notice tone={test.ok ? 'success' : 'danger'} icon={test.ok ? CircleCheck : CircleX} testID="test-result"
+            title={test.ok ? t('Verbunden: {n} Tools', { n: test.tools.length }) : t('Keine Verbindung')}
+            right={<Text className="pt-0.5 text-meta tabular-nums text-muted-foreground">{test.ms} ms</Text>}>
             {!!test.error && <Text className="font-mono text-xs text-destructive">{test.error}</Text>}
-            {test.tools.slice(0, 40).map((tool) => (
-              <View key={tool.name} className="flex-row gap-2">
-                <Text className="font-mono text-xs">{tool.name}</Text>
-                <Text className="flex-1 text-xs text-muted-foreground" numberOfLines={1}>{tool.description}</Text>
+            {test.tools.length > 0 && (
+              <View className="gap-1">
+                {test.tools.slice(0, 40).map((tool) => (
+                  <View key={tool.name} className="flex-row gap-2">
+                    <Text className="font-mono text-xs">{tool.name}</Text>
+                    <Text className="flex-1 text-xs text-muted-foreground" numberOfLines={1}>{tool.description}</Text>
+                  </View>
+                ))}
               </View>
-            ))}
-          </View>
+            )}
+          </Notice>
         )}
       </View>
     </Section>
@@ -269,19 +273,19 @@ function Danger({ row, targets }: { row: SkillRow | McpRow; targets: LibraryTarg
   return (
     <Section title={t('Gefahrenzone')}>
       {!asking ? (
-        <View className="flex-row items-center gap-3 rounded-lg border border-destructive/30 p-3">
-          <Text className="flex-1 text-[13px] text-muted-foreground">{row.kind === 'skill' ? t('Entfernt den Skill aus den gewählten Zielen (in den Papierkorb von Hermes UI).') : t('Entfernt den Server aus der Konfiguration der gewählten Ziele.')}</Text>
+        <Card className="flex-row items-center gap-3 p-3">
+          <Text className={cn('flex-1 text-muted-foreground', D ? 'text-xs' : 'text-sm')}>{row.kind === 'skill' ? t('Entfernt den Skill aus den gewählten Zielen (in den Papierkorb von Hermes UI).') : t('Entfernt den Server aus der Konfiguration der gewählten Ziele.')}</Text>
           <Button size="sm" variant="destructive" testID="delete" onPress={() => { setPick(present.map((tg) => tg.id)); setAsking(true) }}><Icon as={Trash2} size={13} tone="destructive" /><Text>{t('Entfernen …')}</Text></Button>
-        </View>
+        </Card>
       ) : (
-        <View className="gap-3 rounded-lg border border-destructive/50 bg-destructive/5 p-3" testID="delete-confirm">
-          <Text className="text-sm font-medium">{t('„{name}“ entfernen aus:', { name: row.name })}</Text>
+        <Card className="gap-3 border-destructive/40 p-3" testID="delete-confirm">
+          <Text className={cn('font-medium', D ? 'text-dense' : 'text-sm')}>{t('„{name}“ entfernen aus:', { name: row.name })}</Text>
           <View className="gap-1.5">
             {present.map((tg) => (
               <Pressable key={tg.id} onPress={() => setPick(pick.includes(tg.id) ? pick.filter((x) => x !== tg.id) : [...pick, tg.id])} className="flex-row items-center gap-2" accessibilityRole="checkbox" accessibilityState={{ checked: pick.includes(tg.id) }}>
-                <View className={cn('h-4 w-4 items-center justify-center rounded border', pick.includes(tg.id) ? 'border-destructive bg-destructive' : 'border-input')}>{pick.includes(tg.id) && <Text className="text-[10px] font-bold text-white">✓</Text>}</View>
-                <Text className="text-[13px]">{tg.label}</Text>
-                <Text className="font-mono text-[11px] text-muted-foreground" numberOfLines={1}>{row.kind === 'skill' ? tg.skillsDir : tg.mcpFile}</Text>
+                <View className={cn('h-4 w-4 items-center justify-center rounded-sm border', pick.includes(tg.id) ? 'border-destructive bg-destructive' : 'border-input dark:bg-input/30')}>{pick.includes(tg.id) && <Icon as={Check} size={12} strokeWidth={3} tone="primary-foreground" />}</View>
+                <Text className={D ? 'text-dense' : 'text-sm'}>{tg.label}</Text>
+                <Text className="shrink font-mono text-meta text-muted-foreground" numberOfLines={1}>{row.kind === 'skill' ? tg.skillsDir : tg.mcpFile}</Text>
               </Pressable>
             ))}
           </View>
@@ -292,7 +296,7 @@ function Danger({ row, targets }: { row: SkillRow | McpRow; targets: LibraryTarg
             </Button>
             <Button size="sm" variant="ghost" onPress={() => setAsking(false)}><Text>{t('Abbrechen')}</Text></Button>
           </View>
-        </View>
+        </Card>
       )}
     </Section>
   )

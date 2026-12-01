@@ -28,9 +28,9 @@ export function ColumnTabs({ columns, counts, pending, page, progress, onPick }:
           const on = i === page
           return (
             <Pressable key={c.id} onPress={() => onPick(i)} className="h-12 flex-1 flex-row items-center justify-center gap-1.5" accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={`${c.label} ${counts[c.id] ?? 0}`}>
-              <View className={cn('h-2 w-2 rounded-full', pending[c.id] ? 'bg-amber-500' : c.dot)} />
+              <View className={cn('h-2 w-2 rounded-full', pending[c.id] ? 'bg-warning' : c.dot)} />
               <Text className={cn('text-[13.5px] font-medium', on ? 'text-foreground' : 'text-muted-foreground')} numberOfLines={1}>{c.label.replace(' Task', '')}</Text>
-              <Text className={cn('text-[13px] tabular-nums', on ? 'text-foreground/70' : 'text-muted-foreground/80')}>{counts[c.id] ?? 0}</Text>
+              <Text className={cn('text-dense tabular-nums', on ? 'text-foreground/70' : 'text-muted-foreground/80')}>{counts[c.id] ?? 0}</Text>
             </Pressable>
           )
         })}

@@ -1,5 +1,6 @@
 /** @type {import('tailwindcss').Config} */
-// Colours are the web UI's tokens (src/global.css); status colours as in the web board.
+// Colours are the web UI's tokens (src/global.css), plus the state colours (success, warning, info,
+// neutral) for dots, notices and badges; docs/design.md lists them.
 const token = (name) => `hsl(var(--${name}) / <alpha-value>)`
 module.exports = {
   darkMode: 'class',
@@ -20,7 +21,16 @@ module.exports = {
         accent: { DEFAULT: token('accent'), foreground: token('accent-foreground') },
         popover: { DEFAULT: token('popover'), foreground: token('popover-foreground') },
         card: { DEFAULT: token('card'), foreground: token('card-foreground') },
+        success: { DEFAULT: token('success'), foreground: token('success-foreground') },
+        warning: { DEFAULT: token('warning'), foreground: token('warning-foreground') },
+        info: { DEFAULT: token('info'), foreground: token('info-foreground') },
+        neutral: token('neutral'),
       },
+      // The app's in-between sizes (Tailwind has xs 12, sm 14, base 16): meta lines, chips and badges 11;
+      // column and section headers 12.5 (desktop); dense titles and text with a mouse 13; text on touch
+      // screens 15. Size only, like text-[Npx]: line heights stay with the element. tailwind-merge knows
+      // them (src/lib/utils.ts).
+      fontSize: { meta: '11px', label: '12.5px', dense: '13px', touch: '15px' },
       // The web UI's radius scale (shadcn: --radius 8 px × 0.6 / 0.8 / 1 / 1.4 / 1.8), in px so native resolves it too.
       borderRadius: { sm: '5px', md: '6px', lg: '8px', xl: '11px', '2xl': '14px' },
       // Geist on web and desktop (font files from scripts/web-vendor.mjs, @font-face in PlatformShell.web.tsx);

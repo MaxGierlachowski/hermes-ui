@@ -51,8 +51,8 @@ export function OfflineBanner() {
   return (
     <View className="flex-row items-center gap-2 border-b border-border bg-muted/60 py-1.5 pl-4 pr-2">
       <Icon as={CloudOff} size={15} tone="muted-foreground" />
-      <Text className="flex-1 text-[13px] text-muted-foreground" numberOfLines={1}>{t('Offline, Stand von {when}', { when })}</Text>
-      <Button variant="ghost" size="sm" onPress={() => bootstrap()}><Text className="text-[13px]">{t('Erneut verbinden')}</Text></Button>
+      <Text className="flex-1 text-dense text-muted-foreground" numberOfLines={1}>{t('Offline, Stand von {when}', { when })}</Text>
+      <Button variant="ghost" size="sm" onPress={() => bootstrap()}><Text className="text-dense">{t('Erneut verbinden')}</Text></Button>
     </View>
   )
 }

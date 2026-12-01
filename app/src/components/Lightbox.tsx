@@ -90,7 +90,7 @@ export function Lightbox({ uri: openUri, source, onClose }: { uri: string | null
             {status === 'error' && uri && (
               <View style={styles.error} accessibilityRole="alert">
                 <Icon as={ImageOff} size={28} color="#fff" />
-                <Text className="text-center text-[15px] font-medium" style={styles.white}>{t('Bild konnte nicht geladen werden')}</Text>
+                <Text className="text-center text-touch font-medium" style={styles.white}>{t('Bild konnte nicht geladen werden')}</Text>
                 <Text selectable numberOfLines={3} className="text-center font-mono text-xs" style={styles.dim}>{imageLabel(source || uri)}</Text>
                 {/* Only plain web URLs: a backend URL carries the access token, which does not belong in a browser's history. */}
                 {/^https?:/.test(uri) && !/[?&]token=/.test(uri) && (

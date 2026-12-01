@@ -1,13 +1,15 @@
 // Import a skill: paste a SKILL.md, upload a folder or a .zip (web and desktop), clone a public git
 // repository, or install from Hermes' registry. Every source ends as a new skill in the chosen targets.
 import { useState } from 'react'
-import { ActivityIndicator, Platform, Pressable, View } from 'react-native'
+import { Platform, Pressable, View } from 'react-native'
 import { FolderUp, GitBranch, PackageSearch, Search } from 'lucide-react-native'
 import { Text } from '@/components/ui/text'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { Input } from '@/components/ui/input'
+import { Card } from '@/components/ui/card'
 import { Segmented } from '@/components/ui/segmented'
+import { Spinner } from '@/components/ui/spinner'
 import { errorText, importSkill, registrySearch, useLibrary, type ImportBody } from '@/lib/library'
 import { NO_TARGETS } from '@/lib/library'
 import { cn } from '@/lib/utils'
@@ -94,8 +96,8 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
       footer={
         <>
           {!!error && <Text className="mr-auto flex-1 text-xs text-destructive" numberOfLines={3}>{error}</Text>}
-          <Button variant="ghost" onPress={onClose}><Text>{t('Abbrechen')}</Text></Button>
-          <Button disabled={busy || !body() || !pick.length} onPress={go} testID="import-apply">{busy && <ActivityIndicator size="small" color="#fff" />}<Text>{t('Importieren')}</Text></Button>
+          <Button variant="outline" onPress={onClose}><Text>{t('Abbrechen')}</Text></Button>
+          <Button disabled={busy || !body() || !pick.length} onPress={go} testID="import-apply">{busy && <Spinner tone="primary-foreground" />}<Text>{t('Importieren')}</Text></Button>
         </>
       }
     >
@@ -124,13 +126,13 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
           </Field>
           {candidates && (
             <Field label={t('Mehrere Skills gefunden – welcher?')}>
-              <View className="overflow-hidden rounded-lg border border-border">
+              <Card className="overflow-hidden">
                 {candidates.map((c, i) => (
                   <Pressable key={c.rel} onPress={() => setSubdir(c.rel)} className={cn('flex-row items-center gap-2 px-3 py-2', i > 0 && 'border-t border-border', subdir === c.rel && 'bg-primary/10')}>
-                    <Text className="text-[13px] font-medium">{c.name}</Text><Text className="font-mono text-[11px] text-muted-foreground">{c.rel || '/'}</Text>
+                    <Text className="text-dense font-medium">{c.name}</Text><Text className="font-mono text-meta text-muted-foreground">{c.rel || '/'}</Text>
                   </Pressable>
                 ))}
-              </View>
+              </Card>
             </Field>
           )}
         </View>
@@ -142,14 +144,14 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
             <Button variant="outline" disabled={busy || !q.trim()} onPress={search}><Icon as={Search} size={14} /><Text>{t('Suchen')}</Text></Button>
           </View>
           {results && (results.length ? (
-            <View className="overflow-hidden rounded-lg border border-border">
+            <Card className="overflow-hidden">
               {results.map((r, i) => (
                 <Pressable key={r.id} onPress={() => setRegId(r.id)} className={cn('gap-0.5 px-3 py-2', i > 0 && 'border-t border-border', regId === r.id && 'bg-primary/10')}>
-                  <View className="flex-row items-center gap-2"><Text className="text-[13px] font-medium">{r.name}</Text><Text className="text-[11px] text-muted-foreground">{r.source}</Text></View>
+                  <View className="flex-row items-center gap-2"><Text className="text-dense font-medium">{r.name}</Text><Text className="text-meta text-muted-foreground">{r.source}</Text></View>
                   {!!r.description && <Text className="text-xs text-muted-foreground" numberOfLines={2}>{r.description}</Text>}
                 </Pressable>
               ))}
-            </View>
+            </Card>
           ) : <Text className="text-sm text-muted-foreground">{t('Nichts gefunden.')}</Text>)}
           <Text className="text-xs text-muted-foreground">{t('Installiert über `hermes skills install` mit Hermes’ eigener Prüfung, dann in die gewählten Ziele kopiert.')}</Text>
         </View>

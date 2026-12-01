@@ -37,13 +37,13 @@ function ColumnSheet({ open, onClose, current, onPick }: { open: boolean; onClos
         {COLUMNS.map((c) => (
           <Pressable key={c.id} onPress={() => onPick(c.id)} className="min-h-12 flex-row items-center gap-3 rounded-lg px-2 active:bg-accent">
             <View className={cn('h-2.5 w-2.5 rounded-full', COLUMN_COLOR[c.id])} />
-            <Text className="flex-1 text-[15px]">{c.label}</Text>
+            <Text className="flex-1 text-touch">{c.label}</Text>
             {current === c.id && <Icon as={Check} size={18} tone="primary" />}
           </Pressable>
         ))}
         <Pressable onPress={() => onPick('auto')} className="min-h-12 flex-row items-center gap-3 rounded-lg px-2 active:bg-accent">
           <View className="h-2.5 w-2.5" />
-          <Text className="flex-1 text-[15px] text-muted-foreground">{t('Automatisch')}</Text>
+          <Text className="flex-1 text-touch text-muted-foreground">{t('Automatisch')}</Text>
         </Pressable>
     </Sheet>
   )
@@ -127,13 +127,13 @@ export function ThreadPane({ sessionId, embedded = false }: { sessionId: string;
           <View className="min-w-0 flex-1 gap-0.5 pl-2 pt-1">
             <View className="flex-row items-start gap-2">
               {session && <StatusDot column={session.column} running={session.running} pending={!!session.pending?.length} className="mt-[6px]" />}
-              <Text className="flex-1 text-[15px] font-semibold leading-5" numberOfLines={2} selectable>{session?.title || t('Ohne Titel')}</Text>
+              <Text className="flex-1 text-touch font-semibold leading-5" numberOfLines={2} selectable>{session?.title || t('Ohne Titel')}</Text>
             </View>
             {session && (
               <View className="flex-row items-center gap-2 pl-4">
                 <View className="flex-row items-center gap-1"><Icon as={sourceIcon(session.source)} size={12} tone="muted-foreground" /><Text className="text-xs text-muted-foreground">{session.source}</Text></View>
                 <Text className="text-xs tabular-nums text-muted-foreground">{clock(session.createdAt)}</Text>
-                <Text selectable className="shrink font-mono text-[11px] text-muted-foreground" numberOfLines={1}>{session.id}</Text>
+                <Text selectable className="shrink font-mono text-meta text-muted-foreground" numberOfLines={1}>{session.id}</Text>
               </View>
             )}
           </View>
@@ -146,7 +146,7 @@ export function ThreadPane({ sessionId, embedded = false }: { sessionId: string;
         {agents > 0 && (
           <Button variant="ghost" size="sm" onPress={() => showPaseo(sessionId)} accessibilityLabel={t('Agents')} {...({ dataSet: { tip: agentsRunning ? t('Agents ({n} laufen)', { n: agentsRunning }) : t('Agents') } } as object)}>
             <Icon as={Bot} size={embedded ? 16 : 18} /><Text className="text-sm tabular-nums">{agents}</Text>
-            {agentsRunning > 0 && <View className="h-1.5 w-1.5 rounded-full bg-indigo-500 web:animate-pulse" />}
+            {agentsRunning > 0 && <View className="h-1.5 w-1.5 rounded-full bg-info web:animate-pulse" />}
           </Button>
         )}
         <View ref={columnButton} collapsable={false}>

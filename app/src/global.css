@@ -24,6 +24,16 @@
     --input: 240.0 5.9% 90.0%;
     --ring: 240.8 100.0% 68.6%;
     --radius: 0.5rem;
+    /* State colours (dots, notices, badges): one per meaning, the base for dots and tinted surfaces,
+       -foreground for text and icons on the canvas or on a tinted surface. */
+    --success: 160.1 84.1% 39.4%;
+    --success-foreground: 162.9 93.5% 24.3%;
+    --warning: 37.7 92.1% 50.2%;
+    --warning-foreground: 26.0 90.5% 37.1%;
+    --info: 238.7 83.5% 66.7%;
+    --info-foreground: 244.5 57.9% 50.6%;
+    /* Idle / new: the grey status dot. */
+    --neutral: 240.0 5.0% 64.9%;
   }
 
   .dark:root {
@@ -45,6 +55,13 @@
     --border: 240.0 3.7% 15.9%;
     --input: 240.0 3.7% 15.9%;
     --ring: 240.8 100.0% 68.6%;
+    --success: 160.1 84.1% 39.4%;
+    --success-foreground: 156.2 71.6% 66.9%;
+    --warning: 37.7 92.1% 50.2%;
+    --warning-foreground: 45.9 96.7% 64.5%;
+    --info: 238.7 83.5% 66.7%;
+    --info-foreground: 229.7 93.5% 81.8%;
+    --neutral: 240.0 3.8% 46.1%;
   }
 }
 

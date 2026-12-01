@@ -15,7 +15,7 @@ import { BUTTON_ICON } from '@/components/ui/button'
 
 const D = isWebDesktop
 const SIZE = D ? 'sm' : 'default'
-const BODY = D ? 'text-sm' : 'text-[15px]'
+const BODY = D ? 'text-sm' : 'text-touch'
 
 const stripRecommended = (c: string) => c.replace(/\s*\((recommended|empfohlen)\)\s*$/i, '').trim()
 const APPROVAL_LABEL: Record<string, string> = { once: t('Einmal erlauben'), session: t('Für diese Session'), always: t('Immer erlauben'), deny: t('Ablehnen') }
@@ -25,15 +25,15 @@ function Countdown({ p }: { p: P }) {
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer) }, [])
   if (!p.timeoutS) return null
   const left = Math.max(0, Math.round(p.at / 1000 + p.timeoutS - now / 1000))
-  return <Text className="ml-auto text-xs text-amber-700/80 dark:text-amber-300/80">{left > 0 ? `${left}s` : '–'}</Text>
+  return <Text className="ml-auto text-xs text-warning-foreground/80">{left > 0 ? `${left}s` : '–'}</Text>
 }
 
 function Shell({ p, children }: { p: P; children: React.ReactNode }) {
   return (
-    <View className={cn('rounded-lg border border-amber-500/40 border-l-[3px] border-l-amber-500 bg-amber-500/5 p-3', D ? 'gap-2.5' : 'gap-3')}>
+    <View className={cn('rounded-lg border border-warning/40 border-l-[3px] border-l-warning bg-warning/5 p-3', D ? 'gap-2.5' : 'gap-3')}>
       <View className="flex-row items-center gap-1.5">
-        <Icon as={p.kind === 'approval' ? ShieldAlert : CircleHelp} size={14} color="#d97706" />
-        <Text className="text-xs font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">{p.kind === 'approval' ? t('Freigabe nötig') : t('Rückfrage von Hermes')}</Text>
+        <Icon as={p.kind === 'approval' ? ShieldAlert : CircleHelp} size={14} tone="warning-foreground" />
+        <Text className="text-xs font-semibold uppercase tracking-wide text-warning-foreground">{p.kind === 'approval' ? t('Freigabe nötig') : t('Rückfrage von Hermes')}</Text>
         <Countdown p={p} />
       </View>
       {children}
@@ -84,7 +84,7 @@ export function PendingPrompt({ sessionId, prompt: p }: { sessionId: string; pro
               <Pressable key={c.raw} onPress={() => { haptic('select'); setPicked((x) => (on ? x.filter((y) => y !== c.label) : [...x, c.label])) }} className={cn('flex-row items-center rounded-md border border-border bg-background/70 web:hover:bg-background', D ? 'gap-2 px-2.5 py-2' : 'min-h-12 gap-3 px-3', on && 'border-primary/60')}>
                 <Icon as={on ? SquareCheck : Square} size={D ? 16 : 18} tone={on ? 'primary' : 'muted-foreground'} />
                 <Text className={cn('flex-1', D && 'text-sm')}>{c.label}</Text>
-                {c.recommended && <Text className="text-[11px] text-muted-foreground">{t('empfohlen')}</Text>}
+                {c.recommended && <Text className="text-meta text-muted-foreground">{t('empfohlen')}</Text>}
               </Pressable>
             )
           })}
