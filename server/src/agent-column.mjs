@@ -19,10 +19,13 @@ export const ownedAgents = (agents) => (agents || []).filter((a) => a.rel !== 'w
 
 /**
  * Column and note for a card from Hermes' own column and the chat's agents.
- * @param {{ autoColumn: string, column: string, overridden: boolean, pending: number, system: boolean, agents: object[], t: (key: string, vars?: object) => string }} o
+ * `limit` (src/agent-limit.mjs cardLimit): an agent hit a usage limit and is being switched or waits for
+ * the next free account; the chat is not done and needs nobody, so it stays in Doing too (an open
+ * permission or question still wins: Waiting).
+ * @param {{ autoColumn: string, column: string, overridden: boolean, pending: number, system: boolean, agents: object[], limit?: object|null, t: (key: string, vars?: object) => string }} o
  * @returns {{ column: string, note: string }}
  */
-export function agentColumn({ autoColumn, column, overridden, pending, system, agents, t }) {
+export function agentColumn({ autoColumn, column, overridden, pending, system, agents, limit = null, t }) {
   const owned = ownedAgents(agents);
   const blocked = owned.filter((a) => a.state === 'needs-attention');
   const busy = owned.filter((a) => BUSY.has(a.state));
@@ -43,6 +46,9 @@ export function agentColumn({ autoColumn, column, overridden, pending, system, a
     if (!overridden) column = 'doing';
   } else if (busy.length) {
     note = t(`${k}Running`, { n });
+  } else if (limit) {
+    note = limit.state === 'waiting' ? t('limitWaitingNote', { title: limit.agentTitle }) : t('limitSwitchingNote', { title: limit.agentTitle });
+    if (autoColumn === 'waiting' && !overridden) column = 'doing';
   }
   return { column, note };
 }

@@ -6,6 +6,7 @@ What the board, the thread panel, the inbox and the Skills & MCPs library do, in
 - **Board:** drag & drop (dnd-kit). On a phone it switches to tabs per column.
 - **Column rules:**
   - Doing: Hermes is running a turn, or an agent the session started is still running: a Paseo agent ("Paseo running (n)"), a Paseo agent whose turn ended but whose background tasks still run ("2 background tasks running", see [below](#linking-agents-to-chats)) or one of Hermes' own subagents / terminal runs ("Agents running (n)").
+  - Doing also while an agent of the chat hit a **usage limit** and is being moved to another account, or waits for the next free one ([Usage limits](#usage-limits)).
   - Waiting: the turn has finished and nothing of the session runs any more, or there is an open approval or clarify prompt.
   - Done: **only you** set it, and it sticks until you write in that session again.
   - Finished cron, webhook and one-shot runs go to Done; they are visible behind the "Cron/system" filter.
@@ -81,6 +82,47 @@ when the last background task is done, not when the turn before it ended.
 - With an older paseo-mcp, or in the daemon source mode (`HERMES_UI_PASEO_SOURCE=daemon`), only background
   shells and monitors count (Paseo's `backgroundWork` on the agent); background subagents need paseo-mcp.
 - Details: [ADR 0018](decisions/0018-background-tasks-keep-agents-busy.md).
+
+## Usage limits
+
+When a chat's agent runs into its account's session/usage limit, the chat is not done and does not need
+you: the work moves to another account (an orchestrator, a cron or you start a successor with
+`predecessor=<old id>`), or waits until the next account is free. The card stays in **Doing** with an
+indicator instead of falling to Waiting (an open permission or question still wins: Waiting).
+
+| State | When | Card | Chat (above the composer) | Header |
+|---|---|---|---|---|
+| **switching** (info tone, ⇄) | limit hit, another account is free | "Limit · switching to <account>" | "Limit reached, switching to <account>" + what happened, on which account | ⇄ "Switching", details in the tooltip |
+| **waiting** (warning tone, ⌛) | limit hit, every account is limited | "All limited · 15:00 (in 2 h 10 min)", live countdown | "All accounts limited, takes over at 15:00 (in …)" | ⌛ "15:00" |
+
+Detection (server, `server/src/agent-limit.mjs`, pure and tested in `server/test/agent-limit.test.mjs`):
+- **Paseo agents:** an agent of the chat (started or steered, archived ones included) that stopped
+  (`error`, `needs-attention`, `archived`) with a usage-limit text in `lastError`; if `lastError` does not
+  say it, the last few timeline items (error/notice/assistant, short ones only). Only the sentence naming
+  the limit is kept and shown. Context-window or token limits are not usage limits.
+- **Reset time** from the message: "resets 3pm (Europe/Vienna)", "resets Dec 2, 9am (Europe/Berlin)",
+  "resets at 15:00", ISO times, "try again in 2h 30m", Claude Code's "limit reached|<epoch>". A time
+  without a date is the next such time; without a zone, the server's local zone. DST aware.
+- **Account pool:** `paseo-claude-accounts list --usage` (paseo-multi-account; JSON, its daemon caches
+  usage for 2 minutes), run at most once a minute and only while a card shows a limit. An account is
+  limited while a usage window is at 100 %, free again at the latest reset among its full windows;
+  accounts whose login fails count as neither. The agent's account comes from its `account` label, else
+  from `$PASEO_HOME/claude-accounts.json`. Without the CLI the state comes from the message alone:
+  switching first, then waiting for the reset the message names.
+- **Ends** when a successor (`predecessor` label) of the limited agent exists, after the switch timeout
+  without one (default 15 min; then a plain error again, unless the message names a reset still ahead),
+  or at the reset + grace (default 10 min) when waiting. The gap between an archived limited agent and
+  its successor is covered: archived predecessors count.
+- **Hermes' own chats:** Hermes rotates within its credential pool by itself and the UI gets no event for
+  a rotation; a turn that still ends on a limit (`message.complete` with `error_surface.code`
+  `rate_limit` / `usage_window` or a usage limit, `resets_at`) means no credential is free: the card
+  shows *waiting* ("Hermes is limited, free again at …") until the reset + grace or a new turn starts.
+  Billing errors (credits used up) stay plain errors.
+
+Config: `HERMES_UI_ACCOUNTS_CMD` (default `paseo-claude-accounts` if on PATH; a path to its `.mjs` works,
+`off` = message only), `HERMES_UI_LIMIT_SWITCH_MINUTES` (15), `HERMES_UI_LIMIT_GRACE_MINUTES` (10).
+The inbox's "Paseo agent hit a usage limit" notification is unchanged. Hermes UI does not restart agents
+itself. Demo: `/demo?limits=1`; UI test `app/e2e/limit-indicator.spec.ts`; screenshots (both engines, light/dark, desktop/phone): `docs/images/limits/`.
 
 ## Push notifications
 

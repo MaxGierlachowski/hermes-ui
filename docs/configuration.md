@@ -43,6 +43,9 @@ Settings come from CLI flags, then environment variables, then `.env`, then the 
 | `HERMES_UI_AUTOMATIONS_IGNORE` | `--automations-ignore` | – | Job names, job ids or webhook routes (comma separated, case-insensitive) that never go into the inbox. |
 | `HERMES_UI_AUTOMATIONS_INTERVAL` | `--automations-interval` | `15` | Seconds between scans of `$HERMES_HOME/cron/output` and the webhook sessions (minimum 5). |
 | `HERMES_UI_LIBRARY` | `--library` | `on` | `off` = no Skills & MCPs tab (the API answers 404). See [Library](#library-skills--mcps). |
+| `HERMES_UI_ACCOUNTS_CMD` | `--accounts-cmd` | `paseo-claude-accounts` if on PATH | paseo-multi-account's CLI for the account pool of the usage-limit indicator (a path to its `.mjs` works); `off` = from the limit message alone. See [features.md, Usage limits](features.md#usage-limits). |
+| `HERMES_UI_LIMIT_SWITCH_MINUTES` | `--limit-switch-minutes` | `15` | How long a card shows *switching* after a limit hit without a successor; then a plain error. |
+| `HERMES_UI_LIMIT_GRACE_MINUTES` | `--limit-grace-minutes` | `10` | How long *waiting* lasts past the reset time without a successor. |
 | `HERMES_UI_LIBRARY_TARGETS` | `--library-targets` | – | Extra library targets, separated by `:`: `kind=path[=label]` with kind `hermes`, `claude` or `codex`. |
 | `HERMES_UI_LIBRARY_INTERVAL` | `--library-interval` | `10` | Seconds between scans for outside changes to skills and MCP configs (minimum 2). |
 | `HERMES_UI_CLAUDE_DIR` | `--claude-dir` | `~/.claude` | The default Claude Code config dir (user MCPs then in `<dir>/.claude.json` instead of `~/.claude.json`). |

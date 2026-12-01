@@ -22,6 +22,7 @@ import { Sheet } from '@/components/Sheet'
 import { SyncBar } from '@/components/SyncBar'
 import { COLUMN_COLOR, StatusDot, agentBusy, sourceIcon } from '@/components/status'
 import { ThreadList, type Row } from './ThreadList'
+import { LimitBanner, LimitHeaderChip } from '@/components/LimitIndicator'
 import { SUMMARY_PILL_SPACE, SummaryPill, useSummaryPill } from './SummaryPill'
 import { getState, interrupt, openThread, sendMessage, setColumn, useStore } from '@/lib/store'
 import { closeThread, showPaseo, showThread } from '@/lib/nav'
@@ -143,6 +144,7 @@ export function ThreadPane({ sessionId, embedded = false }: { sessionId: string;
             <Text className="flex-1 text-[16px] font-semibold" numberOfLines={1}>{session?.title || t('Ohne Titel')}</Text>
           </View>
         )}
+        {session?.limit && <View className={embedded ? 'h-8 justify-center' : undefined}><LimitHeaderChip limit={session.limit} /></View>}
         {agents > 0 && (
           <Button variant="ghost" size="sm" onPress={() => showPaseo(sessionId)} accessibilityLabel={t('Agents')} {...({ dataSet: { tip: agentsRunning ? t('Agents ({n} laufen)', { n: agentsRunning }) : t('Agents') } } as object)}>
             <Icon as={Bot} size={embedded ? 16 : 18} /><Text className="text-sm tabular-nums">{agents}</Text>
@@ -181,6 +183,7 @@ export function ThreadPane({ sessionId, embedded = false }: { sessionId: string;
           <SummaryPill state={summary.state} onPress={() => summary.run((text) => submit({ text, images: [], audio: null }))} />
         </View>
         <View style={{ paddingBottom: embedded ? 0 : insets.bottom }} className="bg-background">
+          {session?.limit && !session.pending?.length && <LimitBanner limit={session.limit} className="mx-3 mt-2" />}
           <Composer
             key={sessionId}
             draftKey={sessionId}

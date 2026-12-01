@@ -35,6 +35,8 @@ import { callsOf, paseoItem, paseoTool } from './src/paseo-calls.mjs';
 import { linkRel, mergeLink, outputIds, paseoTerminal, REL_RANK } from './src/paseo-cli.mjs';
 import { HermesAgents } from './src/hermes-agents.mjs';
 import { agentColumn, agentsBusy, isBusyState, sortAgents } from './src/agent-column.mjs';
+import { cardLimit, hermesCardLimit, hermesLimit, isLimitText, limitSentence } from './src/agent-limit.mjs';
+import { Accounts } from './src/accounts.mjs';
 import { extraLinks, mergeCardLinks } from './src/agent-links.mjs';
 import { Library } from './src/library/index.mjs';
 import { handleLibrary } from './src/library/routes.mjs';
@@ -66,6 +68,8 @@ const hermesAgents = new HermesAgents({ store, hermesHome: HERMES_HOME });
 // Paseo is optional: HERMES_UI_PASEO=off, or simply no daemon running (it then stays disconnected quietly).
 const paseo = new Paseo({ url: cfg.paseo.url, opsLoopFile: cfg.paseo.opsLoopFile, source: cfg.paseo.source, mcp: cfg.paseo.mcp, respond: cfg.paseo.respond });
 const PASEO_ON = cfg.paseo.mode !== 'off';
+// The account pool for the usage-limit indicator (src/accounts.mjs); read only while a card shows a limit.
+const accounts = new Accounts({ command: PASEO_ON ? cfg.limits.accountsCmd : 'off', paseoHome: cfg.paseoHome });
 const devices = new Devices(cfg.dataDir);
 const inbox = new Inbox(cfg.dataDir, cfg.inbox);
 const push = cfg.push.enabled ? new Push(cfg.dataDir, { subject: cfg.push.subject || (/^https:/.test(cfg.uiUrl) ? cfg.uiUrl : ''), fcmServiceAccount: cfg.push.fcmServiceAccount }) : null;
@@ -329,6 +333,48 @@ paseo.on('log', (m) => console.log(m));
 const isEmptyShell = (row) => SYSTEM_SOURCES.has(row.source) && !row.message_count && !row.ended_at
   && Date.now() / 1000 - row.started_at >= 90 && !board.data.created[row.id];
 
+// ---------- usage limits (src/agent-limit.mjs, docs/features.md "Usage limits") ----------
+const LIMIT_OPTS = { switchTimeout: cfg.limits.switchTimeout, grace: cfg.limits.grace };
+// Limit text from the end of an agent's timeline, for agents whose lastError does not say it: only the
+// sentence naming the limit is kept (nothing else of the transcript). agentId -> { sig, text|null }
+const timelineLimits = new Map();
+function limitTextOf(a) {
+  if (a.provider === 'hermes' || (a.state !== 'error' && a.state !== 'archived') || isLimitText(a.lastError)) return null;
+  if (a.state === 'archived' && !a.lastError) return null;
+  const sig = `${a.updatedAt}`;
+  const hit = timelineLimits.get(a.id);
+  if (hit?.sig === sig) return hit.text;
+  if (timelineLimits.size > 500) timelineLimits.clear();
+  timelineLimits.set(a.id, { sig, text: null });
+  paseo.timeline(a.id, 6).then(({ items }) => {
+    const last = items.slice(-3).reverse().find((it) => ['error', 'notice', 'assistant'].includes(it.role) && String(it.text || '').length < 600 && isLimitText(it.text));
+    if (!last) return;
+    timelineLimits.set(a.id, { sig, text: limitSentence(last.text) });
+    for (const sid of sessionsOfAgent(a.id)) pushCard(sid);
+  }).catch(() => {});
+  return null;
+}
+// Cards with a limit: re-pushed when the account pool changes and when their state ends by time.
+const limitCards = new Map(); // sessionId -> until (unix s)
+function limitFor(sessionId, agents, lv) {
+  const now = Date.now() / 1000;
+  const texts = new Map();
+  for (const a of agents) { const x = limitTextOf(a); if (x) texts.set(a.id, x); }
+  const candidates = agents.some((a) => a.provider !== 'hermes' && (isLimitText(a.lastError) || texts.has(a.id)));
+  const limit = (candidates ? cardLimit({ agents, accounts: accounts.pool(), now, opts: LIMIT_OPTS, limitTextOf: (id) => texts.get(id) || null }) : null)
+    || hermesCardLimit(lv?.limit, { now, running: !!lv?.running, opts: LIMIT_OPTS });
+  if (limit) limitCards.set(sessionId, limit.until);
+  else limitCards.delete(sessionId);
+  return limit;
+}
+accounts.on('change', () => { for (const sid of limitCards.keys()) pushCard(sid); });
+// A limit ends by time (switch timeout, reset + grace): re-check the cards that show one.
+setInterval(() => {
+  const now = Date.now() / 1000;
+  for (const [sid, until] of limitCards) if (now >= until) pushCard(sid);
+  if (limitCards.size) accounts.pool();
+}, 30_000).unref?.();
+
 function toCard(row) {
   const lv = live.get(row.id);
   const src = sourceLabel(row);
@@ -343,18 +389,20 @@ function toCard(row) {
   const pending = lv?.prompts?.size ? [...lv.prompts.values()].map(promptView) : [];
   // N6: Hermes is done, but agents it started or steers are still at work -> Doing, not Waiting
   // (src/agent-column.mjs; Paseo agents and Hermes' own subagents / terminal runs alike).
-  const agents = agentsFor(row.id);
+  const agents = agentsFor(row.id).map((a) => (a.provider === 'hermes' || a.account ? a : { ...a, account: accounts.accountOf(a.id) }));
   const kids = agents.filter((a) => a.provider === 'hermes');
   if (kids.some((a) => a.state === 'running')) childWatch.set(row.id, kids.map((a) => `${a.id}=${a.state}`).join(','));
   else childWatch.delete(row.id);
-  const ac = agentColumn({ autoColumn, column, overridden: !!overridden, pending: pending.length, system: SYSTEM_SOURCES.has(row.source), agents, t });
+  // Usage limit (src/agent-limit.mjs): a Paseo agent of the chat, or Hermes' own last turn, hit a limit.
+  const limit = SYSTEM_SOURCES.has(row.source) ? null : limitFor(row.id, agents, lv);
+  const ac = agentColumn({ autoColumn, column, overridden: !!overridden, pending: pending.length, system: SYSTEM_SOURCES.has(row.source), agents, limit, t });
   column = ac.column;
   const paseoNote = ac.note;
   let activity = '';
   if (pending.length) {
     const p = pending[0];
     activity = p.kind === 'approval' ? t('approvalNeeded', { what: p.description || p.command }) : t('question', { what: p.question });
-  } else if (paseoNote && autoColumn === 'waiting') activity = paseoNote;
+  } else if (paseoNote && autoColumn === 'waiting') activity = limit ? `⏳ ${paseoNote}` : paseoNote;
   else if (autoColumn === 'doing') activity = lv?.activity || row.last_activity_description || (row.message_count ? t('working') : t('starting'));
   else if (eventActivity(row)) activity = eventActivity(row);
   else if (row.last_assistant) activity = `💬 ${clip(extractMediaTags(row.last_assistant).text, 180)}`;
@@ -370,6 +418,7 @@ function toCard(row) {
     override: !!overridden,
     running: autoColumn === 'doing' || (!!paseoNote && column === 'doing'),
     paseoNote,
+    ...(limit ? { limit } : {}),
     paseo: agents.map(({ id, title, state, status, rel, account, kind, archived, pendingPermissions, createdAt, updatedAt, provider, match, via, successorOf, predecessorTitle, backgroundTasks }) => ({ id, title, state, status, rel, account, kind, archived, pendingCount: pendingPermissions?.length || 0, createdAt, updatedAt, ...(provider === 'hermes' ? { provider, match } : {}), ...(via && via !== 'transcript' ? { via } : {}), ...(successorOf ? { successorOf, predecessorTitle } : {}), ...(backgroundTasks ? { backgroundTasks } : {}) })),
     activity: clip(activity, 220),
     initialPrompt: clip(prompt, 400),
@@ -466,6 +515,8 @@ gateway.on('event', (ev) => {
     case 'message.complete':
       lv.running = false; lv.activity = p.error ? `⚠️ ${clip(p.error, 160)}` : '';
       lv.error = p.error ? { at: Date.now(), text: clip(p.error, 300) } : null;
+      // Hermes' own credentials all hit a limit (it rotates within its pool before a turn fails).
+      lv.limit = hermesLimit(p);
       for (const k of lv.prompts.keys()) settledElsewhere(k, 'expired');
       lv.prompts.clear(); // a finished turn has no open prompts (late *.settled may never come)
       pushInbox();
@@ -978,7 +1029,7 @@ function settledElsewhere(promptId, how = 'elsewhere') {
 const busyState = new Map(); // sessionId -> boolean
 function observeCard(card) {
   if (card.system || card.draft) return;
-  const busy = card.running || card.pending.length > 0 || agentsBusy(card.paseo);
+  const busy = card.running || card.pending.length > 0 || agentsBusy(card.paseo) || !!card.limit;
   const was = busyState.get(card.id);
   busyState.set(card.id, busy);
   if (!was || busy) return;
