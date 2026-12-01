@@ -19,6 +19,7 @@ function NavItem({ id, active, count }: { id: SettingsNav['section']; active: bo
       className={cn('h-8 flex-row items-center gap-2.5 rounded-md px-2.5 web:transition-colors', active ? 'bg-muted' : 'web:hover:bg-muted/50')}
       accessibilityRole="tab"
       accessibilityState={{ selected: active }}
+      aria-selected={active}
       testID={`settings-nav-${id}`}
     >
       <Icon as={meta.icon} size={15} tone={active ? 'foreground' : 'muted-foreground'} />

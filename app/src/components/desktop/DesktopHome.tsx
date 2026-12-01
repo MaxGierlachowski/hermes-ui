@@ -201,7 +201,7 @@ export function DesktopHome() {
   // KEYS: ⌘K or / search (in the library: its own search) · ⌘N or n new chat · ⌘B / ⌘I / ⌘L board / inbox / library · ⌘1–4 a column · ⌘5–9 the plugin tabs · ↑ ↓ ← → move
   // in the board · Enter open · Esc close the dialog, then the chat · ⌘, settings.
   useKeydown((e) => {
-    if (hasLayer()) return // a lightbox, sheet or menu is open: Esc and the keys are its own
+    if (hasLayer() || e.prevented) return // a lightbox, sheet, menu or dialog is open (or just closed on this key): the keys are its own
     if (e.meta && e.key.toLowerCase() === 'k') { e.preventDefault(); setOverlay(overlay === 'search' ? null : 'search'); return }
     if (e.meta && e.key.toLowerCase() === 'n') { e.preventDefault(); act('new-chat'); return }
     if (e.meta && e.key === ',') { e.preventDefault(); act('settings'); return }

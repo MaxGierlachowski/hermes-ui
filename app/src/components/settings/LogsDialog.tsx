@@ -13,6 +13,7 @@ import { useLayer } from '@/lib/nav'
 import { cn } from '@/lib/utils'
 import { t } from '@/lib/i18n'
 import { shadow } from '@/lib/shadow'
+import { useKeydown } from '@/lib/web-input'
 
 const LEVEL: Record<PluginLogEntry['level'], string> = { info: 'text-muted-foreground', warn: 'text-warning-foreground', error: 'text-destructive' }
 const time = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
@@ -39,6 +40,7 @@ export function LogLines({ plugin }: { plugin: PluginInfo }) {
 
 export function LogsDialog({ plugin, onClose }: { plugin: PluginInfo | null; onClose: () => void }) {
   useLayer(!!plugin)
+  useKeydown((e) => { if (plugin && e.key === 'Escape') { e.preventDefault(); onClose() } })
   const insets = useSafeAreaInsets()
   if (!plugin) return null
   return (

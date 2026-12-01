@@ -21,7 +21,7 @@ import { useStore } from '@/lib/store'
 import { cn } from '@/lib/utils'
 import { t } from '@/lib/i18n'
 import { shadow } from '@/lib/shadow'
-import { isWebDesktop as D, pickFile, useFileDrop } from '@/lib/web-input'
+import { isWebDesktop as D, pickFile, useFileDrop, useKeydown } from '@/lib/web-input'
 
 type Way = 'zip' | 'url'
 const canPick = Platform.OS === 'web'
@@ -94,6 +94,7 @@ export function InstallDialog({ onClose, onEnable }: { onClose: () => void; onEn
   const [staged, setStaged] = useState<PluginStaged | null>(null)
   const [done, setDone] = useState<PluginInfo | null>(null)
   const drop = useRef<ComponentRef<typeof View>>(null)
+  useKeydown((e) => { if (e.key === 'Escape' && !busy) { e.preventDefault(); onClose() } })
 
   const take = async (f: File | null) => {
     if (!f) return
