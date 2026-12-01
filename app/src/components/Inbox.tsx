@@ -5,8 +5,8 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { RefreshControl, View, Pressable } from 'react-native'
 import { FlashList, type FlashListRef } from '@shopify/flash-list'
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import { showThread } from '@/lib/nav'
-import { Bot, Check, CheckCheck, ChevronRight, CircleCheck, CircleHelp, CircleX, Clock, ExternalLink, MessageSquareShare, ShieldAlert, SquareTerminal, TriangleAlert, Webhook, X, type LucideIcon } from 'lucide-react-native'
+import { showPluginItem, showThread } from '@/lib/nav'
+import { Bot, Check, CheckCheck, ChevronRight, CircleCheck, CircleHelp, CircleX, Clock, ExternalLink, MessageSquareShare, Puzzle, ShieldAlert, SquareTerminal, TriangleAlert, Webhook, X, type LucideIcon } from 'lucide-react-native'
 import type { InboxItem, InboxSource, OpenItem } from '@shared/types'
 import { groupKey, historyEntries, isAutomation, isFailure, isRequest, matchesKind, matchesSource, sourceFilterFrom, type InboxGroup, type InboxKindFilter, type InboxSourceFilter } from '@shared/inbox-groups'
 import { Button, BUTTON_ICON } from '@/components/ui/button'
@@ -16,7 +16,7 @@ import { Icon } from '@/components/ui/icon'
 import { Segmented } from '@/components/ui/segmented'
 import { Markdown } from './Markdown'
 import { PendingPrompt } from './PendingPrompt'
-import { focusInboxItem, kindLabel, loadInbox, markRead, respondPaseo, sourceLabel, useStore } from '@/lib/store'
+import { focusInboxItem, kindLabel, loadInbox, markRead, respondPaseo, setTab, sourceLabel, useStore } from '@/lib/store'
 import { openExternal } from '@/lib/desktop'
 import { lang, relTime, t } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
@@ -182,7 +182,7 @@ const HistoryRow = memo(function HistoryRow({ item, first, last, flash }: { item
 // ---------- automations (cron runs, webhook runs, POST /api/notify) ----------
 // One row per job, route or notify group (shared/inbox-groups.ts); expanded, its entries follow as rows
 // of their own (newest first), each one expands into its report (Markdown), link and chat.
-const SOURCE_ICON: Partial<Record<InboxSource, LucideIcon>> = { cron: Clock, webhook: Webhook, notify: SquareTerminal }
+const SOURCE_ICON: Partial<Record<InboxSource, LucideIcon>> = { cron: Clock, webhook: Webhook, notify: SquareTerminal, plugin: Puzzle }
 type Status = 'ok' | 'warn' | 'error'
 const statusOf = (it: InboxItem): Status => (isFailure(it) ? 'error' : it.level === 'warn' ? 'warn' : 'ok')
 const STATUS: Record<Status, { icon: LucideIcon; color: string; text: string; label: string }> = {
@@ -284,8 +284,13 @@ const EntryRow = memo(function EntryRow({ item, open, last, flash, onToggle }: {
             {item.body || item.text
               ? <View className="hk-thread rounded-lg border border-border/70 bg-background px-3 py-1"><Markdown text={item.body || item.text} /></View>
               : <Text className="text-xs text-muted-foreground">{t('Kein Bericht.')}</Text>}
-            {(!!item.sessionId || !!item.link) && (
+            {(!!item.sessionId || !!item.link || !!(item.plugin && item.pluginItem)) && (
               <View className="flex-row flex-wrap items-center gap-2">
+                {!!item.plugin && !!item.pluginItem && (
+                  <Button size="sm" variant="outline" className={D ? 'h-7 px-2.5' : undefined} onPress={() => { if (!item.read) markRead([item.id]); setTab(`plugin:${item.plugin}`); showPluginItem(item.plugin!, item.pluginItem!) }}>
+                    <Icon as={Puzzle} size={14} /><Text className="text-xs">{t('Öffnen')}</Text>
+                  </Button>
+                )}
                 {!!item.sessionId && (
                   <Button size="sm" variant="outline" className={D ? 'h-7 px-2.5' : undefined} onPress={() => { if (!item.read) markRead([item.id]); showThread(item.sessionId!) }}>
                     <Icon as={MessageSquareShare} size={14} /><Text className="text-xs">{t('Zum Chat')}</Text>

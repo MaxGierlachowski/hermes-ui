@@ -28,7 +28,7 @@ What the board, the thread panel, the inbox and the Skills & MCPs library do, in
   - A deep link (`paseo://h/<server>/agent/<id>`) opens the agent in the Paseo app.
   - Images that agents reference by local path (`file:///…`, `/Users/…`) are served read-only by `/api/file`: image types only, only below the allowed roots (see `HERMES_UI_IMAGE_ROOTS`), checked on the real path. Missing files show a placeholder; a click opens a lightbox.
   - Files Hermes attaches to a reply with `MEDIA:<path>` (what Slack shows as attachments) appear under the message: images, audio players, other files by name. Only exactly those referenced files become readable, the tags never show up in the text, not even while streaming.
-- **Tabs:** Board, Inbox and [Skills & MCPs](#skills--mcps-the-library) (app: ⌘B / ⌘I / ⌘L), in the header on a desktop and as a bottom tab bar on a phone. The tab is part of the URL (`#/board`, `#/inbox`, `#/inbox/<session>`, `#/inbox/item/<entry>`), so a reload or a link keeps it. `g b` / `g i` switch.
+- **Tabs:** Board, Inbox, [Skills & MCPs](#skills--mcps-the-library) (app: ⌘B / ⌘I / ⌘L) and the tabs of switched-on [plugins](#plugins), in the header on a desktop and as a bottom tab bar on a phone. The tab is part of the URL (`#/board`, `#/inbox`, `#/inbox/<session>`, `#/inbox/item/<entry>`), so a reload or a link keeps it. `g b` / `g i` switch.
 - **Inbox (across all chats):**
   - *Needs you:* every open Hermes approval and clarify question of every followed session, answerable in place with the same controls and countdown as in the thread, and every Paseo agent with a pending permission (agent, tool, command or description), answerable with Allow / Deny via paseo-mcp's `paseo_respond_permission`. Each entry names its chat and links to the thread.
   - *History:* requests and how they were answered (here, elsewhere, expired), finished chats, errors, Paseo agents that finished, failed or hit a usage limit, and automations (below). Read/unread, "mark all read", filters by kind and by source (Chats / Agents / Automations), grouped by day. Stored in `<data-dir>/inbox.json` (30 days / 1000 entries by default).
@@ -115,7 +115,7 @@ Decision and details: [ADR 0014](decisions/0014-automations-in-the-inbox.md).
 
 A third tab next to Board and Inbox (desktop and phone; ⌘L, `/` focuses its search) manages the skills
 and MCP servers of Hermes and of the agents Paseo starts, like Claude's settings for skills and
-connectors. Decision and details: [ADR 0015](decisions/0015-library-skills-and-mcp-servers.md).
+connectors. Decision and details: [ADR 0016](decisions/0016-library-skills-and-mcp-servers.md).
 
 - **Targets** are found on their own: the Hermes home and every profile, `~/.claude` plus the Claude
   config dir of every Paseo provider that extends `claude` (multi-account setups; disabled providers
@@ -148,11 +148,27 @@ connectors. Decision and details: [ADR 0015](decisions/0015-library-skills-and-m
 - **Applies to new chats:** MCP changes take effect in new Hermes chats and newly started agents.
 - **Demo:** `/demo?tab=library` (made-up targets, skills and servers; nothing leaves the device).
 
+## Plugins
+
+Additions you switch on in Settings → Plugins get their own tab next to Board and Inbox (phone bottom
+bar, desktop header with ⌘5–⌘9, ⌘K palette). A plugin's board has its own columns and cards; a card opens a
+detail view with sections (summary, facts, messages, proposed actions, an editable draft, feedback,
+buttons). Moving cards: drag or right-click on the desktop, long-press on touch screens.
+
+- Plugins run on the backend and only send views; nothing of a plugin runs on the phone or in the browser.
+- Switching one on shows what it may do (capabilities) and needs a yes; settings come from the manifest,
+  secrets are write-only.
+- Anything that leaves the machine (sending a mail, …) needs a setting, a confirmation with the exact
+  summary and an approval bound to that state of the item; it is recorded in the inbox.
+- Board and Inbox are unchanged while no plugin is on. The web UI shows plugin tabs as "open in the app".
+- Writing one, the API and the security model: [plugins.md](plugins.md), [ADR 0015](decisions/0015-plugin-host.md).
+
 ## How it talks to Hermes
 
 - **Read:** `$HERMES_HOME/state.db`, opened read-only (`node:sqlite`) and polled every 1.5 s, plus the Hermes gateway's event stream.
   Also read-only, every 15 s: `$HERMES_HOME/cron/output/` (run archives) and `cron/jobs.json` (job names) for [automations](#automations-in-the-inbox).
 - **Write:** like the Hermes desktop app does it. The backend gets a single-use ticket from `gateway.sock`, then uses the gateway WebSocket with JSON-RPC `session.create`, `prompt.submit`, `session.resume`, `session.interrupt`, `approval.respond` and `clarify.respond`. Images go through `/api/chat/image-upload`, voice through `/api/audio/transcribe`.
-- **Library writes:** only when you act in the Skills & MCPs tab (or for an item with auto-sync on): one server in `config.yaml` / `.claude.json` / `config.toml`, `skills.disabled`, and skill folders. Atomic, with a `.bak`; never `auth.json`, token stores or `.credentials.json` ([ADR 0015](decisions/0015-library-skills-and-mcp-servers.md)).
+- **Library writes:** only when you act in the Skills & MCPs tab (or for an item with auto-sync on): one server in `config.yaml` / `.claude.json` / `config.toml`, `skills.disabled`, and skill folders. Atomic, with a `.bak`; never `auth.json`, token stores or `.credentials.json` ([ADR 0016](decisions/0016-library-skills-and-mcp-servers.md)).
+- **Plugins:** a plugin with the `hermes.rpc:<companion>` capability calls `plugin.<companion>.<method>` on the same WebSocket (methods a companion Hermes plugin registered with `ctx.register_rpc`); `hermes.chat` creates a prefilled chat in New Task that starts only when you send it.
 - **Never:** it writes nothing else under `$HERMES_HOME`, never restarts the Hermes gateway, and sends no commands to the Paseo daemon. The one write to Paseo is your own answer to a permission request from the inbox, through paseo-mcp.
 

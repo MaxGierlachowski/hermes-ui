@@ -128,6 +128,9 @@ Automations (cron runs, webhook runs, `POST /api/notify`) are the exception to "
 carries the job, route or notify group and the entry's one-line title (a report replaces a chat-channel
 message), never the full report. Each device can switch these pushes off.
 
+Plugins (below) may push only with the `push` capability, under the device switch *Plugins*. Their
+push should carry no content ("3 new mails"); the bundled Mails plugin sends counts only.
+
 ## Files and media
 
 The UI shows images from transcripts. The backend serves local files only under these rules
@@ -194,6 +197,25 @@ installers and link files by extension.
 Keep `HERMES_UI_FILE_ROOTS` as narrow as your use allows: any non-hidden, non-denylisted file below
 it that a chat mentions becomes readable by paired devices.
 
+## Plugins
+
+Plugins ([ADR 0015](decisions/0015-plugin-host.md), [plugins.md](plugins.md)) add tabs whose data and
+actions come from a backend module. What protects what:
+
+| Risk | Control |
+|---|---|
+| Plugin code in the backend (full Node authority) | v1 loads only plugins bundled in this repository (`server/plugins/<id>/`), reviewed like any other code; no install from a URL or the UI. A module may import only `src/plugins/api.mjs` and its own `./*.mjs` files and must not use `process`, `globalThis`, `fetch`, network objects, `eval`, `new Function`, `require` or `import()`: the host refuses it at load time and a test checks every bundled plugin. A tripwire, not a sandbox: a child-process runner comes before any third-party plugin. |
+| Plugin code in the clients (XSS, token theft) | None: plugins return declarative JSON views rendered by the app's own components. Markdown goes through the app's renderer, which shows raw HTML as text. Unknown sections become a placeholder. |
+| A plugin doing more than it said | Capabilities, default deny (`storage`, `inbox`, `push`, `hermes.chat`, `hermes.rpc:<companion>`), granted by the user when switching it on; a version that asks for more is stopped until the user consents again. No raw network, file or environment access in the API. |
+| Secrets in responses, files or logs | Settings of type `secret` are write-only: stored in `data/plugins/secrets.json` (0600) or `HERMES_UI_PLUGIN_<ID>_<KEY>`, never part of an API response (the UI shows "set"), never in `config.json`. |
+| An irreversible action from a stolen session, a stale draft or a prompt injection | Actions declare an effect. `external` ones need the plugin's own setting (default off), a confirmation that shows the backend's summary of exactly what will happen, and a one-time approval token (5 minutes) bound to the item's revision and a hash of the content; a change in between makes the backend refuse it. Every external action leaves an inbox entry with the device or user that approved it. |
+| Mail content steering an agent | The Mails plugin's AI work runs in Hermes as a structured completion without tools (`ctx.llm.complete_structured`), with mail content marked as untrusted data; mailbox access goes through Hermes' `ctx.call_mcp` and its per-plugin `mcp_allowlist`. Hermes UI holds no mail credentials and no model keys. |
+| Bypassing authentication | All plugin routes sit behind the same gate as the rest of `/api` (token, device cookie, iroh allow-list, or the proxy in proxy mode). Plugins cannot add routes of their own. |
+| A crashing plugin | Hook errors are caught (502, logged), hooks time out (30 s, actions 180 s), timers go through `ctx.every` / `ctx.after`, which catch. The rest of the backend keeps running. |
+
+Known limits: any paired device or proxy user can approve an external action (there are no per-device
+scopes yet); bundled plugins run in the backend process with its permissions.
+
 ## What is stored where
 
 | Location | Contents | Protection |
@@ -205,6 +227,9 @@ it that a chat mentions becomes readable by paired devices.
 | `data/inbox.json` | Inbox history: chat titles, short excerpts of requests and replies, answers; automation reports (up to 8,000 characters each) | `0600` |
 | `data/automations.json` | How far the cron / webhook scan got (timestamps and recent run ids) | `0600` |
 | `data/board.json`, `data/media/` | Manual columns, drafts, outbox, copies of sent media | – |
+| `data/plugins/config.json` | Which plugins are on, the capabilities granted, their settings (no secrets) | `0600`, directory `0700` |
+| `data/plugins/secrets.json` | Secret plugin settings (write-only in the UI) | `0600` |
+| `data/plugins/<id>/` | A plugin's own storage (e.g. the Mails plugin's thread cache, with retention) | `0600`, directory `0700` |
 | `data/tailscale/` | State of the userspace Tailscale daemon (Tailscale modes) | Directory `0700` |
 | Browser | iroh key and remembered endpoint, preferences, the device cookie | Browser storage |
 | Mobile app | iroh key and gateway in Keystore / Keychain; cache and media in the app's documents directory | OS app sandbox |

@@ -169,7 +169,7 @@ export function loadConfig(argv = []) {
       ignore: (get('HERMES_UI_AUTOMATIONS_IGNORE', 'automations-ignore', '') || '').split(',').map((x) => x.trim()).filter(Boolean),
       intervalS: Math.max(5, Number(get('HERMES_UI_AUTOMATIONS_INTERVAL', 'automations-interval', 15)) || 15),
     },
-    // Library tab: skills and MCP servers of Hermes and the agents Paseo starts (src/library/, ADR 0015).
+    // Library tab: skills and MCP servers of Hermes and the agents Paseo starts (src/library/, ADR 0016).
     library: {
       enabled: get('HERMES_UI_LIBRARY', 'library', 'on') !== 'off',
       // How often outside changes (agents writing skills, hand edits) are looked for, in seconds.
@@ -181,6 +181,12 @@ export function loadConfig(argv = []) {
         HERMES_UI_CLAUDE_DIR: get('HERMES_UI_CLAUDE_DIR', 'claude-dir', ''),
         CODEX_HOME: get('CODEX_HOME', 'codex-home', ''),
       },
+    },
+    // Plugins (ADR 0015): bundled in server/plugins/<id>/, switched on and configured in Settings → Plugins.
+    // off = no plugin is loaded and /api/plugins answers with an empty list. dev = also list dev plugins (example).
+    plugins: {
+      enabled: get('HERMES_UI_PLUGINS', 'plugins', 'on') !== 'off',
+      dev: get('HERMES_UI_PLUGINS_DEV', 'plugins-dev', 'off') === 'on',
     },
     tailscale: { authKey: get('TS_AUTHKEY', 'ts-authkey', ''), hostname: get('TS_HOSTNAME', 'ts-hostname', 'hermes-ui') },
     paseo: {

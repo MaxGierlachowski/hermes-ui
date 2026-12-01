@@ -3,7 +3,8 @@
 import { useSyncExternalStore } from 'react'
 import { AppState } from 'react-native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import type { Column, InboxItem, OpenItem, OutgoingMessage, PaseoAgent, PaseoItem, Session, ThreadMessage } from '@shared/types'
+import type { Column, InboxItem, OpenItem, OutgoingMessage, PaseoAgent, PaseoItem, Session, Tab as TabId, ThreadMessage } from '@shared/types'
+import type { PluginInfo, PluginList } from '@shared/plugins'
 import { parsePairingLink } from '@shared/pairing'
 import { activeTarget, api, ApiError, clearMedia, connect, deviceName, forgetGateway, getBackend, isNetworkError, pruneMedia, rememberGateway, setDemoBackend, Unauthorized, type Target } from './connection'
 import { DemoBackend } from './demo'
@@ -16,7 +17,8 @@ import { deadline, makeTrack } from './sync'
 import { emitLibraryEvent } from './library-events'
 
 export type Auth = 'unknown' | 'unpaired' | 'connecting' | 'ok' | 'refused' | 'offline'
-export type Tab = 'board' | 'inbox' | 'library'
+/** board, inbox or a plugin tab (`plugin:<id>`, shared/plugins.ts). */
+export type Tab = TabId
 
 type State = {
   auth: Auth
@@ -49,6 +51,10 @@ type State = {
   hydrated: boolean
   /** Demo mode: sample data from demo.ts instead of a backend. */
   demo: boolean
+  /** Plugins of the backend (GET /api/plugins); their tabs join board and inbox when switched on. */
+  plugins: PluginInfo[]
+  /** Bumped by the SSE event `plugin`: mounted plugin views refetch. */
+  pluginRev: Record<string, number>
 }
 
 let state: State = {
@@ -75,6 +81,8 @@ let state: State = {
   boardAt: null,
   hydrated: false,
   demo: false,
+  plugins: [],
+  pluginRev: {},
 }
 const listeners = new Set<() => void>()
 const set = (patch: Partial<State> | ((s: State) => Partial<State>)) => {
@@ -120,7 +128,9 @@ type InboxCache = Omit<State['inbox'], 'loaded'>
 function hydrate() {
   const board = readCache<BoardCache>('board')
   const inbox = readCache<InboxCache>('inbox')
+  const plugins = readCache<PluginInfo[]>('plugins')
   if (inbox) set({ inbox: { ...inbox.data, loaded: true } })
+  if (plugins) set({ plugins: plugins.data })
   if (!board) return
   set({ sessions: Object.fromEntries(board.data.sessions.map((s) => [s.id, s])), gateway: false, boardAt: board.at, hydrated: true })
   pickColumn(board.data.sessions)
@@ -206,13 +216,13 @@ export async function connectLocal(baseUrl: string, token: string) {
 }
 
 /** Demo mode: the app with sample data and no backend, e.g. for a first look or an app review. */
-export async function startDemo(opts: { longThread?: number; board?: number } = {}) {
+export async function startDemo(opts: { longThread?: number; board?: number; plugins?: boolean } = {}) {
   clearTimeout(retryTimer)
   stopEvents()
   clearCache()
   setDemoBackend(new DemoBackend(opts))
   emitLibraryEvent({ rev: -1, reason: 'reset' })
-  set({ demo: true, auth: 'connecting', error: null, sessions: {}, openId: null, messages: [], hydrated: false, boardAt: null })
+  set({ demo: true, auth: 'connecting', error: null, sessions: {}, openId: null, messages: [], hydrated: false, boardAt: null, plugins: [], tab: 'board' })
   await start()
 }
 
@@ -222,7 +232,7 @@ export async function exitDemo() {
   emitLibraryEvent({ rev: -1, reason: 'reset' })
   clearCache()
   clearMedia()
-  set({ demo: false, auth: 'unpaired', sessions: {}, openId: null, messages: [], streaming: null, hydrated: false, boardAt: null, inbox: { ...state.inbox, open: [], items: [], unread: 0, loaded: false } })
+  set({ demo: false, auth: 'unpaired', sessions: {}, openId: null, messages: [], streaming: null, hydrated: false, boardAt: null, inbox: { ...state.inbox, open: [], items: [], unread: 0, loaded: false }, plugins: [], tab: 'board' })
 }
 
 export async function unpair() {
@@ -232,7 +242,7 @@ export async function unpair() {
   emitLibraryEvent({ rev: -1, reason: 'reset' })
   clearCache()
   clearMedia()
-  set({ auth: 'unpaired', sessions: {}, openId: null, messages: [], hydrated: false, boardAt: null, inbox: { ...state.inbox, open: [], items: [], unread: 0, loaded: false } })
+  set({ auth: 'unpaired', sessions: {}, openId: null, messages: [], hydrated: false, boardAt: null, inbox: { ...state.inbox, open: [], items: [], unread: 0, loaded: false }, plugins: [], tab: 'board' })
 }
 
 async function start() {
@@ -243,6 +253,7 @@ async function start() {
   set({ auth: 'ok' })
   connectEvents()
   loadInbox()
+  loadPlugins()
   setTimeout(pruneMedia, 5000)
 }
 
@@ -309,6 +320,26 @@ export async function setPrefs(patch: Partial<Pick<State, 'days' | 'system' | 'c
   if ('days' in patch || 'system' in patch) { set({ sessions: {}, nextCursor: null, loadingMore: false }); loadSessions(false, true) }
 }
 export const setTab = (tab: Tab) => { set({ tab }); if (tab === 'inbox') loadInbox() }
+
+// ---------- plugins ----------
+/** The plugin catalog; an older backend without plugins answers 404, which means: none. */
+export async function loadPlugins() {
+  try {
+    const r = await api<PluginList>('/api/plugins')
+    const plugins = Array.isArray(r?.plugins) ? r.plugins : []
+    set({ plugins })
+    writeCache('plugins', plugins, 500)
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) { set({ plugins: [] }); return }
+    handle(err, true)
+  }
+}
+/** A plugin after a change (PUT /api/plugins/:id) replaces its entry. */
+export function putPlugin(p: PluginInfo) {
+  set((st) => ({ plugins: st.plugins.some((x) => x.id === p.id) ? st.plugins.map((x) => (x.id === p.id ? p : x)) : [...st.plugins, p] }))
+  writeCache('plugins', state.plugins, 500)
+}
+const bumpPlugin = (id: string) => set((st) => ({ pluginRev: { ...st.pluginRev, [id]: (st.pluginRev[id] || 0) + 1 } }))
 /** Opens the inbox at one entry (expanded, scrolled to); the inbox clears the focus once it is shown. */
 export const focusInboxItem = (id: string | null) => { set({ inboxFocus: id }); if (id) setTab('inbox') }
 
@@ -474,7 +505,7 @@ const KIND_LABEL: Record<string, string> = {
   automation: 'Automation',
 }
 export const kindLabel = (k: string) => t(KIND_LABEL[k] || k)
-const SOURCE_LABEL: Record<string, string> = { hermes: 'Hermes', paseo: 'Paseo', cron: 'Cron', webhook: 'Webhook', notify: 'Notify' }
+const SOURCE_LABEL: Record<string, string> = { hermes: 'Hermes', paseo: 'Paseo', cron: 'Cron', webhook: 'Webhook', notify: 'Notify', plugin: 'Plugin' }
 export const sourceLabel = (s: string) => SOURCE_LABEL[s] || s
 /** What a notification or toast says about an entry: automations by result and group, chats by kind. */
 export function inboxItemLabel(item: InboxItem) {
@@ -521,6 +552,12 @@ export function connectEvents() {
         persistInbox()
         break
       }
+      // Plugins: the catalog changed (switched on/off, status), or a plugin's items: mounted views refetch.
+      case 'plugins': loadPlugins(); break
+      case 'plugin':
+        if (typeof d?.plugin !== 'string') return
+        bumpPlugin(d.plugin)
+        break
       case 'delta':
         set((st) => ({ streaming: { id: d.id, text: (st.streaming && st.streaming.id === d.id ? st.streaming.text : '') + d.text } }))
         break
@@ -546,7 +583,7 @@ export function connectEvents() {
   }, (open) => {
     set({ live: open })
     // After a reconnect: catch up on what the stream missed.
-    if (open && opened) { loadSessions(false, false, true); loadInbox(true); if (state.openId) refreshThread(state.openId, true) }
+    if (open && opened) { loadSessions(false, false, true); loadInbox(true); loadPlugins(); for (const p of state.plugins) bumpPlugin(p.id); if (state.openId) refreshThread(state.openId, true) }
     if (open) opened = true
   })
 }

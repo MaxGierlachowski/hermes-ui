@@ -1,4 +1,4 @@
-import { Inbox, LayoutGrid } from 'lucide-react'
+import { Inbox, LayoutGrid, Puzzle } from 'lucide-react'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
 import { badgeCount, setTab, useBoard } from '@/lib/store'
@@ -19,11 +19,13 @@ function CountBadge({ className }: { className?: string }) {
 
 export function HeaderTabs() {
   const tab = useBoard((s) => s.tab)
+  const plugins = useBoard((s) => s.pluginTabs)
   return (
     <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="ml-3 hidden md:flex">
       <TabsList className="h-8">
         <TabsTrigger value="board" className="px-2.5 text-xs"><LayoutGrid className="size-3.5" />{t('Board')}</TabsTrigger>
         <TabsTrigger value="inbox" className="px-2.5 text-xs"><Inbox className="size-3.5" />{t('Inbox')}<CountBadge /></TabsTrigger>
+        {plugins.map((p) => <TabsTrigger key={p.id} value={p.id} className="px-2.5 text-xs"><Puzzle className="size-3.5" />{p.label}</TabsTrigger>)}
       </TabsList>
     </Tabs>
   )
@@ -35,12 +37,14 @@ export function HeaderTabs() {
  */
 export function BottomTabBar() {
   const tab = useBoard((s) => s.tab)
+  const plugins = useBoard((s) => s.pluginTabs)
   const items: { id: Tab; label: string; Icon: typeof Inbox }[] = [
     { id: 'board', label: t('Board'), Icon: LayoutGrid },
     { id: 'inbox', label: t('Inbox'), Icon: Inbox },
+    ...plugins.map((p) => ({ id: p.id, label: p.label, Icon: Puzzle })),
   ]
   return (
-    <nav role="tablist" aria-label={t('Ansicht')} className="grid shrink-0 grid-cols-2 border-t bg-background pb-[env(safe-area-inset-bottom)] md:hidden">
+    <nav role="tablist" aria-label={t('Ansicht')} style={items.length > 2 ? { gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` } : undefined} className="grid shrink-0 grid-cols-2 border-t bg-background pb-[env(safe-area-inset-bottom)] md:hidden">
       {items.map(({ id, label, Icon }) => (
         <button
           key={id}

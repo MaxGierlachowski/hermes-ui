@@ -48,6 +48,9 @@ Settings come from CLI flags, then environment variables, then `.env`, then the 
 | `HERMES_UI_CLAUDE_DIR` | `--claude-dir` | `~/.claude` | The default Claude Code config dir (user MCPs then in `<dir>/.claude.json` instead of `~/.claude.json`). |
 | `CODEX_HOME` | `--codex-home` | `~/.codex` | Codex home (a library target when it exists). |
 | `HERMES_UI_HERMES_BIN` | `--hermes-bin` | `hermes` | The Hermes CLI, for *Test connection* of Hermes servers and the skills registry. `off` = never call it. |
+| `HERMES_UI_PLUGINS` | `--plugins` | `on` | `off` = no plugin is loaded and `/api/plugins` answers with an empty list ([plugins.md](plugins.md)). Which plugins are on and their settings live in `data/plugins/config.json`, set in Settings → Plugins. |
+| `HERMES_UI_PLUGINS_DEV` | `--plugins-dev` | `off` | `on` = also list developer plugins (the example plugin). |
+| `HERMES_UI_PLUGIN_<ID>_<KEY>` | – | – | A plugin's secret setting from the environment (wins over the one saved in Settings), e.g. `HERMES_UI_PLUGIN_EXAMPLE_TOKEN`. |
 | `HERMES_UI_NOTIFY_TOKEN` | `--notify-token` | – | Optional second token that may only call `POST /api/notify` (scripts, other Hermes profiles). `hermes-ui notify` prefers it. In proxy mode it is the only way for scripts, and only on direct loopback. |
 | `PASEO_DAEMON_URL` | `--paseo-url` | from `PASEO_MCP_CONFIG`, else `ws://127.0.0.1:6767/ws` | Paseo daemon. |
 | `PASEO_MCP_CONFIG` | `--paseo-mcp-config` | `~/.config/paseo-mcp/config.json` | Where the daemon URL is read from. |
@@ -59,7 +62,7 @@ Settings come from CLI flags, then environment variables, then `.env`, then the 
 
 ## Library (Skills & MCPs)
 
-The library tab finds its targets itself ([ADR 0015](decisions/0015-library-skills-and-mcp-servers.md)):
+The library tab finds its targets itself ([ADR 0016](decisions/0016-library-skills-and-mcp-servers.md)):
 
 | Target | Found at | Skills | MCP servers |
 |---|---|---|---|

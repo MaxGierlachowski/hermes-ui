@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { PluginPlaceholder } from '@/components/app/PluginPlaceholder'
 import { Plus } from 'lucide-react'
 import { ThemeProvider, useTheme } from 'next-themes'
 import { Toaster } from '@/components/ui/sonner'
@@ -123,7 +124,7 @@ function Shell() {
       <main className="min-h-0 flex-1">
         {isMobile ? (
           <>
-            {tab === 'inbox' ? <Inbox onSettings={() => setNotifyOpen(true)} /> : <Board />}
+            {tab === 'inbox' ? <Inbox onSettings={() => setNotifyOpen(true)} /> : tab.startsWith('plugin:') ? <PluginPlaceholder /> : <Board />}
             <Sheet open={!!openId} onOpenChange={(o) => !o && openThread(null)}>
               {/* Above the keyboard on iOS (--keyboard-inset); no auto-focus, so opening shows no focus ring and no keyboard. */}
               <SheetContent
@@ -146,7 +147,7 @@ function Shell() {
         ) : (
           <ResizablePanelGroup orientation="horizontal" id="hk-layout">
             <ResizablePanel id="board" minSize="40" className="min-w-0">
-              {tab === 'inbox' ? <Inbox onSettings={() => setNotifyOpen(true)} /> : <Board />}
+              {tab === 'inbox' ? <Inbox onSettings={() => setNotifyOpen(true)} /> : tab.startsWith('plugin:') ? <PluginPlaceholder /> : <Board />}
             </ResizablePanel>
             {openId && (
               <>

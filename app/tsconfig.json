@@ -12,6 +12,12 @@
       "@shared/*": [
         "../shared/*"
       ],
+      "@plugin-host/*": [
+        "../server/src/plugins/*"
+      ],
+      "@plugins/*": [
+        "../server/plugins/*"
+      ],
       "expo-iroh": [
         "./modules/expo-iroh"
       ]

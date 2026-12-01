@@ -73,6 +73,8 @@ export default function RootLayout() {
                 <Stack.Screen name="settings" />
                 <Stack.Screen name="search" options={{ animation: 'fade' }} />
                 <Stack.Screen name="paseo/[id]" />
+                <Stack.Screen name="plugin/[id]/[item]" />
+                <Stack.Screen name="plugins/[id]" />
                 <Stack.Screen name="demo" options={{ animation: 'none' }} />
               </Stack>
               <Toast />

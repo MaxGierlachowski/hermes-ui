@@ -1,4 +1,4 @@
-# 0015: Skills and MCP servers managed in one place (the library)
+# 0016: Skills and MCP servers managed in one place (the library)
 
 - **Status:** Proposed
 - **Date:** 2026-12

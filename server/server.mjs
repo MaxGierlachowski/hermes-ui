@@ -38,6 +38,7 @@ import { agentColumn, agentsBusy, sortAgents } from './src/agent-column.mjs';
 import { extraLinks, mergeCardLinks } from './src/agent-links.mjs';
 import { Library } from './src/library/index.mjs';
 import { handleLibrary } from './src/library/routes.mjs';
+import { createPluginHost } from './src/plugins/host.mjs';
 import QRCode from 'qrcode';
 
 const cfg = loadConfig(process.argv.slice(2));
@@ -817,6 +818,20 @@ async function startSession({ title, text, images = [], audio = null, test = fal
   return id;
 }
 
+// A chat that is only created (New Task): it starts when the user sends it. Also what plugins get
+// (ctx.hermes.chat), so text built from outside content reaches an agent only after the user saw it.
+function createDraft({ title = '', text = '', test = false, images = [], audio = null }) {
+  const id = `draft:${crypto.randomUUID()}`;
+  const d = { id, title, text, test, createdAt: Date.now() / 1000, images: [], audio: null };
+  for (const img of images) d.images.push({ type: img.type, name: img.name, url: board.saveMedia(id, img) });
+  if (audio) d.audio = { type: audio.type, name: 'voice', url: board.saveMedia(id, { ...audio, name: 'voice' }) };
+  board.data.drafts[id] = d;
+  board.save();
+  const card = draftCard(d);
+  broadcast('session', card);
+  return card;
+}
+
 async function startDraft(draftId) {
   const d = board.data.drafts[draftId];
   if (!d) throw new Error('draft not found');
@@ -925,6 +940,12 @@ if (automations) {
   setTimeout(scan, 2000);
   setInterval(scan, cfg.automations.intervalS * 1000);
 }
+
+// Plugins (src/plugins/, ADR 0015): bundled first-party plugins, switched on in Settings → Plugins.
+const plugins = await createPluginHost({
+  cfg, broadcast, inbox, notify, gateway,
+  createDraft: ({ title, text }) => createDraft({ title: title || '', text }).id,
+});
 
 function recordRequest(sid, pr) {
   if (!pr?.prompt_id || inbox.has(`req:${pr.prompt_id}`)) return;
@@ -1206,6 +1227,9 @@ const server = http.createServer(async (req, res) => {
     // Who did something, for logs and inbox entries: the paired device, the proxy's user or "token".
     const actor = auth.device?.name || auth.user || auth.via;
 
+    // ---- plugins: catalog, settings, views and actions (src/plugins/host.mjs) ----
+    if (p === '/api/plugins' || p.startsWith('/api/plugins/')) return plugins.http(req, res, { url, path: p, actor, send });
+
     if (p === '/api/logout' && req.method === 'POST') {
       if (auth.device) { devices.revoke(auth.device.id); push?.removeDevice(auth.device.id); }
       return send(res, 200, { ok: true }, { 'Set-Cookie': deviceCookie(req, '', 0) });
@@ -1384,17 +1408,7 @@ const server = http.createServer(async (req, res) => {
 
     if (p === '/api/sessions' && req.method === 'POST') {
       const body = await readJson(req);
-      if (body.draft) {
-        const id = `draft:${crypto.randomUUID()}`;
-        const d = { id, title: body.title || '', text: body.text || '', test: !!body.test, createdAt: Date.now() / 1000, images: [], audio: null };
-        for (const img of body.images || []) d.images.push({ type: img.type, name: img.name, url: board.saveMedia(id, img) });
-        if (body.audio) d.audio = { type: body.audio.type, name: 'voice', url: board.saveMedia(id, { ...body.audio, name: 'voice' }) };
-        board.data.drafts[id] = d;
-        board.save();
-        const card = draftCard(d);
-        broadcast('session', card);
-        return send(res, 200, { session: card });
-      }
+      if (body.draft) return send(res, 200, { session: createDraft({ title: body.title || '', text: body.text || '', test: !!body.test, images: body.images || [], audio: body.audio || null }) });
       const id = await startSession(body);
       return send(res, 200, { session: cardById(id) });
     }
@@ -1580,6 +1594,7 @@ server.listen(PORT, HOST, () => {
   remote.start();
   hermesAgents.scan();
   if (library) { library.on('change', (d) => broadcast('library', d)); library.start(); }
+  plugins.startAll().catch((err) => console.error('plugins', err));
   if (PASEO_ON) {
     scanPaseoRefs();
     paseo.connect();

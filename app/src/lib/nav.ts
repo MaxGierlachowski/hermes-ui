@@ -12,7 +12,7 @@ export type Layout = 'phone' | 'tablet' | 'desktop'
 /** Breakpoints (window width in dp/px): tablet = two columns side by side, desktop = four + split. */
 export const layoutFor = (width: number): Layout => (width >= 1024 ? 'desktop' : width >= 700 ? 'tablet' : 'phone')
 
-export type Pane = { kind: 'thread' } | { kind: 'paseo'; agent?: string }
+export type Pane = { kind: 'thread' } | { kind: 'paseo'; agent?: string } | { kind: 'plugin'; plugin: string; item: string }
 type Nav = { pane: Pane; overlay: 'search' | 'new' | null }
 
 let nav: Nav = { pane: { kind: 'thread' }, overlay: null }
@@ -77,6 +77,23 @@ export function closeThread() {
   else router.replace('/')
 }
 
+/** A plugin item's detail: in the split pane (wide) or as a screen (phone). */
+export function showPluginItem(plugin: string, item: string) {
+  if (isWide()) {
+    set({ pane: { kind: 'plugin', plugin, item }, overlay: null })
+    if (router.canGoBack()) router.dismissTo('/')
+    return
+  }
+  router.push({ pathname: '/plugin/[id]/[item]', params: { id: plugin, item } })
+}
+
+/** Closes a plugin item: the pane goes back to the chat (if one is open), the phone screen pops. */
+export function closePluginItem() {
+  if (isWide()) { set({ pane: { kind: 'thread' } }); return }
+  if (router.canGoBack()) router.back()
+  else router.replace('/')
+}
+
 /** The inbox at one entry (expanded, scrolled to, marked read); on a phone the screens above the home screen close. */
 export function showInboxItem(id: string) {
   focusInboxItem(id)
@@ -93,6 +110,12 @@ export function openTarget(target: NotifyTarget | string | null | undefined) {
       : target ? { tab: 'board' as const, sessionId: target, itemId: null } : null
   if (!to) return false
   if (to.itemId) { showInboxItem(to.itemId); return true }
+  if (to.tab.startsWith('plugin:')) {
+    setTab(to.tab)
+    const plugin = to.tab.slice(7).split('.')[0]
+    if (to.pluginItem) showPluginItem(plugin, to.pluginItem)
+    return true
+  }
   if (to.tab === 'inbox') setTab('inbox')
   if (to.sessionId) showThread(to.sessionId)
   else if (to.tab === 'board') setTab('board')

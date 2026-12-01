@@ -10,6 +10,7 @@ import { lang } from './i18n'
 import { DEMO_IMAGE_URI } from './demo-image'
 import { DEMO_FILES_SESSION, demoFileBytes, demoFileMessages, demoFileText, demoFileUrl } from './demo-files'
 import { DemoLibrary } from './demo-library'
+import { createDemoPlugins, type DemoPlugins } from './demo-plugins'
 
 const L = (en: string, de: string) => (lang === 'de' ? de : en)
 const now = () => Math.floor(Date.now() / 1000)
@@ -257,11 +258,35 @@ export class DemoBackend implements Backend {
   /** The Skills & MCPs tab's sample data (demo-library.ts). */
   private library = new DemoLibrary((event, data) => this.emit(event, data))
 
-  /** `longThread`: adds a chat with that many messages (/demo?long=450); `board`: that many chats in Done (/demo?board=250). */
-  constructor(opts: { longThread?: number; board?: number } = {}) {
+  private plugins: DemoPlugins
+
+  /**
+   * `longThread`: adds a chat with that many messages (/demo?long=450); `board`: that many chats in Done (/demo?board=250);
+   * `plugins: false`: no plugins (/demo?plugins=off), the home screen as without the plugin host.
+   */
+  constructor(opts: { longThread?: number; board?: number; plugins?: boolean } = {}) {
     this.data = build()
     if (opts.longThread) addLongThread(this.data, opts.longThread)
     if (opts.board) addBoard(this.data, opts.board)
+    this.plugins = createDemoPlugins({
+      on: opts.plugins !== false,
+      emit: (event, data) => this.emit(event, data),
+      addInbox: (item) => { this.data.items.unshift(item); this.emit('inbox-item', item); this.emitInbox() },
+      startChat: (title, text) => this.startChat(title, text),
+    })
+  }
+
+  /** A chat a plugin prefilled ("open as chat"): a draft in New Task, like POST /api/sessions with draft. */
+  private startChat(title: string | undefined, text: string) {
+    const id = `demo-new-${this.nextId++}`
+    const session: Session = {
+      ...[...this.data.sessions.values()][0], id, title: title || text.slice(0, 60), source: 'kanban', column: 'new', autoColumn: 'new',
+      running: false, draft: true, activity: '', initialPrompt: text, createdAt: now(), updatedAt: now(), messageCount: 1, pending: [], paseo: [], override: false,
+    }
+    this.data.sessions.set(id, session)
+    this.data.messages.set(id, [{ id: this.nextId++, role: 'user', ts: now(), text }])
+    this.emit('session', session)
+    return id
   }
 
   connectionInfo() { return { kind: 'direct' as const, paths: [{ kind: 'demo', addr: 'demo', selected: true, rttMs: 0 }] } }
@@ -309,6 +334,10 @@ export class DemoBackend implements Backend {
 
     const lib = this.library.handle(p, method, body, params)
     if (lib) return reply(lib.status, lib.body)
+    if (p === '/api/plugins' || p.startsWith('/api/plugins/')) {
+      const r = await this.plugins.handle(method, p, init.json ?? null, params)
+      return reply(r.status, r.body)
+    }
     const fileText = demoFileText(path)
     if (fileText) return reply(fileText.status, fileText.body)
     if (p === '/api/sessions' && method === 'GET') return reply(200, { sessions: [...d.sessions.values()], gateway: true })

@@ -5,7 +5,7 @@
 // Source of truth: the last edit made through the UI (its hash is in the manifest). Changes made
 // outside (an agent writing a skill, a hand edit of config.yaml) are detected by polling and shown as
 // drift; only items with autoSync on propagate them to their other targets by themselves.
-// See docs/decisions/0015-library-skills-and-mcp-servers.md.
+// See docs/decisions/0016-library-skills-and-mcp-servers.md.
 
 import fs from 'node:fs';
 import os from 'node:os';

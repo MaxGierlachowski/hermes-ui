@@ -4,7 +4,7 @@ import { Pager, type PagerHandle } from '@/components/Pager'
 import { FlashList } from '@shopify/flash-list'
 import { Redirect, router } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { Blocks, Inbox as InboxIcon, LayoutGrid, Plus, Search, Settings, WifiOff } from 'lucide-react-native'
+import { Plus, Search, Settings, WifiOff } from 'lucide-react-native'
 import { COLUMNS, type Column, type Session } from '@shared/types'
 import { Text } from '@/components/ui/text'
 import { Button } from '@/components/ui/button'
@@ -14,7 +14,9 @@ import { LoadMoreFooter, onColumnScroll } from '@/components/LoadMore'
 import { Inbox } from '@/components/Inbox'
 import { Library } from '@/components/library/Library'
 import { OfflineBanner, SyncBar } from '@/components/SyncBar'
-import { badgeCount, bootstrap, exitDemo, loadSessions, prefetchThread, setPrefs, setTab, useStore } from '@/lib/store'
+import { badgeCount, bootstrap, exitDemo, loadSessions, prefetchThread, setPrefs, setTab, useStore, type Tab } from '@/lib/store'
+import { useTabs, type TabDef } from '@/lib/tabs'
+import { PluginTab } from '@/components/plugins/PluginTab'
 import { groupSessions } from '@/lib/board'
 import { layoutFor, showNewChat, showSearch, showThread } from '@/lib/nav'
 import { DesktopHome } from '@/components/desktop/DesktopHome'
@@ -32,13 +34,14 @@ function Header() {
   const live = useStore((s) => s.live)
   const gateway = useStore((s) => s.gateway)
   const tab = useStore((s) => s.tab)
+  const tabs = useTabs()
   const insets = useSafeAreaInsets()
   return (
     <View className="flex-row items-center gap-1 border-b border-border bg-background px-2 pb-1" style={{ paddingTop: insets.top + 4 }}>
       <View className="flex-1 flex-row items-center gap-2 pl-2">
-        {/* The web UI's brand: logo tile + name; the inbox tab shows its own title. */}
+        {/* The web UI's brand: logo tile + name; the inbox and plugin tabs show their own title. */}
         {tab !== 'board'
-          ? <Text className="text-[17px] font-semibold">{tab === 'inbox' ? 'Inbox' : 'Skills & MCPs'}</Text>
+          ? <Text className="text-[17px] font-semibold" numberOfLines={1}>{tab === 'inbox' ? 'Inbox' : tabs.find((x) => x.id === tab)?.label || 'Plugin'}</Text>
           : <>
             <View className="h-7 w-7 items-center justify-center rounded-lg bg-primary"><Text className="text-[13px] font-bold text-primary-foreground">H</Text></View>
             <Text className="text-[17px] font-semibold tracking-tight">Hermes UI</Text>
@@ -167,23 +170,22 @@ function Board() {
 function BottomBar() {
   const tab = useStore((s) => s.tab)
   const badge = useStore((s) => badgeCount(s))
+  const tabs = useTabs()
   const insets = useSafeAreaInsets()
-  const Item = ({ id, icon, label }: { id: 'board' | 'inbox' | 'library'; icon: typeof LayoutGrid; label: string }) => (
-    <Pressable testID={`tab-${id}`} onPress={() => { haptic('select'); setTab(id) }} className="h-14 flex-1 items-center justify-center gap-0.5" accessibilityRole="tab" accessibilityState={{ selected: tab === id }}>
+  const Item = ({ id, icon, label }: TabDef) => (
+    <Pressable testID={`tab-${id}`} onPress={() => { haptic('select'); setTab(id) }} className="h-14 flex-1 items-center justify-center gap-0.5" accessibilityRole="tab" accessibilityState={{ selected: tab === id }} accessibilityLabel={label}>
       <View>
         <Icon as={icon} size={22} tone={tab === id ? 'primary' : 'muted-foreground'} />
         {id === 'inbox' && badge > 0 && (
           <View className="absolute -right-2.5 -top-1.5 h-[18px] min-w-[18px] items-center justify-center rounded-full bg-primary px-1"><Text className="text-[11px] font-semibold text-primary-foreground">{badge > 99 ? '99+' : badge}</Text></View>
         )}
       </View>
-      <Text className={cn('text-xs', tab === id ? 'font-medium text-primary' : 'text-muted-foreground')}>{label}</Text>
+      <Text className={cn('text-xs', tab === id ? 'font-medium text-primary' : 'text-muted-foreground')} numberOfLines={1}>{label}</Text>
     </Pressable>
   )
   return (
     <View className="flex-row border-t border-border bg-background" style={{ paddingBottom: insets.bottom }}>
-      <Item id="board" icon={LayoutGrid} label="Board" />
-      <Item id="inbox" icon={InboxIcon} label="Inbox" />
-      <Item id="library" icon={Blocks} label={t('Skills & MCPs')} />
+      {tabs.map((x) => <Item key={x.id} {...x} />)}
     </View>
   )
 }
@@ -208,9 +210,17 @@ function Offline() {
   )
 }
 
+/** Plugin tabs mount on their first visit and stay mounted (like the inbox on the desktop). */
+function useSeenTabs(tab: Tab) {
+  const [seen, setSeen] = useState<Tab[]>([])
+  useEffect(() => { if (tab.startsWith('plugin:') && !seen.includes(tab)) setSeen((s) => [...s, tab]) }, [tab])
+  return seen
+}
+
 export default function Home() {
   const auth = useStore((s) => s.auth)
   const tab = useStore((s) => s.tab)
+  const seen = useSeenTabs(tab)
   const hydrated = useStore((s) => s.hydrated)
   const insets = useSafeAreaInsets()
   const layout = layoutFor(useWindowDimensions().width)
@@ -243,6 +253,7 @@ export default function Home() {
           <View className="flex-1" style={tab !== 'board' ? HIDDEN : undefined}>{layout === 'tablet' ? <TwoColumnBoard /> : <Board />}</View>
           <View className="flex-1" style={tab !== 'inbox' ? HIDDEN : undefined}><Inbox /></View>
           {librarySeen && <View className="flex-1" style={tab !== 'library' ? HIDDEN : undefined}><Library /></View>}
+          {seen.map((id) => <View key={id} className="flex-1" style={tab !== id ? HIDDEN : undefined}><PluginTab tabId={id} layout={layout} /></View>)}
         </View>
       ) : auth === 'connecting' ? (
         <View className="flex-1 items-center justify-center gap-3"><ActivityIndicator size="large" /><Text className="text-muted-foreground">{t('Verbinde über iroh …')}</Text></View>
