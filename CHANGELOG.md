@@ -5,6 +5,19 @@ All notable changes. The backend + web UI and the app share one repository; app 
 
 ## Unreleased – universal spike
 
+### Mails plugin
+- **Mails** tab (`server/plugins/mails/`): one card per mail thread in *New → Proposed → Revising → Draft
+  created → Sent → Done / Ignored*; per thread a summary of the whole thread, proposed actions and an editable
+  reply draft; create as draft, send (setting + confirmation + approval, only if the server can send),
+  feedback and propose again, open as chat (draft chat), the original messages. Recipients outside the
+  thread are flagged; pushes carry only the number of new threads.
+- Companion Hermes plugin **hermes-ui-mail** (`hermes-plugins/hermes-ui-mail/`, Python): RPC methods
+  `plugin.hermes-ui-mail.{servers,detect,list_threads,get_thread,analyze,create_draft,send}`; mailbox I/O only
+  via `ctx.call_mcp` (Hermes' `mcp_allowlist`), presets by tool names plus a custom mapping; analysis with
+  `ctx.llm.complete_structured`, no tools, mail as untrusted data. Tests with a fake ctx (`npm run test:companion`, CI job `companion`).
+- Without the companion, or with a server Hermes does not allow, the tab shows the setup steps.
+- Demo: `/demo?tab=plugin:mails` (fictional threads); `/demo?enable=example` for the example plugin.
+
 ### Plugins
 - **Plugin host** ([ADR 0015](docs/decisions/0015-plugin-host.md), [docs/plugins.md](docs/plugins.md)):
   bundled backend plugins add tabs next to Board and Inbox. Settings → Plugins: switch on with consent

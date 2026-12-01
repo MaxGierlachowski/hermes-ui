@@ -210,7 +210,7 @@ export async function connectLocal(baseUrl: string, token: string) {
 }
 
 /** Demo mode: the app with sample data and no backend, e.g. for a first look or an app review. */
-export async function startDemo(opts: { longThread?: number; board?: number; plugins?: boolean } = {}) {
+export async function startDemo(opts: { longThread?: number; board?: number; plugins?: boolean; enable?: string[] } = {}) {
   clearTimeout(retryTimer)
   stopEvents()
   clearCache()

@@ -1,0 +1,451 @@
+"""Mail connectors as adapters: which MCP tool does what, with which arguments, and where the results are.
+
+Two built-in presets are matched by tool names (a thread-based API and a message-based one, as most mail
+MCP servers look like one of them); anything else is a manual mapping (tool name, argument template,
+result paths) from the Hermes UI settings. Results are normalised to:
+
+    Thread  {id, subject, participants[], last_date, last_message_id, unread, labels[], snippet, message_count,
+             messages[{id, from, to, cc, date, text}]}
+
+Everything here is pure: no Hermes imports, no I/O (the caller passes ``call_mcp``).
+"""
+
+from __future__ import annotations
+
+import email.utils
+import html
+import json
+import re
+import time
+from datetime import datetime, timezone
+from typing import Any, Callable, Optional
+
+MAX_THREADS = 100
+MAX_MESSAGES = 30
+MAX_TEXT = 8000
+
+# The operations Hermes UI needs. ``send`` is optional: without it the Mails tab offers drafts only.
+OPERATIONS = ("list_threads", "get_thread", "create_draft", "send")
+
+PRESETS: dict[str, dict[str, Any]] = {
+    # search_threads / get_thread / create_draft (+ send_message): a thread-based API.
+    "threads": {
+        "kind": "threads",
+        "list_threads": {"tools": ["search_threads", "list_threads"], "args": {"query": "{query}", "max_results": "{limit}"},
+                         "items": ["threads", "results", "items", "data"]},
+        "get_thread": {"tools": ["get_thread", "read_thread"], "args": {"thread_id": "{thread_id}"},
+                       "messages": ["messages", "thread.messages", "items"]},
+        "create_draft": {"tools": ["create_draft"], "args": {"to": "{to_list}", "cc": "{cc_list}", "subject": "{subject}", "body": "{body}", "thread_id": "{thread_id}"}},
+        "send": {"tools": ["send_message", "send_email", "send"], "args": {"to": "{to_list}", "cc": "{cc_list}", "subject": "{subject}", "body": "{body}", "thread_id": "{thread_id}"}},
+    },
+    # list_messages / get_message / save_draft (+ send_message): a message-based API (IMAP-like);
+    # threads are formed from the messages' thread ids, else from their subjects.
+    "messages": {
+        "kind": "messages",
+        "list_threads": {"tools": ["list_messages", "search_messages", "list_emails", "search_emails"], "args": {"query": "{query}", "folder": "INBOX", "limit": "{limit}"},
+                         "items": ["messages", "emails", "results", "items", "data"]},
+        "get_thread": {"tools": ["get_message", "read_message", "get_email", "read_email"], "args": {"message_id": "{message_id}"},
+                       "messages": ["message", "email", ""]},
+        "create_draft": {"tools": ["save_draft", "create_draft"], "args": {"to": "{to}", "cc": "{cc}", "subject": "{subject}", "body": "{body}", "in_reply_to": "{reply_to_message_id}"}},
+        "send": {"tools": ["send_message", "send_email"], "args": {"to": "{to}", "cc": "{cc}", "subject": "{subject}", "body": "{body}", "in_reply_to": "{reply_to_message_id}"}},
+    },
+}
+
+
+class AdapterError(Exception):
+    """An expected failure the caller reports as ``{ok: false, error: {kind, message}}``."""
+
+    def __init__(self, kind: str, message: str):
+        super().__init__(message)
+        self.kind = kind
+
+
+# ---------- templates and paths ----------
+
+_PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
+
+
+def fill(template: Any, values: dict[str, Any]) -> Any:
+    """An argument template with ``{name}`` placeholders: a string that is exactly one placeholder takes the
+    value as it is (number, list); mixed strings interpolate. Keys whose value ends up empty are dropped."""
+    if isinstance(template, dict):
+        out = {}
+        for k, v in template.items():
+            filled = fill(v, values)
+            if filled is None or filled == "" or filled == []:
+                continue
+            out[k] = filled
+        return out
+    if isinstance(template, list):
+        return [x for x in (fill(v, values) for v in template) if x not in (None, "")]
+    if isinstance(template, str):
+        whole = _PLACEHOLDER.fullmatch(template)
+        if whole:
+            return values.get(whole.group(1))
+        return _PLACEHOLDER.sub(lambda m: "" if values.get(m.group(1)) is None else str(values.get(m.group(1))), template)
+    return template
+
+
+def at_path(data: Any, path: str) -> Any:
+    """``a.b.0.c`` in nested dicts and lists; ``""`` is the value itself. None when it is not there."""
+    if path == "":
+        return data
+    cur = data
+    for part in path.split("."):
+        if isinstance(cur, dict) and part in cur:
+            cur = cur[part]
+        elif isinstance(cur, list) and part.isdigit() and int(part) < len(cur):
+            cur = cur[int(part)]
+        else:
+            return None
+    return cur
+
+
+def payload(envelope: Any) -> Any:
+    """The useful part of a ``ctx.call_mcp`` envelope: structured content, else the result (JSON text parsed)."""
+    if not isinstance(envelope, dict):
+        return envelope
+    if envelope.get("ok") is False:
+        err = envelope.get("error")
+        raise AdapterError("mcp_error", err if isinstance(err, str) else json.dumps(err)[:300])
+    data = envelope.get("structuredContent")
+    if data is None:
+        data = envelope.get("result")
+    for _ in range(2):  # a JSON string, or MCP content blocks carrying one
+        if isinstance(data, str):
+            try:
+                data = json.loads(data)
+            except ValueError:
+                return data
+        if isinstance(data, dict) and isinstance(data.get("content"), list):
+            texts = [c.get("text", "") for c in data["content"] if isinstance(c, dict) and c.get("type") == "text"]
+            data = "\n".join(texts)
+            continue
+        if isinstance(data, list) and data and all(isinstance(c, dict) and c.get("type") == "text" for c in data):
+            data = "\n".join(c.get("text", "") for c in data)
+            continue
+        break
+    return data
+
+
+def first_list(data: Any, paths: list[str]) -> list:
+    """The list at the first path that has one; else the value itself if it is a list, else the first list of
+    objects among its values."""
+    for p in paths:
+        v = at_path(data, p)
+        if isinstance(v, list):
+            return v
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        for v in data.values():
+            if isinstance(v, list) and (not v or isinstance(v[0], dict)):
+                return v
+    return []
+
+
+# ---------- field normalisation ----------
+
+def _pick(obj: dict, names: list[str]) -> Any:
+    for n in names:
+        if "." in n:
+            v = at_path(obj, n)
+        else:
+            v = obj.get(n)
+        if v not in (None, "", []):
+            return v
+    headers = obj.get("headers")
+    if isinstance(headers, list):  # [{name, value}]
+        lower = {str(h.get("name", "")).lower(): h.get("value") for h in headers if isinstance(h, dict)}
+        for n in names:
+            if n.lower() in lower and lower[n.lower()]:
+                return lower[n.lower()]
+    if isinstance(headers, dict):
+        for n in names:
+            for k, v in headers.items():
+                if k.lower() == n.lower() and v:
+                    return v
+    return None
+
+
+def address(v: Any) -> str:
+    """One address or a list as "Name <a@b>, …"."""
+    if v is None:
+        return ""
+    if isinstance(v, list):
+        return ", ".join(a for a in (address(x) for x in v) if a)
+    if isinstance(v, dict):
+        mail = v.get("email") or v.get("address") or v.get("mail") or ""
+        name = v.get("name") or v.get("display_name") or ""
+        return f"{name} <{mail}>" if name and mail else (mail or name)
+    return str(v).strip()
+
+
+def emails_in(text: str) -> list[str]:
+    return [a.lower() for _, a in email.utils.getaddresses([text]) if "@" in a]
+
+
+def to_epoch(v: Any) -> Optional[float]:
+    """ISO 8601, RFC 2822, epoch seconds or milliseconds."""
+    if v in (None, ""):
+        return None
+    if isinstance(v, (int, float)) or (isinstance(v, str) and v.strip().isdigit()):
+        n = float(v)
+        return n / 1000 if n > 1e11 else n
+    s = str(v).strip()
+    try:
+        d = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp()
+    except ValueError:
+        pass
+    try:
+        return email.utils.parsedate_to_datetime(s).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+_TAGS = re.compile(r"<[^>]+>")
+_QUOTE_HEAD = re.compile(r"\n(On .{5,200}wrote:|Am .{5,200}schrieb .{0,80}:)\s*\n", re.S)
+
+
+def plain(text: Any, *, html_text: bool = False) -> str:
+    """Mail text as plain text: HTML tags dropped, entities decoded, quoted history after "On … wrote:" cut,
+    bounded."""
+    s = "" if text is None else str(text)
+    if html_text or re.search(r"<(p|div|br|html|body|table)\b", s, re.I):
+        s = re.sub(r"(?i)<br\s*/?>|</p>|</div>", "\n", s)
+        s = html.unescape(_TAGS.sub("", s))
+    s = s.replace("\r\n", "\n").replace("\r", "\n")
+    m = _QUOTE_HEAD.search(s)
+    if m and m.start() > 0:
+        s = s[: m.start()]
+    s = "\n".join(line for line in s.split("\n") if not line.startswith(">"))
+    s = re.sub(r"\n{3,}", "\n\n", s).strip()
+    return s[:MAX_TEXT]
+
+
+FIELDS = {
+    "id": ["id", "thread_id", "threadId", "conversation_id", "conversationId", "uid", "message_id", "messageId"],
+    "thread_id": ["thread_id", "threadId", "conversation_id", "conversationId"],
+    "subject": ["subject", "Subject", "title"],
+    "from": ["from", "From", "sender", "from_address", "author"],
+    "to": ["to", "To", "recipients", "to_addresses"],
+    "cc": ["cc", "Cc", "cc_addresses"],
+    "date": ["date", "Date", "internal_date", "internalDate", "timestamp", "received_at", "receivedAt", "sent_at", "last_message_date", "lastMessageDate", "updated_at"],
+    "unread": ["unread", "is_unread", "isUnread"],
+    "labels": ["labels", "label_ids", "labelIds", "folders", "flags"],
+    "snippet": ["snippet", "preview", "summary", "body_preview", "bodyPreview"],
+    "text": ["text", "body_text", "bodyText", "plain", "text_body", "body", "content", "snippet"],
+    "html": ["html", "body_html", "bodyHtml", "html_body"],
+    "message_count": ["message_count", "messageCount", "messages_count"],
+    "last_message_id": ["last_message_id", "lastMessageId", "history_id", "historyId"],
+}
+
+
+def _field(obj: dict, key: str, mapping: Optional[dict] = None) -> Any:
+    if mapping and key in mapping:
+        return at_path(obj, mapping[key])
+    return _pick(obj, FIELDS[key])
+
+
+def _unread(obj: dict, mapping: Optional[dict]) -> bool:
+    v = _field(obj, "unread", mapping)
+    if isinstance(v, bool):
+        return v
+    flags = obj.get("flags")
+    if isinstance(flags, list):  # IMAP: unread unless \\Seen
+        return not any(str(x).lower() == "\\seen" for x in flags)
+    labels = _field(obj, "labels", mapping)
+    if isinstance(labels, list):
+        flat = [str(x).upper() for x in labels]
+        if "UNREAD" in flat:
+            return True
+        if "\\SEEN" in flat:
+            return False
+    return False
+
+
+def norm_subject(s: str) -> str:
+    return re.sub(r"^\s*((re|aw|fwd?|wg)\s*:\s*)+", "", s or "", flags=re.I).strip()
+
+
+def message(obj: Any, mapping: Optional[dict] = None) -> dict:
+    """One message, normalised."""
+    if not isinstance(obj, dict):
+        return {"id": "", "from": "", "to": "", "cc": "", "date": None, "subject": "", "text": plain(obj)}
+    text = _field(obj, "text", mapping)
+    if isinstance(text, dict):  # {text, html} or {plain, html}
+        text = text.get("text") or text.get("plain") or text.get("html")
+    if not text:
+        h = _field(obj, "html", mapping)
+        text = plain(h, html_text=True) if h else ""
+    return {
+        "id": str(_field(obj, "id", mapping) or ""),
+        "thread_id": str(_field(obj, "thread_id", mapping) or ""),
+        "from": address(_field(obj, "from", mapping)),
+        "to": address(_field(obj, "to", mapping)),
+        "cc": address(_field(obj, "cc", mapping)),
+        "date": to_epoch(_field(obj, "date", mapping)),
+        "subject": str(_field(obj, "subject", mapping) or ""),
+        "text": plain(text),
+        "unread": _unread(obj, mapping),
+        "labels": [str(x) for x in (_field(obj, "labels", mapping) or []) if isinstance(x, (str, int))][:20],
+    }
+
+
+def participants(messages: list[dict]) -> list[str]:
+    """Everyone in the thread, once per address (the first label with a name wins)."""
+    by_mail: dict[str, str] = {}
+    for m in messages:
+        for part in (m.get("from", ""), m.get("to", ""), m.get("cc", "")):
+            for name, mail in email.utils.getaddresses([part]):
+                key = (mail or name).lower()
+                label = f"{name} <{mail}>" if name and mail else (mail or name)
+                if key and (key not in by_mail or (name and "<" not in by_mail[key])):
+                    by_mail[key] = label
+    return list(by_mail.values())[:30]
+
+
+def thread_summary(obj: dict, mapping: Optional[dict] = None) -> dict:
+    """A thread as a list returns it (no bodies needed)."""
+    inner = obj.get("messages") if isinstance(obj.get("messages"), list) else None
+    msgs = [message(m) for m in inner] if inner else []
+    last = msgs[-1] if msgs else message(obj, mapping)
+    tid = str(_field(obj, "id", mapping) or last.get("thread_id") or last.get("id") or "")
+    date = to_epoch(_field(obj, "date", mapping)) or max([m["date"] or 0 for m in msgs] or [0]) or None
+    subject = str(_field(obj, "subject", mapping) or (msgs[0]["subject"] if msgs else "") or "")
+    snippet = _field(obj, "snippet", mapping) or (last["text"][:200] if last.get("text") else "")
+    last_id = _field(obj, "last_message_id", mapping) or (msgs[-1]["id"] if msgs else None) or f"{tid}@{date or ''}"
+    return {
+        "id": tid,
+        "subject": subject or "(no subject)",
+        "from": last.get("from", ""),
+        "participants": participants(msgs or [last]),
+        "last_date": date,
+        "last_message_id": str(last_id),
+        "unread": _unread(obj, mapping) or any(m.get("unread") for m in msgs),
+        "labels": last.get("labels", []),
+        "snippet": plain(snippet)[:300],
+        "message_count": int(_field(obj, "message_count", mapping) or len(msgs) or 1),
+    }
+
+
+def group_messages(items: list[dict]) -> list[dict]:
+    """Message-based servers: messages → threads (thread id, else normalised subject), newest thread first."""
+    groups: dict[str, list[dict]] = {}
+    for m in items:
+        key = m.get("thread_id") or f"subj:{norm_subject(m.get('subject', '')).lower()}"
+        groups.setdefault(key, []).append(m)
+    out = []
+    for key, msgs in groups.items():
+        msgs.sort(key=lambda m: m.get("date") or 0)
+        last = msgs[-1]
+        out.append({
+            "id": key if not key.startswith("subj:") else f"{key[:60]}|{last['id']}"[:200],
+            "subject": norm_subject(msgs[0].get("subject", "")) or "(no subject)",
+            "from": last.get("from", ""),
+            "participants": participants(msgs),
+            "last_date": last.get("date"),
+            "last_message_id": last.get("id") or f"{key}@{last.get('date')}",
+            "unread": any(m.get("unread") for m in msgs),
+            "labels": last.get("labels", []),
+            "snippet": (last.get("text") or "")[:300],
+            "message_count": len(msgs),
+            "message_ids": [m["id"] for m in msgs if m.get("id")][-MAX_MESSAGES:],
+        })
+    out.sort(key=lambda t: t.get("last_date") or 0, reverse=True)
+    return out
+
+
+# ---------- resolving an adapter ----------
+
+def resolve(adapter: Optional[dict], tools: Optional[list[str]] = None) -> dict:
+    """The concrete spec for ``{preset, mapping}``: a preset by name, ``auto`` by the server's tool names,
+    ``custom`` from the mapping. Operation specs: ``{tool, args, items|messages, fields}``. Without known tool
+    names a preset takes its first tool per operation and has no ``send`` (sending is never guessed)."""
+    adapter = adapter or {}
+    preset = adapter.get("preset") or "auto"
+    if preset == "custom":
+        return custom(adapter.get("mapping"))
+    if preset == "auto":
+        if not tools:
+            raise AdapterError("unknown_tools", "cannot tell which tools the server has; pick a preset or a custom mapping")
+        preset = match(tools)
+        if not preset:
+            raise AdapterError("no_preset", f"no preset fits the server's tools ({', '.join(sorted(tools)[:12])}); use a custom mapping")
+    if preset not in PRESETS:
+        raise AdapterError("bad_adapter", f"unknown preset {preset}")
+    base = PRESETS[preset]
+    spec: dict[str, Any] = {"kind": base["kind"], "preset": preset}
+    for op in OPERATIONS:
+        o = base[op]
+        tool = next((t for t in o["tools"] if t in tools), None) if tools else (None if op == "send" else o["tools"][0])
+        if tool is None:
+            if op == "send":
+                continue
+            raise AdapterError("tool_missing", f"the server has no tool for {op} ({' / '.join(o['tools'])})")
+        spec[op] = {k: v for k, v in o.items() if k != "tools"} | {"tool": tool}
+    return spec
+
+
+def match(tools: list[str]) -> Optional[str]:
+    """The preset whose list, get and draft tools the server has."""
+    names = set(tools)
+    for name, p in PRESETS.items():
+        if all(any(t in names for t in p[op]["tools"]) for op in ("list_threads", "get_thread", "create_draft")):
+            return name
+    return None
+
+
+_TOOL_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
+
+
+def custom(mapping: Any) -> dict:
+    """A manual mapping: {kind: threads|messages, list_threads: {tool, args, items, fields}, get_thread: {tool,
+    args, messages, fields}, create_draft: {tool, args}, send?: {tool, args}}."""
+    if isinstance(mapping, str):
+        try:
+            mapping = json.loads(mapping or "{}")
+        except ValueError as exc:
+            raise AdapterError("bad_mapping", f"the mapping is not valid JSON: {exc}") from exc
+    if not isinstance(mapping, dict):
+        raise AdapterError("bad_mapping", "the mapping must be a JSON object")
+    kind = mapping.get("kind", "threads")
+    if kind not in ("threads", "messages"):
+        raise AdapterError("bad_mapping", "kind must be threads or messages")
+    spec: dict[str, Any] = {"kind": kind, "preset": "custom"}
+    for op in OPERATIONS:
+        o = mapping.get(op)
+        if o is None:
+            if op == "send":
+                continue
+            raise AdapterError("bad_mapping", f"the mapping has no {op}")
+        if not isinstance(o, dict) or not isinstance(o.get("tool"), str) or not _TOOL_RE.match(o["tool"]):
+            raise AdapterError("bad_mapping", f"{op}: tool must be a tool name")
+        args = o.get("args", {})
+        if not isinstance(args, dict):
+            raise AdapterError("bad_mapping", f"{op}: args must be an object")
+        entry: dict[str, Any] = {"tool": o["tool"], "args": args}
+        for key in ("items", "messages"):
+            if key in o:
+                entry[key] = [o[key]] if isinstance(o[key], str) else list(o[key])
+        if isinstance(o.get("fields"), dict):
+            entry["fields"] = {k: str(v) for k, v in o["fields"].items() if k in FIELDS}
+        spec[op] = entry
+    return spec
+
+
+def values(**kw: Any) -> dict[str, Any]:
+    """Placeholder values for the templates."""
+    out = dict(kw)
+    for key in ("to", "cc"):
+        raw = kw.get(key) or ""
+        out[f"{key}_list"] = [a.strip() for a in re.split(r"[,;]", raw) if a.strip()] if isinstance(raw, str) else list(raw)
+        out[key] = ", ".join(out[f"{key}_list"])
+    days = kw.get("days")
+    if days:
+        out["after_date"] = time.strftime("%Y/%m/%d", time.gmtime(time.time() - float(days) * 86400))
+    return out
+
+
+CallMcp = Callable[[str, str, dict, float], Any]
