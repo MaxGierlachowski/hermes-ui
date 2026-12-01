@@ -10,7 +10,12 @@ const FIXED = new Date('2026-12-01T10:00:00+01:00')
 /** The page size of the tab that is shown. */
 const expectSize = (page: Page, size: 'compact' | 'medium' | 'wide') => expect(page.locator('[data-hk-page]').filter({ visible: true })).toHaveAttribute('data-hk-page', size)
 /** The box of the shown element (waits until it is). */
-const rect = async (l: Locator) => { const shown = l.filter({ visible: true }).first(); await expect(shown).toBeVisible(); return (await shown.boundingBox())! }
+const rect = async (l: Locator) => {
+  const shown = l.filter({ visible: true }).first()
+  let r: Awaited<ReturnType<Locator['boundingBox']>> = null
+  await expect.poll(async () => (r = await shown.boundingBox())).not.toBeNull()
+  return r!
+}
 const box = (page: Page, testID: string) => rect(page.getByTestId(testID))
 
 async function open(page: Page, tab: string, thread = false) {
@@ -72,8 +77,8 @@ test('1024 with the chat pane: compact, one column; the board scrolls sideways i
   const card = await rect(page.getByText('Idee: Onboarding-Mail testen'))
   expect(card.width).toBeGreaterThanOrEqual(120)
   const split = await rect(page.getByLabel('Breite ändern'))
-  const done = await page.getByText('Tägliche Zusammenfassung').boundingBox()
-  expect(done!.x).toBeGreaterThan(split.x - 60)
+  const done = await rect(page.getByText('Tägliche Zusammenfassung'))
+  expect(done.x).toBeGreaterThan(split.x - 60)
 })
 
 test('phone: compact, the inbox in one column as before', async ({ browser }, info) => {

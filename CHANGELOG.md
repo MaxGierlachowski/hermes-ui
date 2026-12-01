@@ -6,9 +6,9 @@ All notable changes. The backend + web UI and the app share one repository; app 
 ## Unreleased – universal spike
 
 ### One responsive layout for every tab
-- Board, Inbox, Skills & MCPs and plugin tabs share one layout (`app/src/components/ui/page.tsx`): each tab
-  measures its own width (the chat pane next to it takes some) and is *compact* < 720, *medium* 720–1199 or
-  *wide* ≥ 1200 px; same outer padding (12 / 16 px), the same bordered toolbar and centred empty states.
+- Board, Inbox, Skills & MCPs and plugin tabs share one layout (`app/src/components/ui/page.tsx`): they lay
+  out for the width the tab area has (the chat pane next to it takes some), *compact* < 720, *medium*
+  720–1199 or *wide* ≥ 1200 px; same outer padding (12 / 16 px), the same bordered toolbar and centred empty states.
 - **Inbox fills the space like the other tabs** (no more 760 px strip): from medium on "Needs you" and the
   history sit side by side as two panes; compact (phones, a narrow window) stays one column. Text lines in
   history rows keep a readable measure (680 px).

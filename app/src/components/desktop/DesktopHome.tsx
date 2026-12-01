@@ -14,7 +14,7 @@ import { Icon } from '@/components/ui/icon'
 import { Kbd } from '@/components/ui/kbd'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
-import { TabPage } from '@/components/ui/page'
+import { TabArea, TabPage } from '@/components/ui/page'
 import { DIALOG, DialogHeader, OVERLAY } from '@/components/ui/dialog'
 import { Inbox } from '@/components/Inbox'
 import { Library, focusLibrarySearch } from '@/components/library/Library'
@@ -235,14 +235,14 @@ export function DesktopHome() {
       {/* Settings take the area under the header; board, inbox and the open chat stay mounted behind them. */}
       {settings && <SettingsShell nav={settings} />}
       <View className="flex-1 flex-row" style={settings ? HIDDEN : undefined}>
-        <View className="min-w-0 flex-1">
+        <TabArea>
           {/* The inbox stays mounted after its first visit: switching back is instant and keeps its scroll position.
-              Every tab is a TabPage: it lays itself out for the width it has (the chat pane takes some). */}
+              Every tab lays itself out for the width the tab area has (the chat pane takes some). */}
           <TabPage hidden={tab !== 'board'}><BoardColumns lists={lists} visible={4} selection={sel} openId={openId} /></TabPage>
           {inboxSeen && <TabPage hidden={tab !== 'inbox'}><Inbox /></TabPage>}
           {librarySeen && <TabPage hidden={tab !== 'library'}><Library /></TabPage>}
           {seen.map((id) => <TabPage key={id} hidden={tab !== id}><PluginTab tabId={id} layout="desktop" /></TabPage>)}
-        </View>
+        </TabArea>
         {(openId || pluginPane) && (
           <>
             <SplitHandle onResize={(dx) => setSplit((w) => Math.max(380, Math.min(w, width - 520)) - dx)} onEnd={() => setSplit((w) => { AsyncStorage.setItem(SPLIT_KEY, String(Math.round(w))); return w })} />

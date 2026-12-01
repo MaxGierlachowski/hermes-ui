@@ -1,6 +1,6 @@
-// One layout for every tab (Board, Inbox, Skills & MCPs, plugin tabs): the tab's container measures its own
-// width (the chat pane next to it takes space, so the window's width says little) and tells the tab which
-// size it has. Same outer padding, toolbar and breakpoints everywhere; docs/design.md "Layout".
+// One layout for every tab (Board, Inbox, Skills & MCPs, plugin tabs): the area the tabs share measures its
+// own width (the chat pane next to it takes space, so the window's width says little) and tells each tab
+// which size it has. Same outer padding, toolbar and breakpoints everywhere; docs/design.md "Layout".
 import { createContext, useContext, useState, type ReactNode } from 'react'
 import { View, useWindowDimensions, type ViewStyle } from 'react-native'
 import { cn } from '@/lib/utils'
@@ -37,7 +37,7 @@ export function boardColumnWidth({ width, pad }: Page, n: number, perScreen?: nu
 
 const PageContext = createContext<Page | null>(null)
 
-/** The page the tab is on; outside a TabPage, from the window (a tab rendered alone). */
+/** The page the tab is on; outside a TabArea, from the window (a tab rendered alone). */
 export function usePage(): Page {
   const page = useContext(PageContext)
   const { width } = useWindowDimensions()
@@ -45,25 +45,29 @@ export function usePage(): Page {
 }
 
 /**
- * A tab's container: fills the space next to the header and the chat pane, measures it (onLayout) and passes
- * the size down. `hidden`: the tab stays mounted but is not shown (its last size is kept).
+ * The area the tabs share (next to the chat pane, under the header): measures itself (onLayout) and gives
+ * every tab in it that width. Measured once for all tabs, so a hidden tab already has the right size when
+ * it is shown (it does not lay out for a stale width first).
  */
-export function TabPage({ children, hidden, testID }: { children: ReactNode; hidden?: boolean; testID?: string }) {
+export function TabArea({ children }: { children: ReactNode }) {
   const { width: win } = useWindowDimensions()
   const [width, setWidth] = useState(0)
-  const page = pageFor(width || win)
   return (
-    <PageContext.Provider value={page}>
-      <View
-        className="min-w-0 flex-1"
-        style={hidden ? HIDDEN : undefined}
-        onLayout={(e) => { const w = Math.round(e.nativeEvent.layout.width); if (w > 0) setWidth(w) }}
-        testID={testID}
-        {...({ dataSet: { hkPage: page.size } } as object)}
-      >
+    <PageContext.Provider value={pageFor(width || win)}>
+      <View className="min-w-0 flex-1" onLayout={(e) => { const w = Math.round(e.nativeEvent.layout.width); if (w > 0) setWidth(w) }}>
         {children}
       </View>
     </PageContext.Provider>
+  )
+}
+
+/** One tab in a TabArea. `hidden`: it stays mounted but is not shown. */
+export function TabPage({ children, hidden, testID }: { children: ReactNode; hidden?: boolean; testID?: string }) {
+  const { size } = usePage()
+  return (
+    <View className="min-w-0 flex-1" style={hidden ? HIDDEN : undefined} testID={testID} {...({ dataSet: { hkPage: size } } as object)}>
+      {children}
+    </View>
   )
 }
 const HIDDEN: ViewStyle = { display: 'none' }

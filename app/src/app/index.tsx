@@ -9,7 +9,7 @@ import { COLUMNS, type Session } from '@shared/types'
 import { Text } from '@/components/ui/text'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
-import { TabPage } from '@/components/ui/page'
+import { TabArea, TabPage } from '@/components/ui/page'
 import { SessionCard } from '@/components/SessionCard'
 import { LoadMoreFooter, onColumnScroll } from '@/components/LoadMore'
 import { ColumnTabs } from '@/components/board/ColumnTabs'
@@ -216,12 +216,12 @@ export default function Home() {
       {content ? (
         // Board and inbox stay mounted: switching is instant and keeps each one's scroll position. The library
         // mounts on its first visit (it loads its own data then).
-        <View className="flex-1">
+        <TabArea>
           <TabPage hidden={tab !== 'board'}>{layout === 'tablet' ? <TwoColumnBoard /> : <Board />}</TabPage>
           <TabPage hidden={tab !== 'inbox'}><Inbox /></TabPage>
           {librarySeen && <TabPage hidden={tab !== 'library'}><Library /></TabPage>}
           {seen.map((id) => <TabPage key={id} hidden={tab !== id}><PluginTab tabId={id} layout={layout} /></TabPage>)}
-        </View>
+        </TabArea>
       ) : auth === 'connecting' ? (
         <View className="flex-1 items-center justify-center gap-3"><ActivityIndicator size="large" /><Text className="text-muted-foreground">{t('Verbinde über iroh …')}</Text></View>
       ) : <Offline />}

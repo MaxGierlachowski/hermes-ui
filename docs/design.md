@@ -109,9 +109,10 @@ with a light and a dark theme.
 ## Layout
 
 Every tab (Board, Inbox, Skills & MCPs, plugin tabs) uses one layout system,
-`app/src/components/ui/page.tsx`. The tab's container (`TabPage`) measures **its own width** with
-`onLayout`, not the window's: the chat pane next to a tab takes space, and a tab must look right at
-whatever is left. No tab has a fixed maximum width; tabs fill the space they get.
+`app/src/components/ui/page.tsx`. The area the tabs share (`TabArea`) measures **its own width** with
+`onLayout`, not the window's: the chat pane next to it takes space, and a tab must look right at whatever
+is left. It is measured once for all tabs (`TabPage` is one tab in it), so a hidden tab already has the
+right size when it is shown. No tab has a fixed maximum width; tabs fill the space they get.
 
 | Token | Value | What it does |
 |---|---|---|
@@ -165,7 +166,7 @@ on the same primitives:
 | `badge` | a pill (`default`) or the board's chip (`size="sm"`: 6 px radius, 11 px), tones `muted info success warning danger` | plugin card badges, target chips, copy states |
 | `status.tsx` → `StatusDot` | the 8 / 10 px status dot, pulsing while running; a column or a tone | board, thread header, Skills & MCPs items |
 | `notice` | a tinted box with icon, title and indented body | plugin notices, out-of-sync notice, connection test, skill problems |
-| `page` → `TabPage`, `usePage`, `TabBar` | the tab's container (measures its width: compact, medium, wide), the page tokens and the toolbar ([Layout](#layout)) | every tab |
+| `page` → `TabArea`, `TabPage`, `usePage`, `TabBar` | the area the tabs share (measures its width: compact, medium, wide), one tab in it, the page tokens and the toolbar ([Layout](#layout)) | every tab |
 | `empty` → `EmptyBox` | the dashed empty state of a section | board columns, inbox |
 | `empty` → `EmptyState` | a whole tab with nothing to show: the dashed box, centred, at most 480 px | Skills & MCPs, plugin tabs |
 | `section-label` | the uppercase 12 px heading | settings, plugin details, Skills & MCPs details, sheets |
