@@ -18,7 +18,14 @@ export const THEME = {
     "destructive": "#e7000b",
     "border": "#e4e4e7",
     "input": "#e4e4e7",
-    "ring": "#615fff"
+    "ring": "#615fff",
+    "success": "#10b981",
+    "success-foreground": "#047857",
+    "warning": "#f59e0b",
+    "warning-foreground": "#b45309",
+    "info": "#6366f1",
+    "info-foreground": "#4338ca",
+    "neutral": "#a1a1aa"
   },
   dark: {
     "background": "#09090b",
@@ -38,7 +45,14 @@ export const THEME = {
     "destructive": "#ff6467",
     "border": "#27272a",
     "input": "#27272a",
-    "ring": "#615fff"
+    "ring": "#615fff",
+    "success": "#10b981",
+    "success-foreground": "#6ee7b7",
+    "warning": "#f59e0b",
+    "warning-foreground": "#fcd34d",
+    "info": "#6366f1",
+    "info-foreground": "#a5b4fc",
+    "neutral": "#71717a"
   },
 } as const
 export type ThemeName = keyof typeof THEME

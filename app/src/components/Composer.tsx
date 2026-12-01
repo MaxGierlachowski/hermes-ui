@@ -179,7 +179,7 @@ export function Composer({ onSend, running, onStop, initial, placeholder, autoFo
   const recording = rec.recording ? (
     <View className={cn('flex-row items-center gap-3 rounded-xl border border-destructive/40 bg-destructive/5 px-3', isWebDesktop ? 'min-h-10' : 'min-h-12 rounded-2xl px-4')}>
       <View className="h-2.5 w-2.5 rounded-full bg-destructive" />
-      <Text className={cn('flex-1', isWebDesktop ? 'text-sm' : 'text-[15px]')}>{t('Aufnahme läuft …')} {mmss(secs)}</Text>
+      <Text className={cn('flex-1', isWebDesktop ? 'text-sm' : 'text-touch')}>{t('Aufnahme läuft …')} {mmss(secs)}</Text>
       <Pressable onPress={() => rec.cancel().catch((e) => toast(errText(e), 'error'))} className="h-10 justify-center px-2"><Text className="text-sm text-muted-foreground">{t('Verwerfen')}</Text></Pressable>
     </View>
   ) : null
@@ -213,7 +213,7 @@ export function Composer({ onSend, running, onStop, initial, placeholder, autoFo
             {actions}
           </View>
         </View>
-        <Text className="px-1 text-[11px] text-muted-foreground">{t('↵ senden · ⇧↵ neue Zeile · Bilder per Einfügen oder Drag & Drop')}</Text>
+        <Text className="px-1 text-meta text-muted-foreground">{t('↵ senden · ⇧↵ neue Zeile · Bilder per Einfügen oder Drag & Drop')}</Text>
       </View>
     )
   }
@@ -240,7 +240,7 @@ export function Composer({ onSend, running, onStop, initial, placeholder, autoFo
             multiline
             {...WEB_ROWS}
             autoFocus={autoFocus}
-            className="max-h-40 min-h-12 flex-1 py-3 text-[15px] text-foreground web:font-sans"
+            className="max-h-40 min-h-12 flex-1 py-3 text-touch text-foreground web:font-sans"
             textAlignVertical="center"
           />
           {!canSend && camera_}

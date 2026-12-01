@@ -52,7 +52,7 @@ export function SummaryPill({ state, onPress }: { state: ReturnType<typeof summa
         {...({ dataSet: { tip: t('Zusammenfassung, Stand und offene Tasks'), testid: 'summary-pill' } } as object)}
       >
         {state === 'sending' ? <ActivityIndicator size="small" /> : <Icon as={state === 'sent' ? Check : ListChecks} size={14} tone={state === 'sent' ? 'primary' : 'muted-foreground'} />}
-        <Text className="text-[13px] font-medium">
+        <Text className="text-dense font-medium">
           {state === 'sending' ? t('Zusammenfassung wird angefordert …') : state === 'sent' ? t('Zusammenfassung angefordert') : t('Summary')}
         </Text>
       </Pressable>

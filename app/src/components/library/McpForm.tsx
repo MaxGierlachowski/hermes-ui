@@ -2,7 +2,7 @@
 // adding, a pasted config in Claude's `mcpServers` format (what most READMEs show; Hermes YAML and
 // Codex TOML work too). Secret values are write-only: stored ones show as "set" and stay unless replaced.
 import { useState } from 'react'
-import { ActivityIndicator, Pressable, View } from 'react-native'
+import { Pressable, View } from 'react-native'
 import { Plus, X } from 'lucide-react-native'
 import type { McpInput, McpTransport, McpView } from '@shared/library'
 import { MASK } from '@shared/library'
@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { Input } from '@/components/ui/input'
 import { Segmented } from '@/components/ui/segmented'
+import { Spinner } from '@/components/ui/spinner'
 import { addMcp, errorText, rowOf, saveMcp, useLibrary } from '@/lib/library'
 import { NO_TARGETS } from '@/lib/library'
 import { cn } from '@/lib/utils'
@@ -99,8 +100,8 @@ export function McpForm({ name: editName, target: editTarget, onClose }: { name?
       footer={
         <>
           {!!error && <Text className="mr-auto flex-1 text-xs text-destructive" numberOfLines={3} testID="mcp-error">{error}</Text>}
-          <Button variant="ghost" onPress={onClose}><Text>{t('Abbrechen')}</Text></Button>
-          <Button disabled={!can} onPress={save} testID="mcp-save">{busy && <ActivityIndicator size="small" color="#fff" />}<Text>{editing ? t('Speichern') : t('Hinzufügen')}</Text></Button>
+          <Button variant="outline" onPress={onClose}><Text>{t('Abbrechen')}</Text></Button>
+          <Button disabled={!can} onPress={save} testID="mcp-save">{busy && <Spinner tone="primary-foreground" />}<Text>{editing ? t('Speichern') : t('Hinzufügen')}</Text></Button>
         </>
       }
     >

@@ -12,8 +12,9 @@ import { groupKey, historyEntries, isAutomation, isFailure, isRequest, matchesKi
 import { Button, BUTTON_ICON } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Text } from '@/components/ui/text'
-import { Icon } from '@/components/ui/icon'
+import { Icon, type IconTone } from '@/components/ui/icon'
 import { Segmented } from '@/components/ui/segmented'
+import { EmptyBox } from '@/components/ui/empty'
 import { Markdown } from './Markdown'
 import { PendingPrompt } from './PendingPrompt'
 import { focusInboxItem, kindLabel, loadInbox, markRead, respondPaseo, setTab, sourceLabel, useStore } from '@/lib/store'
@@ -33,7 +34,7 @@ function OpenHeader({ source, title, sub, at, sessionId }: { source: 'hermes' | 
       </View>
       <View className="min-w-0 flex-1">
         <Text className={cn('font-medium', D ? 'text-xs' : 'text-sm')} numberOfLines={1}>{title}</Text>
-        {!!sub && <Text className={cn('text-muted-foreground', D ? 'text-xs' : 'text-[13px]')} numberOfLines={1}>{sub}</Text>}
+        {!!sub && <Text className={cn('text-muted-foreground', D ? 'text-xs' : 'text-dense')} numberOfLines={1}>{sub}</Text>}
       </View>
       <Text className="text-xs tabular-nums text-muted-foreground">{relTime(at)}</Text>
       {sessionId && (
@@ -57,16 +58,16 @@ function PaseoPermission({ item }: { item: Extract<OpenItem, { source: 'paseo' }
     if (!ok) setBusy(false)
   }
   return (
-    <View className="gap-2 rounded-lg border border-amber-500/40 border-l-[3px] border-l-amber-500 bg-amber-500/5 p-3">
+    <View className="gap-2 rounded-lg border border-warning/40 border-l-[3px] border-l-warning bg-warning/5 p-3">
       <View className="flex-row items-center gap-1.5">
-        <Icon as={ShieldAlert} size={14} color="#d97706" />
-        <Text className="flex-1 text-xs font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300" numberOfLines={1}>{t('Paseo-Freigabe')}</Text>
-        {!!p.name && <Text className="font-mono text-xs text-amber-700 dark:text-amber-300">{p.name}</Text>}
+        <Icon as={ShieldAlert} size={14} tone="warning-foreground" />
+        <Text className="flex-1 text-xs font-semibold uppercase tracking-wide text-warning-foreground" numberOfLines={1}>{t('Paseo-Freigabe')}</Text>
+        {!!p.name && <Text className="font-mono text-xs text-warning-foreground">{p.name}</Text>}
       </View>
-      {!!p.title && <Text className={cn('font-medium', D ? 'text-sm' : 'text-[15px]')}>{p.title}</Text>}
-      {!!p.description && <Text className={cn('text-foreground/90', D ? 'text-sm' : 'text-[15px]')}>{p.description}</Text>}
+      {!!p.title && <Text className={cn('font-medium', D ? 'text-sm' : 'text-touch')}>{p.title}</Text>}
+      {!!p.description && <Text className={cn('text-foreground/90', D ? 'text-sm' : 'text-touch')}>{p.description}</Text>}
       {!!p.command && <Text selectable className="rounded-md border border-border bg-background/80 p-2 font-mono text-xs">{p.command}</Text>}
-      {!!item.agent.cwd && <Text className="font-mono text-[11px] text-muted-foreground" numberOfLines={1}>{item.agent.cwd}</Text>}
+      {!!item.agent.cwd && <Text className="font-mono text-meta text-muted-foreground" numberOfLines={1}>{item.agent.cwd}</Text>}
       {!item.canRespond ? (
         <Text className="text-xs text-muted-foreground">{t('Antworten nur in Paseo möglich')}</Text>
       ) : denying ? (
@@ -114,15 +115,15 @@ function OpenCard({ item }: { item: OpenItem }) {
   )
 }
 
-const ICON: Record<string, { icon: LucideIcon; color: string }> = {
-  approval: { icon: ShieldAlert, color: '#d97706' },
-  permission: { icon: ShieldAlert, color: '#d97706' },
-  clarify: { icon: CircleHelp, color: '#d97706' },
-  done: { icon: CircleCheck, color: '#059669' },
-  'paseo-done': { icon: CircleCheck, color: '#059669' },
-  error: { icon: CircleX, color: '#dc2626' },
-  'paseo-error': { icon: CircleX, color: '#dc2626' },
-  'paseo-limit': { icon: TriangleAlert, color: '#dc2626' },
+const ICON: Record<string, { icon: LucideIcon; tone: IconTone }> = {
+  approval: { icon: ShieldAlert, tone: 'warning-foreground' },
+  permission: { icon: ShieldAlert, tone: 'warning-foreground' },
+  clarify: { icon: CircleHelp, tone: 'warning-foreground' },
+  done: { icon: CircleCheck, tone: 'success-foreground' },
+  'paseo-done': { icon: CircleCheck, tone: 'success-foreground' },
+  error: { icon: CircleX, tone: 'destructive' },
+  'paseo-error': { icon: CircleX, tone: 'destructive' },
+  'paseo-limit': { icon: TriangleAlert, tone: 'destructive' },
 }
 const CHOICE: Record<string, string> = { once: 'einmal', session: 'für die Session', always: 'immer', deny: 'abgelehnt' }
 function resolutionText(it: InboxItem) {
@@ -152,7 +153,7 @@ function dayLabel(ts: number) {
 }
 
 const HistoryRow = memo(function HistoryRow({ item, first, last, flash }: { item: InboxItem; first: boolean; last: boolean; flash: boolean }) {
-  const { icon, color } = ICON[item.kind] || ICON.done
+  const { icon, tone } = ICON[item.kind] || ICON.done
   const res = resolutionText(item)
   const title = item.source === 'paseo' ? item.agentTitle || item.title : item.title
   return (
@@ -160,20 +161,20 @@ const HistoryRow = memo(function HistoryRow({ item, first, last, flash }: { item
       onPress={() => { if (!item.read) markRead([item.id]); if (item.sessionId) showThread(item.sessionId) }}
       className={cn('flex-row items-start gap-3 bg-card px-3 active:bg-muted/60 web:hover:bg-muted/50', CARD_ROW, D ? 'py-2.5' : 'min-h-14 py-3', cardEdges(first, last), flash && 'bg-primary/5')}
     >
-      <Icon as={icon} size={16} color={color} style={{ marginTop: 2 }} />
+      <Icon as={icon} size={16} tone={tone} style={{ marginTop: 2 }} />
       <View className="min-w-0 flex-1">
         <View className="flex-row items-center gap-2">
-          <Text className={cn('shrink', D ? 'text-sm' : 'text-[15px]', item.read ? 'text-foreground/80' : 'font-medium')} numberOfLines={1}>{title || '—'}</Text>
-          <Text className="text-[11px] text-muted-foreground">{sourceLabel(item.source)}</Text>
-          <Text className="ml-auto text-[11px] tabular-nums text-muted-foreground">{TIME.format(item.at * 1000)}</Text>
+          <Text className={cn('shrink', D ? 'text-sm' : 'text-touch', item.read ? 'text-foreground/80' : 'font-medium')} numberOfLines={1}>{title || '—'}</Text>
+          <Text className="text-meta text-muted-foreground">{sourceLabel(item.source)}</Text>
+          <Text className="ml-auto text-meta tabular-nums text-muted-foreground">{TIME.format(item.at * 1000)}</Text>
           <View className={cn('h-1.5 w-1.5 rounded-full', item.read ? 'bg-transparent' : 'bg-primary')} />
         </View>
-        <Text className={cn('mt-0.5 text-muted-foreground', D ? 'text-xs' : 'text-[13px]')} numberOfLines={1}>
+        <Text className={cn('mt-0.5 text-muted-foreground', D ? 'text-xs' : 'text-dense')} numberOfLines={1}>
           <Text className="text-foreground/70">{kindLabel(item.kind)}</Text>
           {item.source === 'paseo' && item.title && item.agentTitle && item.title !== item.agentTitle ? ` · ${t('aus „{chat}“', { chat: item.title })}` : ''}
           {res ? ` · ${res}` : ''}
         </Text>
-        {!!item.text && <Text className={cn('mt-0.5 text-muted-foreground/90', D ? 'text-xs' : 'text-[13px]')} numberOfLines={2}>{item.text}</Text>}
+        {!!item.text && <Text className={cn('mt-0.5 text-muted-foreground/90', D ? 'text-xs' : 'text-dense')} numberOfLines={2}>{item.text}</Text>}
       </View>
     </Pressable>
   )
@@ -185,10 +186,10 @@ const HistoryRow = memo(function HistoryRow({ item, first, last, flash }: { item
 const SOURCE_ICON: Partial<Record<InboxSource, LucideIcon>> = { cron: Clock, webhook: Webhook, notify: SquareTerminal, plugin: Puzzle }
 type Status = 'ok' | 'warn' | 'error'
 const statusOf = (it: InboxItem): Status => (isFailure(it) ? 'error' : it.level === 'warn' ? 'warn' : 'ok')
-const STATUS: Record<Status, { icon: LucideIcon; color: string; text: string; label: string }> = {
-  ok: { icon: CircleCheck, color: '#059669', text: 'text-emerald-600 dark:text-emerald-400', label: 'OK' },
-  warn: { icon: TriangleAlert, color: '#d97706', text: 'text-amber-600 dark:text-amber-400', label: 'Warnung' },
-  error: { icon: CircleX, color: '#dc2626', text: 'text-red-600 dark:text-red-400', label: 'Fehler' },
+const STATUS: Record<Status, { icon: LucideIcon; tone: IconTone; text: string; label: string }> = {
+  ok: { icon: CircleCheck, tone: 'success-foreground', text: 'text-success-foreground', label: 'OK' },
+  warn: { icon: TriangleAlert, tone: 'warning-foreground', text: 'text-warning-foreground', label: 'Warnung' },
+  error: { icon: CircleX, tone: 'destructive', text: 'text-destructive', label: 'Fehler' },
 }
 /** Entries shown in an expanded group before "show older". */
 const GROUP_PAGE = 10
@@ -216,12 +217,12 @@ const GroupRow = memo(function GroupRow({ group, open, first, last, onToggle }: 
       accessibilityRole="button" accessibilityState={{ expanded: open }} testID="automation-group"
       className={cn('flex-row items-start gap-3 bg-card px-3 active:bg-muted/60 web:hover:bg-muted/50', CARD_ROW, D ? 'py-2.5' : 'min-h-14 py-3', cardEdges(first, last && !open))}
     >
-      <Icon as={SOURCE_ICON[group.source] || SquareTerminal} size={16} color={failed ? st.color : undefined} tone="muted-foreground" style={{ marginTop: 2, flexShrink: 0 }} />
+      <Icon as={SOURCE_ICON[group.source] || SquareTerminal} size={16} tone={failed ? st.tone : 'muted-foreground'} style={{ marginTop: 2, flexShrink: 0 }} />
       <View className="min-w-0 flex-1">
         <View className="flex-row items-center gap-2">
-          <Text className={cn('shrink', D ? 'text-sm' : 'text-[15px]', group.unread ? 'font-medium' : 'text-foreground/80')} numberOfLines={1}>{group.name}</Text>
-          <Text className="text-[11px] text-muted-foreground">{sourceLabel(group.source)}</Text>
-          <Text className="ml-auto text-[11px] tabular-nums text-muted-foreground">{TIME.format(group.at * 1000)}</Text>
+          <Text className={cn('shrink', D ? 'text-sm' : 'text-touch', group.unread ? 'font-medium' : 'text-foreground/80')} numberOfLines={1}>{group.name}</Text>
+          <Text className="text-meta text-muted-foreground">{sourceLabel(group.source)}</Text>
+          <Text className="ml-auto text-meta tabular-nums text-muted-foreground">{TIME.format(group.at * 1000)}</Text>
           {group.unread > 0
             ? <View className="h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1" accessibilityLabel={t('{n} ungelesen', { n: group.unread })}>
                 <Text className="text-[10.5px] font-medium leading-4 tabular-nums text-primary-foreground">{group.unread}</Text>
@@ -229,10 +230,10 @@ const GroupRow = memo(function GroupRow({ group, open, first, last, onToggle }: 
             : <View className="w-1.5" />}
         </View>
         <View className="mt-0.5 flex-row items-center gap-1">
-          <Icon as={st.icon} size={12} color={st.color} style={NO_SHRINK} />
-          <Text className={cn(D ? 'text-xs' : 'text-[13px]', failed ? st.text : 'text-foreground/70')}>{t(st.label)}</Text>
-          {!!newest.title && <Text className={cn('min-w-0 shrink text-muted-foreground', D ? 'text-xs' : 'text-[13px]')} numberOfLines={1}>· {newest.title}</Text>}
-          {group.items.length > 1 && <Text className={cn('ml-auto shrink-0 pl-2 tabular-nums text-muted-foreground', D ? 'text-xs' : 'text-[13px]')} numberOfLines={1}>{t('{n} Einträge', { n: group.items.length })}</Text>}
+          <Icon as={st.icon} size={12} tone={st.tone} style={NO_SHRINK} />
+          <Text className={cn(D ? 'text-xs' : 'text-dense', failed ? st.text : 'text-foreground/70')}>{t(st.label)}</Text>
+          {!!newest.title && <Text className={cn('min-w-0 shrink text-muted-foreground', D ? 'text-xs' : 'text-dense')} numberOfLines={1}>· {newest.title}</Text>}
+          {group.items.length > 1 && <Text className={cn('ml-auto shrink-0 pl-2 tabular-nums text-muted-foreground', D ? 'text-xs' : 'text-dense')} numberOfLines={1}>{t('{n} Einträge', { n: group.items.length })}</Text>}
         </View>
       </View>
       <Icon as={ChevronRight} size={16} tone="muted-foreground" style={{ marginTop: 2, transform: [{ rotate: open ? '90deg' : '0deg' }] }} />
@@ -250,20 +251,20 @@ const EntryRow = memo(function EntryRow({ item, open, last, flash, onToggle }: {
           onPress={() => onToggle(item)} accessibilityRole="button" accessibilityState={{ expanded: open }} testID="automation-entry"
           className={cn('flex-row items-start gap-2.5 pr-3 web:transition-colors web:hover:bg-muted/50 active:bg-muted/60', D ? 'py-2 pl-10' : 'min-h-12 py-2.5 pl-8')}
         >
-          <Icon as={st.icon} size={14} color={st.color} style={{ marginTop: D ? 2 : 3, flexShrink: 0 }} />
+          <Icon as={st.icon} size={14} tone={st.tone} style={{ marginTop: D ? 2 : 3, flexShrink: 0 }} />
           <View className="min-w-0 flex-1">
             <View className="flex-row items-center gap-2">
-              <Text className={cn('shrink', D ? 'text-[13px]' : 'text-sm', item.read ? 'text-foreground/80' : 'font-medium')} numberOfLines={open ? 3 : 1}>{item.title || '—'}</Text>
+              <Text className={cn('shrink', D ? 'text-dense' : 'text-sm', item.read ? 'text-foreground/80' : 'font-medium')} numberOfLines={open ? 3 : 1}>{item.title || '—'}</Text>
               {repeat > 1 && (
                 <View className="rounded border border-border/60 bg-muted px-1" accessibilityLabel={t('{n}× derselbe Fehler', { n: repeat })}>
-                  <Text className="text-[11px] tabular-nums text-muted-foreground">×{repeat}</Text>
+                  <Text className="text-meta tabular-nums text-muted-foreground">×{repeat}</Text>
                 </View>
               )}
-              <Text className="ml-auto text-[11px] tabular-nums text-muted-foreground">{stamp(item.at)}</Text>
+              <Text className="ml-auto text-meta tabular-nums text-muted-foreground">{stamp(item.at)}</Text>
               <View className={cn('h-1.5 w-1.5 rounded-full', item.read ? 'bg-transparent' : 'bg-primary')} />
             </View>
             {!open && (
-              <Text className={cn('mt-0.5 text-muted-foreground/90', D ? 'text-xs' : 'text-[13px]')} numberOfLines={1}>
+              <Text className={cn('mt-0.5 text-muted-foreground/90', D ? 'text-xs' : 'text-dense')} numberOfLines={1}>
                 <Text className={statusOf(item) === 'ok' ? 'text-foreground/70' : st.text}>{t(st.label)}</Text>
                 {repeat > 1 ? ` · ${t('{n}× derselbe Fehler', { n: repeat })}` : ''}
                 {` · ${relTime(item.at)}`}
@@ -327,8 +328,8 @@ function SectionTitle({ label, count, dot }: { label: string; count?: string | n
   return (
     <View className="mb-2 flex-row items-center gap-2">
       {!!dot && <View className={cn('h-2 w-2 rounded-full', dot)} />}
-      <Text className={cn('font-medium text-foreground/90', D ? 'text-[12.5px]' : 'text-sm')}>{label}</Text>
-      {count !== undefined && <Text className={cn('font-medium tabular-nums text-muted-foreground', D ? 'text-[12.5px]' : 'text-sm')}>{count}</Text>}
+      <Text className={cn('font-medium text-foreground/90', D ? 'text-label' : 'text-sm')}>{label}</Text>
+      {count !== undefined && <Text className={cn('font-medium tabular-nums text-muted-foreground', D ? 'text-label' : 'text-sm')}>{count}</Text>}
     </View>
   )
 }
@@ -466,11 +467,11 @@ export function Inbox() {
       ListHeaderComponent={
         <View className="gap-6 pb-1">
           <View>
-            <SectionTitle label={t('Braucht dich')} count={open.length} dot={open.length ? 'bg-amber-500' : 'bg-zinc-400 dark:bg-zinc-500'} />
+            <SectionTitle label={t('Braucht dich')} count={open.length} dot={open.length ? 'bg-warning' : 'bg-neutral'} />
             {open.length ? (
               <View className="gap-3">{open.map((o) => <OpenCard key={o.key} item={o} />)}</View>
             ) : (
-              <View className="rounded-lg border border-dashed border-border px-3 py-6"><Text className="text-center text-xs text-muted-foreground">{t('Nichts offen – keine Freigaben oder Rückfragen.')}</Text></View>
+              <EmptyBox>{t('Nichts offen – keine Freigaben oder Rückfragen.')}</EmptyBox>
             )}
           </View>
           <SectionTitle label={t('Verlauf')} count={inbox.unread > 0 ? t('{n} ungelesen', { n: inbox.unread }) : undefined} />
@@ -478,7 +479,7 @@ export function Inbox() {
         </View>
       }
       renderItem={({ item: r }) => r.kind === 'day'
-        ? <Text className="mb-1.5 mt-3 px-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground/80">{r.label}</Text>
+        ? <Text className="mb-1.5 mt-3 px-1 text-meta font-medium uppercase tracking-wide text-muted-foreground/80">{r.label}</Text>
         : r.kind === 'item' ? <HistoryRow item={r.item} first={r.first} last={r.last} flash={flash === r.item.id} />
           : r.kind === 'group' ? <GroupRow group={r.group} open={r.open} first={r.first} last={r.last} onToggle={toggleGroup} />
             : r.kind === 'entry' ? <EntryRow item={r.item} open={r.open} last={r.last} flash={flash === r.item.id} onToggle={toggleEntry} />

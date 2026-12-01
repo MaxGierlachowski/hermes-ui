@@ -49,7 +49,7 @@ function EventCard({ m }: { m: ThreadMessage }) {
       <Pressable onPress={() => setOpen((o) => !o)} className={cn('flex-row items-start gap-2 px-3 py-2', !D && 'min-h-12')}>
         <Icon as={EVENT_ICON[ev.source] || Bell} size={14} tone="muted-foreground" style={{ marginTop: 2 }} />
         <View className="flex-1">
-          <Text className="text-[11px] text-muted-foreground" numberOfLines={1}>{t(EVENT_LABEL[ev.source] || 'Event')}{ev.route ? ` · ${ev.route}` : ''}{m.ts ? `  ·  ${clock(m.ts)}` : ''}</Text>
+          <Text className="text-meta text-muted-foreground" numberOfLines={1}>{t(EVENT_LABEL[ev.source] || 'Event')}{ev.route ? ` · ${ev.route}` : ''}{m.ts ? `  ·  ${clock(m.ts)}` : ''}</Text>
           <Text className="mt-0.5 text-sm font-medium text-foreground/90" numberOfLines={2}>{ev.title}</Text>
         </View>
         <Icon as={ChevronRight} size={14} tone="muted-foreground" style={{ transform: [{ rotate: open ? '90deg' : '0deg' }] }} />
@@ -125,16 +125,16 @@ export const MessageView = memo(function MessageView({ m, sessionId, chips, onIm
     const origin = m.meta?.find((x) => x.kind === 'origin')
     return (
       <View className="items-end">
-        {(reply || origin) && <Text className="mb-1 text-[11px] text-muted-foreground" numberOfLines={1}>{reply ? `↳ ${reply.text}` : t('via {where}', { where: origin!.text })}</Text>}
+        {(reply || origin) && <Text className="mb-1 text-meta text-muted-foreground" numberOfLines={1}>{reply ? `↳ ${reply.text}` : t('via {where}', { where: origin!.text })}</Text>}
         <View className={cn('max-w-[85%] rounded-2xl rounded-br-md border border-border/60 bg-muted px-3.5 py-2', o && !bad && 'opacity-60', bad && 'border-destructive/50')}>
-          {!!m.text && <Text selectable className={D ? 'text-sm leading-5' : 'text-[15px] leading-[21px]'}>{m.text}</Text>}
+          {!!m.text && <Text selectable className={D ? 'text-sm leading-5' : 'text-touch leading-[21px]'}>{m.text}</Text>}
           <Attachments atts={atts} onImage={onImage} />
-          {!!m.ts && <Text className={cn('mt-1 text-right text-muted-foreground', D ? 'text-[10.5px]' : 'text-[11px]')}>{clock(m.ts)}</Text>}
+          {!!m.ts && <Text className={cn('mt-1 text-right text-muted-foreground', D ? 'text-[10.5px]' : 'text-meta')}>{clock(m.ts)}</Text>}
         </View>
         {o && (
           <View className="mt-1 flex-row items-center gap-2">
             {bad && <Icon as={AlertTriangle} size={12} tone="destructive" />}
-            <Text className={cn('text-[11px]', bad ? 'text-destructive' : 'text-muted-foreground')}>{t(OUTBOX_LABEL[o.status] || o.status)}</Text>
+            <Text className={cn('text-meta', bad ? 'text-destructive' : 'text-muted-foreground')}>{t(OUTBOX_LABEL[o.status] || o.status)}</Text>
             {bad && o.id && (
               <Pressable onPress={() => retryOutbox(sessionId, o.id!)} className="h-9 flex-row items-center gap-1 rounded-md border border-border px-3">
                 <Icon as={RotateCcw} size={12} /><Text className="text-xs">{t('Erneut senden')}</Text>
@@ -150,7 +150,7 @@ export const MessageView = memo(function MessageView({ m, sessionId, chips, onIm
     <View {...HOVER_MSG}>
       {!!m.text && <Markdown text={m.live ? stripMediaTags(m.text) : m.text} files={m.files} />}
       <Attachments atts={atts} onImage={onImage} />
-      {!!m.ts && <Text {...HOVER_TS} className={cn('mt-1 text-muted-foreground', D ? 'text-[10.5px]' : 'text-[11px]')}>{clock(m.ts)}</Text>}
+      {!!m.ts && <Text {...HOVER_TS} className={cn('mt-1 text-muted-foreground', D ? 'text-[10.5px]' : 'text-meta')}>{clock(m.ts)}</Text>}
     </View>
   )
 })

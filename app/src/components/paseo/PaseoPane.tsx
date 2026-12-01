@@ -24,15 +24,15 @@ function AgentRow({ a, onPress }: { a: PaseoAgent; onPress: () => void }) {
     <Pressable onPress={onPress} className={cn('min-h-16 flex-row items-center gap-3 border-b border-border py-3 active:bg-accent', a.archived && 'opacity-50')}>
       <Icon as={agentIcon(a)} size={20} tone="muted-foreground" />
       <View className="flex-1 gap-0.5">
-        <Text className="text-[15px] font-medium" numberOfLines={1}>{a.title || a.id.slice(0, 8)}</Text>
+        <Text className="text-touch font-medium" numberOfLines={1}>{a.title || a.id.slice(0, 8)}</Text>
         <View className="flex-row items-center gap-1.5">
           <View className={cn('h-1.5 w-1.5 rounded-full', st.dot)} />
           <Text className={cn('text-xs text-muted-foreground', st.text)} numberOfLines={1}>{agentKindLabel(a)} · {st.label} · {t(REL[a.rel] || a.rel)}{a.provider !== 'hermes' && a.account ? ` · ${a.account}` : ''}{a.updatedAt ? ` · ${relTime(Date.parse(a.updatedAt) / 1000)}` : ''}</Text>
         </View>
         {!!a.goal && <Text className="text-xs text-muted-foreground" numberOfLines={2}>{t('Ziel')}: {a.goal}</Text>}
-        {!!agentMatchNote(a.match) && <Text className="text-[11px] italic text-muted-foreground">{agentMatchNote(a.match)}</Text>}
-        {!!a.successorOf && <Text className="text-[11px] text-muted-foreground" numberOfLines={1}>{t('Nachfolger von {title}', { title: a.predecessorTitle || a.successorOf.slice(0, 8) })}</Text>}
-        {!!a.via && a.via !== 'successor' && <Text className="text-[11px] italic text-muted-foreground">{t(VIA[a.via])}</Text>}
+        {!!agentMatchNote(a.match) && <Text className="text-meta italic text-muted-foreground">{agentMatchNote(a.match)}</Text>}
+        {!!a.successorOf && <Text className="text-meta text-muted-foreground" numberOfLines={1}>{t('Nachfolger von {title}', { title: a.predecessorTitle || a.successorOf.slice(0, 8) })}</Text>}
+        {!!a.via && a.via !== 'successor' && <Text className="text-meta italic text-muted-foreground">{t(VIA[a.via])}</Text>}
       </View>
       <Icon as={ChevronRight} size={16} tone="muted-foreground" />
     </Pressable>
@@ -41,7 +41,7 @@ function AgentRow({ a, onPress }: { a: PaseoAgent; onPress: () => void }) {
 
 function ItemView({ it }: { it: PaseoItem }) {
   const [open, setOpen] = useState(false)
-  if (it.role === 'user') return <View className="items-end"><View className="max-w-[85%] rounded-2xl rounded-br-md bg-muted px-3.5 py-2"><Text selectable className="text-[15px]">{it.text}</Text></View></View>
+  if (it.role === 'user') return <View className="items-end"><View className="max-w-[85%] rounded-2xl rounded-br-md bg-muted px-3.5 py-2"><Text selectable className="text-touch">{it.text}</Text></View></View>
   if (it.role === 'assistant') return <Markdown text={it.text || ''} />
   if (it.role === 'tool') {
     return (

@@ -56,13 +56,13 @@ function MoveSheet({ view, card, onClose, onMove }: { view: BoardView; card: Car
       {targets.map((c) => (
         <Pressable key={c.id} onPress={() => { haptic('select'); onClose(); if (card) onMove(card.id, c.id) }} className="min-h-12 flex-row items-center gap-3 rounded-lg px-2 active:bg-accent">
           <View className={cn('h-2.5 w-2.5 rounded-full', TONE_DOT[tone(c.tone)])} />
-          <Text className="flex-1 text-[15px]">{c.label}</Text>
+          <Text className="flex-1 text-touch">{c.label}</Text>
         </Pressable>
       ))}
       {card && (
         <Pressable onPress={onClose} className="min-h-12 flex-row items-center gap-3 rounded-lg px-2 active:bg-accent">
           <Icon as={Check} size={14} tone="muted-foreground" />
-          <Text className="flex-1 text-[15px] text-muted-foreground">{view.columns.find((c) => c.id === card.column)?.label}</Text>
+          <Text className="flex-1 text-touch text-muted-foreground">{view.columns.find((c) => c.id === card.column)?.label}</Text>
         </Pressable>
       )}
     </Sheet>
@@ -89,8 +89,8 @@ function Column({ col, list, width, plugin, view, openItem, onOpen, onMove, onLo
     <View ref={ref} testID="plugin-column" className={cn('rounded-xl border border-border/60 bg-muted/40 web:transition-colors', !width && 'flex-1', over && 'border-primary/40 bg-primary/5')} style={width ? { width } : undefined}>
       <View className={cn('flex-row items-center gap-2 px-3', D ? 'h-9 pt-0.5' : 'h-10')}>
         <View className={cn('h-2 w-2 rounded-full', TONE_DOT[tone(col.tone)])} />
-        <Text className={cn('font-medium text-foreground/90', D ? 'text-[12.5px]' : 'text-[13px]')} numberOfLines={1}>{col.label}</Text>
-        <Text className={cn('font-medium tabular-nums text-muted-foreground', D ? 'text-[12.5px]' : 'text-[13px]')}>{list.length}</Text>
+        <Text className={cn('font-medium text-foreground/90', D ? 'text-label' : 'text-dense')} numberOfLines={1}>{col.label}</Text>
+        <Text className={cn('font-medium tabular-nums text-muted-foreground', D ? 'text-label' : 'text-dense')}>{list.length}</Text>
       </View>
       <FlatList
         data={list}
@@ -148,7 +148,7 @@ function PhoneBoard({ view, onOpen, onMove }: Props) {
               <Pressable key={c.id} onLayout={(e) => { pillX.current[i] = e.nativeEvent.layout.x }} onPress={() => { haptic('select'); setPage(i); pager.current?.setPage(i) }} className={cn('h-10 flex-row items-center gap-1.5 rounded-lg px-3', on && 'bg-muted')} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={`${c.label} ${(lists[c.id] || []).length}`}>
                 <View className={cn('h-2 w-2 rounded-full', TONE_DOT[tone(c.tone)])} />
                 <Text className={cn('text-[13.5px] font-medium', on ? 'text-foreground' : 'text-muted-foreground')} numberOfLines={1}>{c.label}</Text>
-                <Text className={cn('text-[13px] tabular-nums', on ? 'text-foreground/70' : 'text-muted-foreground/80')}>{(lists[c.id] || []).length}</Text>
+                <Text className={cn('text-dense tabular-nums', on ? 'text-foreground/70' : 'text-muted-foreground/80')}>{(lists[c.id] || []).length}</Text>
               </Pressable>
             )
           })}

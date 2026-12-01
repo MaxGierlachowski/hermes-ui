@@ -15,20 +15,20 @@ const TITLE: Record<PermissionKind, string> = {
 
 export function PermissionNotice({ kind, onClose }: { kind: PermissionKind; onClose?: () => void }) {
   return (
-    <View className="flex-row items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2" accessibilityRole="alert">
-      <Icon as={ShieldAlert} size={16} color="#d97706" />
+    <View className="flex-row items-center gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2" accessibilityRole="alert">
+      <Icon as={ShieldAlert} size={16} tone="warning-foreground" />
       <View className="flex-1">
-        <Text className="text-[13px] font-medium text-amber-800 dark:text-amber-200">{t(TITLE[kind])}</Text>
-        {!canOpenPermissionSettings && <Text className="text-xs text-amber-800/80 dark:text-amber-200/80">{t('Erlaube den Zugriff in den Website-Einstellungen des Browsers und lade die Seite neu.')}</Text>}
+        <Text className="text-dense font-medium text-warning-foreground">{t(TITLE[kind])}</Text>
+        {!canOpenPermissionSettings && <Text className="text-xs text-warning-foreground/80">{t('Erlaube den Zugriff in den Website-Einstellungen des Browsers und lade die Seite neu.')}</Text>}
       </View>
       {canOpenPermissionSettings && (
-        <Pressable onPress={() => openPermissionSettings(kind)} className="rounded-md px-2 py-1 active:bg-amber-500/20 web:hover:bg-amber-500/20" accessibilityRole="link">
-          <Text className="text-[13px] font-semibold text-amber-800 underline dark:text-amber-200">{t('Systemeinstellungen öffnen')}</Text>
+        <Pressable onPress={() => openPermissionSettings(kind)} className="rounded-md px-2 py-1 active:bg-warning/20 web:hover:bg-warning/20" accessibilityRole="link">
+          <Text className="text-dense font-semibold text-warning-foreground underline">{t('Systemeinstellungen öffnen')}</Text>
         </Pressable>
       )}
       {onClose && (
         <Pressable onPress={onClose} hitSlop={8} accessibilityLabel={t('Schließen')} className="p-1">
-          <Icon as={X} size={14} color="#d97706" />
+          <Icon as={X} size={14} tone="warning-foreground" />
         </Pressable>
       )}
     </View>

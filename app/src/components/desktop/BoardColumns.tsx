@@ -6,6 +6,8 @@ import { FlatList, ScrollView, View, useWindowDimensions } from 'react-native'
 import { COLUMNS, type Column, type Session } from '@shared/types'
 import { Text } from '@/components/ui/text'
 import { SessionCard } from '@/components/SessionCard'
+import { CARD_RADIUS } from '@/components/ui/card'
+import { EmptyBox } from '@/components/ui/empty'
 import { LoadMoreFooter, onColumnScroll } from '@/components/LoadMore'
 import { COLUMN_COLOR } from '@/components/status'
 import { setColumn, prefetchThread } from '@/lib/store'
@@ -41,7 +43,7 @@ const Card = memo(function Card({ s, selected, open }: { s: Session; selected: b
     // Selected / open / focus rings are outlines drawn inside the card itself (CSS for data-hk-card in
     // PlatformShell.web.tsx): the column's scroll area clips anything outside, which cut off the top
     // card's ring; on this wrapper they would sit under the card's background.
-    <View ref={ref} {...({ dataSet: { hkCard: selected ? 'selected' : open ? 'open' : '' } } as object)} className={D ? 'rounded-lg' : 'rounded-xl'}>
+    <View ref={ref} {...({ dataSet: { hkCard: selected ? 'selected' : open ? 'open' : '' } } as object)} className={CARD_RADIUS}>
       <SessionCard s={s} onPress={() => showThread(s.id)} onLongPress={() => prefetchThread(s.id)} />
     </View>
   )
@@ -57,15 +59,15 @@ const BoardColumn = memo(function BoardColumn({ col, list, width, selected, open
     <View ref={ref} className={cn('rounded-xl border border-border/60 bg-muted/40 web:transition-colors', !width && 'flex-1', over && 'border-primary/40 bg-primary/5')} style={width ? { width } : undefined}>
       <View className={cn('flex-row items-center gap-2 px-3', D ? 'h-9 pt-0.5' : 'h-10')}>
         <View className={cn('h-2 w-2 rounded-full', COLUMN_COLOR[col])} />
-        <Text className={cn('font-medium text-foreground/90', D ? 'text-[12.5px]' : 'text-[13px]')}>{meta.label}</Text>
-        <Text className={cn('font-medium tabular-nums text-muted-foreground', D ? 'text-[12.5px]' : 'text-[13px]')}>{list.length}</Text>
+        <Text className={cn('font-medium text-foreground/90', D ? 'text-label' : 'text-dense')}>{meta.label}</Text>
+        <Text className={cn('font-medium tabular-nums text-muted-foreground', D ? 'text-label' : 'text-dense')}>{list.length}</Text>
       </View>
       <FlatList
         data={list}
         keyExtractor={(s) => s.id}
         contentContainerClassName="gap-2 px-2 pb-2"
         renderItem={({ item, index }) => <Card s={item} selected={index === selected} open={item.id === openId} />}
-        ListEmptyComponent={<View className="rounded-lg border border-dashed border-border px-3 py-6"><Text className="text-center text-xs text-muted-foreground/70">{t('Keine Karten')}</Text></View>}
+        ListEmptyComponent={<EmptyBox textClassName="text-muted-foreground/70">{t('Keine Karten')}</EmptyBox>}
         ListFooterComponent={LoadMoreFooter}
         onScroll={onColumnScroll}
         scrollEventThrottle={100}
