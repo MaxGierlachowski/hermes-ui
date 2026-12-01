@@ -15,7 +15,8 @@ import { Kbd } from '@/components/ui/kbd'
 import { Switch } from '@/components/ui/switch'
 import { Segmented } from '@/components/ui/segmented'
 import { CARD_RADIUS, CardShell } from '@/components/ui/card'
-import { EmptyBox } from '@/components/ui/empty'
+import { EmptyState } from '@/components/ui/empty'
+import { TabBar, gridColumns, usePage } from '@/components/ui/page'
 import { Notice } from '@/components/ui/notice'
 import { SectionLabel } from '@/components/ui/section-label'
 import { StatusDot } from '@/components/status'
@@ -82,14 +83,12 @@ function ItemCard({ row, targets, grid }: { row: Row; targets: LibraryTarget[]; 
   )
 }
 
-/** Nothing to show: the board's dashed box with a title, a line and an action. */
+/** Nothing to show: the tab's empty state (centred dashed box) with a title, a line and an action. */
 function Empty({ title, text, action }: { title: string; text: string; action?: { label: string; onPress: () => void } }) {
   return (
-    <EmptyBox className="items-center gap-2 px-6 py-10" testID="library-empty">
-      <Text className="text-sm font-medium">{title}</Text>
-      <Text className="max-w-md text-center text-xs text-muted-foreground">{text}</Text>
-      {action && <Button size="sm" variant="outline" className="mt-1" onPress={action.onPress}><Text>{action.label}</Text></Button>}
-    </EmptyBox>
+    <EmptyState title={title} text={text} testID="library-empty">
+      {action && <Button size="sm" variant="outline" onPress={action.onPress}><Text>{action.label}</Text></Button>}
+    </EmptyState>
   )
 }
 
@@ -110,7 +109,7 @@ export function Library() {
   const drift = useLibrary((s) => s.drift)
   const enabled = useLibrary((s) => s.enabled)
   const wide = useWide()
-  const [width, setWidth] = useState(0)
+  const page = usePage()
   const [addSheet, setAddSheet] = useState(false)
   const addRef = useRef<ComponentRef<typeof View>>(null)
   const search = useRef<ComponentRef<typeof TextInput>>(null)
@@ -125,7 +124,9 @@ export function Library() {
   const driftCount = all.filter((r) => r.outOfSync).length
   const targets = inv?.targets ?? []
   const filtered = !!(q || target || drift || enabled !== 'all')
-  const cols = !wide ? 1 : width >= 1180 ? 3 : width >= 760 ? 2 : 1
+  // A card grid from medium on (columns by the tab's width), the phone's list when compact.
+  const grid = page.size !== 'compact'
+  const cols = gridColumns(page)
 
   const add = () => {
     if (!wide) { setAddSheet(true); return }
@@ -176,8 +177,8 @@ export function Library() {
   )
   // The inbox's toolbar: one row of controls on wide screens, stacked rows on phones; the filter chips under it.
   const toolbar = wide ? (
-    <View className="gap-2 border-b border-border px-4 py-2">
-      <View className="flex-row items-center gap-2">
+    <TabBar>
+      <View className="flex-row flex-wrap items-center gap-2">
         {segments}
         {search_}
         <Segmented value={enabled} onChange={(v) => setLibrary({ enabled: v })} options={[{ id: 'all', label: t('Alle') }, { id: 'on', label: t('Ein') }, { id: 'off', label: t('Aus') }]} />
@@ -188,19 +189,19 @@ export function Library() {
         </View>
       </View>
       {chips}
-    </View>
+    </TabBar>
   ) : (
-    <View className="gap-2 border-b border-border px-3 py-2">
+    <TabBar>
       <View className="flex-row">{segments}</View>
       {search_}
       {chips}
-    </View>
+    </TabBar>
   )
 
   let body
   if (!inv && (loading || !error)) {
-    body = wide
-      ? <View className="-m-1 flex-row flex-wrap">{[0, 1, 2, 3, 4, 5].map((i) => <View key={i} className="p-1" style={{ width: `${100 / Math.max(cols, 1)}%` }}><SkeletonCard /></View>)}</View>
+    body = grid
+      ? <View className="-m-1 flex-row flex-wrap">{[0, 1, 2, 3, 4, 5].map((i) => <View key={i} className="p-1" style={{ width: `${100 / cols}%` }}><SkeletonCard /></View>)}</View>
       : <View className="gap-2">{[0, 1, 2, 3, 4].map((i) => <SkeletonCard key={i} />)}</View>
   } else if (!inv) {
     body = <Empty title={t('Bibliothek nicht erreichbar')} text={error || ''} action={{ label: t('Erneut versuchen'), onPress: () => loadLibrary() }} />
@@ -212,7 +213,7 @@ export function Library() {
       : segment === 'skills'
         ? <Empty title={t('Noch keine Skills')} text={t('Lege einen Skill an oder importiere einen; er landet in den Zielen, die du wählst.')} action={{ label: t('Neuer Skill'), onPress: () => openDialog('new-skill') }} />
         : <Empty title={t('Noch keine MCP-Server')} text={t('Füge einen Server hinzu, per Formular oder als JSON aus einer README.')} action={{ label: t('MCP-Server hinzufügen'), onPress: () => openDialog('add-mcp') }} />
-  } else if (wide) {
+  } else if (grid) {
     body = (
       <View className="-m-1 flex-row flex-wrap">
         {rows.map((r) => <View key={r.name} className="p-1" style={{ width: `${100 / cols}%` }}><ItemCard row={r} targets={targets} grid /></View>)}
@@ -224,9 +225,9 @@ export function Library() {
   const errors = targets.filter((tg) => tg.error)
 
   return (
-    <View className="flex-1" onLayout={(e) => setWidth(e.nativeEvent.layout.width)} testID="library">
+    <View className="flex-1" testID="library">
       {toolbar}
-      <ScrollView className="flex-1" contentContainerClassName={cn('gap-4', wide ? 'p-4 pb-10' : 'px-3 pb-28 pt-4')} keyboardShouldPersistTaps="handled">
+      <ScrollView className="flex-1" contentContainerClassName="flex-grow gap-4" contentContainerStyle={{ paddingHorizontal: page.pad, paddingTop: 16, paddingBottom: wide ? 40 : 112 }} keyboardShouldPersistTaps="handled">
         {errors.length > 0 && <Notice tone="warning" icon={AlertTriangle} title={errors.map((tg) => `${tg.label}: ${tg.error}`).join(' · ')} />}
         {body}
       </ScrollView>

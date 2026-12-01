@@ -1,4 +1,4 @@
-// A plugin's home tab: its board view (GenericBoard) with the tab's buttons and a notice above it
+// A plugin's home tab: its board view (GenericBoard) with the tab's buttons (the tab's toolbar) and a notice above it
 // (e.g. "the companion plugin is missing in Hermes": a setup hint, never an empty or crashed tab).
 // Waiting for consent, failed to start or switched off elsewhere: says so, with the way to Settings.
 import { useState } from 'react'
@@ -8,6 +8,8 @@ import { parsePluginTab, type BoardView, type ButtonDef } from '@shared/plugins'
 import { Text } from '@/components/ui/text'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
+import { EmptyState } from '@/components/ui/empty'
+import { TabBar, usePage } from '@/components/ui/page'
 import { GenericBoard } from './GenericBoard'
 import { ConfirmDialog, NoticeBox } from './PluginDetail'
 import { boardPath, movePluginItem, runPluginAction, usePluginView } from '@/lib/plugins'
@@ -15,21 +17,13 @@ import { showPluginItem, showPluginSettings, useNav, type Layout } from '@/lib/n
 import { setTab, useStore, type Tab } from '@/lib/store'
 import { relTime, t } from '@/lib/i18n'
 
-function Empty({ icon, title, text, children }: { icon: typeof Puzzle; title: string; text?: string | null; children?: React.ReactNode }) {
-  return (
-    <View className="flex-1 items-center justify-center gap-3 p-8" testID="plugin-tab-state">
-      <Icon as={icon} size={32} tone="muted-foreground" />
-      <Text className="text-center text-lg font-semibold">{title}</Text>
-      {!!text && <Text className="max-w-md text-center text-sm text-muted-foreground">{text}</Text>}
-      {children}
-    </View>
-  )
-}
+const Empty = (props: Parameters<typeof EmptyState>[0]) => <EmptyState testID="plugin-tab-state" {...props} />
 
 function Board({ plugin, tab, layout }: { plugin: string; tab: string; layout: Layout }) {
   const { view, error, loading, reload } = usePluginView<BoardView>(plugin, boardPath(plugin, tab))
   const pane = useNav((n) => n.pane)
   const openItem = pane.kind === 'plugin' && pane.plugin === plugin ? pane.item : null
+  const { pad } = usePage()
   const [busy, setBusy] = useState<string | null>(null)
   const [dialog, setDialog] = useState<{ title: string; text?: string; details?: string; confirmLabel: string; external: boolean; resolve: (y: boolean) => void } | null>(null)
   const run = async (b: ButtonDef) => {
@@ -42,7 +36,7 @@ function Board({ plugin, tab, layout }: { plugin: string; tab: string; layout: L
     if (loading) return <View className="flex-1 items-center justify-center"><ActivityIndicator /></View>
     return (
       <Empty icon={AlertTriangle} title={t('Plugin antwortet nicht')} text={error}>
-        <Button variant="outline" onPress={reload}><Text>{t('Erneut versuchen')}</Text></Button>
+        <Button size="sm" variant="outline" onPress={reload}><Text>{t('Erneut versuchen')}</Text></Button>
       </Empty>
     )
   }
@@ -50,7 +44,7 @@ function Board({ plugin, tab, layout }: { plugin: string; tab: string; layout: L
   return (
     <View className="flex-1" testID="plugin-tab">
       {bar && (
-        <View className="flex-row flex-wrap items-center gap-2 px-3 pt-3">
+        <TabBar className="flex-row flex-wrap items-center">
           {view.actions?.map((b) => (
             <Button key={b.action} variant={b.style === 'primary' ? 'default' : 'outline'} size="sm" disabled={b.disabled || !!busy} onPress={() => run(b)} testID={`plugin-tab-action-${b.action}`}>
               {busy === b.action ? <ActivityIndicator size="small" /> : <Icon as={RefreshCw} size={14} />}
@@ -59,9 +53,9 @@ function Board({ plugin, tab, layout }: { plugin: string; tab: string; layout: L
           ))}
           {!!view.updatedAt && <Text className="text-xs text-muted-foreground">{t('Stand')}: {relTime(view.updatedAt)}</Text>}
           {!!error && <Text className="text-xs text-destructive" numberOfLines={1}>{error}</Text>}
-        </View>
+        </TabBar>
       )}
-      {view.notice && <View className="px-3 pt-3"><NoticeBox notice={view.notice} busy={busy} onRun={run} /></View>}
+      {view.notice && <View style={{ paddingHorizontal: pad, paddingTop: pad }}><NoticeBox notice={view.notice} busy={busy} onRun={run} /></View>}
       <GenericBoard plugin={plugin} view={view} layout={layout} openItem={openItem} onOpen={(id) => showPluginItem(plugin, id)} onMove={async (id, to) => { if (await movePluginItem(plugin, id, to)) reload() }} />
       <ConfirmDialog c={dialog} onDone={(yes) => { dialog?.resolve(yes); setDialog(null) }} />
     </View>
@@ -74,21 +68,21 @@ export function PluginTab({ tabId, layout }: { tabId: Tab; layout: Layout }) {
   if (!ref || !info || !info.enabled) {
     return (
       <Empty icon={Puzzle} title={t('Plugin nicht verfügbar')} text={t('Es ist ausgeschaltet oder das Backend kennt es nicht (mehr).')}>
-        <Button variant="outline" onPress={() => setTab('board')}><Text>{t('Zum Board')}</Text></Button>
+        <Button size="sm" variant="outline" onPress={() => setTab('board')}><Text>{t('Zum Board')}</Text></Button>
       </Empty>
     )
   }
   if (info.state === 'consent') {
     return (
       <Empty icon={Puzzle} title={t('{name} braucht deine Zustimmung', { name: info.name })} text={t('Die neue Version möchte mehr dürfen. Bestätige das in den Einstellungen unter Plugins.')}>
-        <Button onPress={() => showPluginSettings(info.id)}><Text>{t('Einstellungen öffnen')}</Text></Button>
+        <Button size="sm" onPress={() => showPluginSettings(info.id)}><Text>{t('Einstellungen öffnen')}</Text></Button>
       </Empty>
     )
   }
   if (info.state === 'error') {
     return (
       <Empty icon={AlertTriangle} title={t('{name} läuft nicht', { name: info.name })} text={info.message}>
-        <Button variant="outline" onPress={() => showPluginSettings(info.id)}><Text>{t('Einstellungen öffnen')}</Text></Button>
+        <Button size="sm" variant="outline" onPress={() => showPluginSettings(info.id)}><Text>{t('Einstellungen öffnen')}</Text></Button>
       </Empty>
     )
   }

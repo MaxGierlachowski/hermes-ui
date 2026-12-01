@@ -2,7 +2,7 @@
 // with its chat as header) and the history grouped by day in one card per day. Automation entries (cron
 // runs, webhook runs, POST /api/notify) are folded into one row per job, route or notify group.
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { RefreshControl, View, Pressable } from 'react-native'
+import { RefreshControl, ScrollView, View, Pressable } from 'react-native'
 import { FlashList, type FlashListRef } from '@shopify/flash-list'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { showPluginItem, showThread } from '@/lib/nav'
@@ -15,6 +15,7 @@ import { Text } from '@/components/ui/text'
 import { Icon, type IconTone } from '@/components/ui/icon'
 import { Segmented } from '@/components/ui/segmented'
 import { EmptyBox } from '@/components/ui/empty'
+import { MEASURE, TabBar, usePage, type Page } from '@/components/ui/page'
 import { Markdown } from './Markdown'
 import { PendingPrompt } from './PendingPrompt'
 import { focusInboxItem, kindLabel, loadInbox, markRead, respondPaseo, setTab, sourceLabel, useStore } from '@/lib/store'
@@ -27,6 +28,9 @@ import { isWebDesktop as D } from '@/lib/web-input'
 const SIZE = D ? 'sm' : 'default'
 
 function OpenHeader({ source, title, sub, at, sessionId }: { source: 'hermes' | 'paseo'; title: string; sub?: string | null; at: number; sessionId: string | null }) {
+  // In the narrow "Needs you" pane (medium) the button is its icon, so the chat's title keeps the room.
+  const { size } = usePage()
+  const label = D && size !== 'medium'
   return (
     <View className="mb-2 flex-row items-center gap-2">
       <View className={cn('h-5 w-5 items-center justify-center rounded-md', source === 'hermes' ? 'bg-primary' : 'border border-border bg-muted')}>
@@ -38,8 +42,8 @@ function OpenHeader({ source, title, sub, at, sessionId }: { source: 'hermes' | 
       </View>
       <Text className="text-xs tabular-nums text-muted-foreground">{relTime(at)}</Text>
       {sessionId && (
-        <Button variant="ghost" size={D ? 'sm' : 'icon-sm'} className={D ? 'h-7 px-2' : undefined} onPress={() => showThread(sessionId)} accessibilityLabel={t('Im Thread öffnen')}>
-          <Icon as={MessageSquareShare} size={14} />{D && <Text className="text-xs">{t('Im Thread öffnen')}</Text>}
+        <Button variant="ghost" size={label ? 'sm' : 'icon-sm'} className={label ? 'h-7 px-2' : undefined} onPress={() => showThread(sessionId)} accessibilityLabel={t('Im Thread öffnen')} {...(D && !label ? ({ dataSet: { tip: t('Im Thread öffnen') } } as object) : {})}>
+          <Icon as={MessageSquareShare} size={14} />{label && <Text className="text-xs">{t('Im Thread öffnen')}</Text>}
         </Button>
       )}
     </View>
@@ -174,7 +178,7 @@ const HistoryRow = memo(function HistoryRow({ item, first, last, flash }: { item
           {item.source === 'paseo' && item.title && item.agentTitle && item.title !== item.agentTitle ? ` · ${t('aus „{chat}“', { chat: item.title })}` : ''}
           {res ? ` · ${res}` : ''}
         </Text>
-        {!!item.text && <Text className={cn('mt-0.5 text-muted-foreground/90', D ? 'text-xs' : 'text-dense')} numberOfLines={2}>{item.text}</Text>}
+        {!!item.text && <Text className={cn('mt-0.5 text-muted-foreground/90', D ? 'text-xs' : 'text-dense')} style={MEASURED} numberOfLines={2}>{item.text}</Text>}
       </View>
     </Pressable>
   )
@@ -264,7 +268,7 @@ const EntryRow = memo(function EntryRow({ item, open, last, flash, onToggle }: {
               <View className={cn('h-1.5 w-1.5 rounded-full', item.read ? 'bg-transparent' : 'bg-primary')} />
             </View>
             {!open && (
-              <Text className={cn('mt-0.5 text-muted-foreground/90', D ? 'text-xs' : 'text-dense')} numberOfLines={1}>
+              <Text className={cn('mt-0.5 text-muted-foreground/90', D ? 'text-xs' : 'text-dense')} style={MEASURED} numberOfLines={1}>
                 <Text className={statusOf(item) === 'ok' ? 'text-foreground/70' : st.text}>{t(st.label)}</Text>
                 {repeat > 1 ? ` · ${t('{n}× derselbe Fehler', { n: repeat })}` : ''}
                 {` · ${relTime(item.at)}`}
@@ -283,7 +287,7 @@ const EntryRow = memo(function EntryRow({ item, open, last, flash, onToggle }: {
               {` · ${relTime(item.at)}`}
             </Text>
             {item.body || item.text
-              ? <View className="hk-thread rounded-lg border border-border/70 bg-background px-3 py-1"><Markdown text={item.body || item.text} /></View>
+              ? <View className="hk-thread rounded-lg border border-border/70 bg-background px-3 py-1" style={MEASURED}><Markdown text={item.body || item.text} /></View>
               : <Text className="text-xs text-muted-foreground">{t('Kein Bericht.')}</Text>}
             {(!!item.sessionId || !!item.link || !!(item.plugin && item.pluginItem)) && (
               <View className="flex-row flex-wrap items-center gap-2">
@@ -346,6 +350,11 @@ const storedFilters = Promise.all([AsyncStorage.getItem(KIND_KEY), AsyncStorage.
   .then(([k, s]) => { lastKind = kindFilterFrom(k); lastSource = sourceFilterFrom(s) }, () => {})
 const add = (set: Set<string>, key: string) => (set.has(key) ? set : new Set(set).add(key))
 const flip = (set: Set<string>, key: string) => { const next = new Set(set); if (!next.delete(key)) next.add(key); return next }
+
+/** The "Needs you" pane next to the history: 45 % of the tab, 360–660 px (an approval's four buttons fit in one row from ~630). */
+const railWidth = ({ width }: Page) => Math.round(Math.min(660, Math.max(360, width * 0.45)))
+/** Text lines in a history row keep a readable measure; the row stays as wide as the pane. */
+const MEASURED = { maxWidth: MEASURE } as const
 
 export function Inbox() {
   const inbox = useStore((s) => s.inbox)
@@ -438,46 +447,53 @@ export function Inbox() {
   const kinds = <Segmented value={kind} onChange={setKind} grow={!D} options={[{ id: 'all', label: t('Alle') }, { id: 'requests', label: t('Freigaben') }, { id: 'done', label: t('Fertig') }, { id: 'error', label: t('Fehler') }]} />
   const sources = <Segmented value={source} onChange={setSource} grow={!D} fit options={[{ id: 'all', label: t('Alle Quellen') }, { id: 'chats', label: t('Chats') }, { id: 'agents', label: t('Agents') }, { id: 'automations', label: t('Automationen') }]} />
   const toolbar = D ? (
-    <View className="flex-row flex-wrap items-center gap-2 border-b border-border px-4 py-2">
+    <TabBar className="flex-row flex-wrap items-center">
       {kinds}
       {sources}
       <Button variant="ghost" size="sm" className="ml-auto" disabled={!inbox.unread} onPress={() => markRead('all')}><Icon as={CheckCheck} size={14} /><Text className="text-xs">{t('Alle gelesen')}</Text></Button>
-    </View>
+    </TabBar>
   ) : (
     // Phones: kinds and "mark all read" in one row, the sources in a row of their own.
-    <View className="gap-2 border-b border-border px-3 py-2">
+    <TabBar>
       <View className="flex-row items-center gap-2">
         {kinds}
         <Button variant="ghost" size="icon-sm" disabled={!inbox.unread} onPress={() => markRead('all')} accessibilityLabel={t('Alle gelesen')}><Icon as={CheckCheck} size={18} /></Button>
       </View>
       <View className="flex-row">{sources}</View>
+    </TabBar>
+  )
+
+  // Compact: one column, "Needs you" above the history. From medium on two panes side by side: "Needs you"
+  // (the cards to act on) on the left, the history fills the rest; each scrolls on its own.
+  const page = usePage()
+  const split = page.size !== 'compact'
+  const refresh = <RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await loadInbox(); setRefreshing(false) }} />
+  const needsYou = (
+    <View testID="inbox-open">
+      <SectionTitle label={t('Braucht dich')} count={open.length} dot={open.length ? 'bg-warning' : 'bg-neutral'} />
+      {open.length ? (
+        <View className="gap-3">{open.map((o) => <OpenCard key={o.key} item={o} />)}</View>
+      ) : (
+        <EmptyBox>{t('Nichts offen – keine Freigaben oder Rückfragen.')}</EmptyBox>
+      )}
     </View>
   )
-  return (
-    <View className="flex-1">
-    {toolbar}
+  const historyTitle = (
+    <View>
+      <SectionTitle label={t('Verlauf')} count={inbox.unread > 0 ? t('{n} ungelesen', { n: inbox.unread }) : undefined} />
+      {!rows.length && <EmptyBox>{inbox.loaded ? t('Noch keine Benachrichtigungen.') : '…'}</EmptyBox>}
+    </View>
+  )
+  const history = (
     <FlashList
       ref={list}
       data={rows}
       extraData={flash}
       keyExtractor={rowKey}
       getItemType={(r) => r.kind}
-      contentContainerStyle={{ paddingHorizontal: D ? 16 : 12, paddingTop: 16, paddingBottom: 128 }}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await loadInbox(); setRefreshing(false) }} />}
-      ListHeaderComponent={
-        <View className="gap-6 pb-1">
-          <View>
-            <SectionTitle label={t('Braucht dich')} count={open.length} dot={open.length ? 'bg-warning' : 'bg-neutral'} />
-            {open.length ? (
-              <View className="gap-3">{open.map((o) => <OpenCard key={o.key} item={o} />)}</View>
-            ) : (
-              <EmptyBox>{t('Nichts offen – keine Freigaben oder Rückfragen.')}</EmptyBox>
-            )}
-          </View>
-          <SectionTitle label={t('Verlauf')} count={inbox.unread > 0 ? t('{n} ungelesen', { n: inbox.unread }) : undefined} />
-          {!rows.length && <Text className="-mt-4 py-6 text-center text-xs text-muted-foreground">{inbox.loaded ? t('Noch keine Benachrichtigungen.') : '…'}</Text>}
-        </View>
-      }
+      contentContainerStyle={{ paddingHorizontal: page.pad, paddingTop: 16, paddingBottom: split ? 40 : 128 }}
+      refreshControl={refresh}
+      ListHeaderComponent={split ? <View className="pb-1">{historyTitle}</View> : <View className="gap-6 pb-1">{needsYou}{historyTitle}</View>}
       renderItem={({ item: r }) => r.kind === 'day'
         ? <Text className="mb-1.5 mt-3 px-1 text-meta font-medium uppercase tracking-wide text-muted-foreground/80">{r.label}</Text>
         : r.kind === 'item' ? <HistoryRow item={r.item} first={r.first} last={r.last} flash={flash === r.item.id} />
@@ -490,6 +506,18 @@ export function Inbox() {
                 </Pressable>
               )}
     />
+  )
+  return (
+    <View className="flex-1" testID="inbox" {...({ dataSet: { hkInbox: split ? 'panes' : 'column' } } as object)}>
+      {toolbar}
+      {split ? (
+        <View className="flex-1 flex-row">
+          <ScrollView style={{ width: railWidth(page) }} className="shrink-0 grow-0 border-r border-border" contentContainerStyle={{ padding: page.pad, paddingBottom: 40 }} refreshControl={refresh}>
+            {needsYou}
+          </ScrollView>
+          <View className="min-w-0 flex-1">{history}</View>
+        </View>
+      ) : history}
     </View>
   )
 }

@@ -106,6 +106,41 @@ with a light and a dark theme.
 - Bottom sheets on phones: 16 px top corners. The touch composer: 22 px (pill).
 - 1 px borders at rest; no resting shadows.
 
+## Layout
+
+Every tab (Board, Inbox, Skills & MCPs, plugin tabs) uses one layout system,
+`app/src/components/ui/page.tsx`. The area the tabs share (`TabArea`) measures **its own width** with
+`onLayout`, not the window's: the chat pane next to it takes space, and a tab must look right at whatever
+is left. It is measured once for all tabs (`TabPage` is one tab in it), so a hidden tab already has the
+right size when it is shown. No tab has a fixed maximum width; tabs fill the space they get.
+
+| Token | Value | What it does |
+|---|---|---|
+| `compact` | < 720 px (`PAGE_MEDIUM`) | phones, a narrow window, 1024 px with the chat pane open: one column, the phone's controls on touch screens |
+| `medium` | 720–1199 px | a tablet, 1440 px with the chat pane open |
+| `wide` | ≥ 1200 px (`PAGE_WIDE`) | a desktop window without the chat pane |
+| `PAGE_PAD` | 12 px compact, 16 px medium and wide | outer padding of the toolbar, lists, grids and board columns |
+| `BOARD_COLUMN_MIN` | 180 px | board columns (the board and plugin boards) share the width while each gets this much; below, they keep 180 px and the row scrolls sideways instead of squeezing |
+| `PAGE_GAP` | 12 px | gap between board columns |
+| `gridColumns` | 1 compact · 2 medium · 3 wide · 4 from 1600 px | card grids (Skills & MCPs) |
+| `MEASURE` | 680 px | readable line: text inside a row or card stops here, the row stays as wide as its pane |
+
+What each tab does with its size:
+
+- **Board, plugin boards:** columns side by side at every desktop size, scrolling sideways when the
+  tab is narrower than four 180 px columns. Tablet: two per screen with snap. Phone: the pager.
+- **Inbox:** compact is one column ("Needs you" above the history). From medium on two panes: "Needs
+  you" on the left (45 % of the tab, 360–660 px, so an approval's four buttons fit in one row on a wide
+  window), the history fills the rest; each pane scrolls on its own. In the medium pane the cards' "Open
+  in thread" button is its icon. Text lines of history rows and reports keep `MEASURE`.
+- **Skills & MCPs:** the phone's list when compact, a card grid from medium (`gridColumns`).
+- **Toolbar:** `TabBar` is the bordered bar under the header (segmented filters, search, chips,
+  actions); it pads with `PAGE_PAD`. A tab without controls (the board) has none.
+- **Empty states:** a whole tab with nothing to show (no results, unreachable, a plugin that does not run)
+  is `EmptyState`: the dashed box, at most 480 px wide, centred in the tab both ways. An empty section
+  of a tab (a board column, "Needs you", the history) is an `EmptyBox` filling that section.
+- **Header:** the search field gives way first, so "New chat" stays in a 1024 px window.
+
 ## Components
 
 **Web (`web/`):** [shadcn/ui](https://ui.shadcn.com) (style `radix-nova`, Radix and Base UI
@@ -131,7 +166,9 @@ on the same primitives:
 | `badge` | a pill (`default`) or the board's chip (`size="sm"`: 6 px radius, 11 px), tones `muted info success warning danger` | plugin card badges, target chips, copy states |
 | `status.tsx` → `StatusDot` | the 8 / 10 px status dot, pulsing while running; a column or a tone | board, thread header, Skills & MCPs items |
 | `notice` | a tinted box with icon, title and indented body | plugin notices, out-of-sync notice, connection test, skill problems |
-| `empty` → `EmptyBox` | the dashed empty state | board columns, inbox, Skills & MCPs |
+| `page` → `TabArea`, `TabPage`, `usePage`, `TabBar` | the area the tabs share (measures its width: compact, medium, wide), one tab in it, the page tokens and the toolbar ([Layout](#layout)) | every tab |
+| `empty` → `EmptyBox` | the dashed empty state of a section | board columns, inbox |
+| `empty` → `EmptyState` | a whole tab with nothing to show: the dashed box, centred, at most 480 px | Skills & MCPs, plugin tabs |
 | `section-label` | the uppercase 12 px heading | settings, plugin details, Skills & MCPs details, sheets |
 | `dialog` | `OVERLAY`, `DIALOG` and `DialogHeader`: the web UI's dialog | New chat, plugin confirmations, Skills & MCPs dialogs |
 | `board/ColumnTabs` | the phone board's column tabs over the pager (pill follows the finger, `warning` dot when a card waits) | board, plugin boards on the board's columns |
@@ -177,7 +214,9 @@ Home Screen title, app name, icons. "Kanban" describes the layout, not the produ
 ## Checking a design change
 
 `app/e2e/design-shots.spec.ts` screenshots Board and Skills & MCPs in every look (desktop 1440×900 and
-phone 390×844, light and dark) when `SHOTS_DIR` is set; `home-unchanged.spec.ts`,
+phone 390×844, light and dark) when `SHOTS_DIR` is set; `layout.spec.ts` screenshots every tab at 1024,
+1440 and 1920 px, at 1440 with the chat pane open and on a phone, light and dark (and checks the page
+sizes without `SHOTS_DIR`); `home-unchanged.spec.ts`,
 `inbox-automations.spec.ts` and `plugins.spec.ts` do the same for the inbox and plugins. Take them on
 the base branch and on the change, in both engines, and compare:
 
@@ -188,6 +227,9 @@ SHOTS_DIR=/tmp/shots-after npx playwright test    # on the change
 ```
 
 Running dots pulse and the inbox shows the real clock, so those pixels differ between runs anyway.
+
+The screenshots of the layout are in `docs/images/layout/`: `<engine>-<scheme>-<size>-<tab>.png`
+(`size` 1024, 1440, 1920, 1440-chat, phone; `tab` board, inbox, library, mails).
 
 The comparison images of the Skills & MCPs redesign are in `docs/images/library/`:
 `compare-<engine>-<form>-<scheme>-<screen>.png` (before left, after right; `board`, `library`,

@@ -5,6 +5,19 @@ All notable changes. The backend + web UI and the app share one repository; app 
 
 ## Unreleased – universal spike
 
+### One responsive layout for every tab
+- Board, Inbox, Skills & MCPs and plugin tabs share one layout (`app/src/components/ui/page.tsx`): they lay
+  out for the width the tab area has (the chat pane next to it takes some), *compact* < 720, *medium*
+  720–1199 or *wide* ≥ 1200 px; same outer padding (12 / 16 px), the same bordered toolbar and centred empty states.
+- **Inbox fills the space like the other tabs** (no more 760 px strip): from medium on "Needs you" and the
+  history sit side by side as two panes; compact (phones, a narrow window) stays one column. Text lines in
+  history rows keep a readable measure (680 px).
+- Board and plugin boards no longer squeeze their columns next to a wide chat pane: below 180 px per column
+  they scroll sideways. Skills & MCPs: grid columns from the tab's width (1 / 2 / 3, 4 from 1600 px).
+- The header's search field gives way so "New chat" stays in a 1024 px window.
+- Tokens and rules: [design.md, Layout](docs/design.md#layout). Screenshots of every tab at 1024, 1440,
+  1920, 1440 with the chat pane and on a phone, light and dark, both engines: `docs/images/layout/`.
+
 ### Agents working in the background
 - **A Paseo agent whose turn ended but whose background tasks still run** (subagents started with
   `run_in_background`, background shells, monitors) is no longer "idle": it has the new state
