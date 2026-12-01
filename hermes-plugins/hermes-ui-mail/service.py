@@ -19,6 +19,10 @@ _SERVER_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 METHODS = ("servers", "detect", "list_threads", "get_thread", "analyze", "create_draft", "send")
 
 
+PAGE = 15
+MAX_PAGES = 12
+
+
 def _err(kind: str, message: str) -> dict:
     return {"ok": False, "error": {"kind": kind, "message": str(message)[:500]}}
 
@@ -54,7 +58,7 @@ class MailService:
             raise AdapterError("no_server", "no mail server configured (Settings → Plugins → Mails → MCP server)")
         return server
 
-    def _mcp(self, server: str, tool: str, args: dict) -> Any:
+    def _mcp(self, server: str, tool: str, args: dict, *, whole: bool = False) -> Any:
         try:
             schema = self._tool_schema(server, tool)
         except Exception:  # best effort: without a schema the template is sent as it is
@@ -64,6 +68,8 @@ class MailService:
             env = self._call(server, tool, args, self._timeout)
         except PermissionError as exc:
             raise AdapterError("not_allowed", f"{exc} (plugins.entries.{self._id}.mcp_allowlist)") from exc
+        if whole and isinstance(env, dict) and env.get("truncated"):
+            raise AdapterError("truncated", f"{tool} returned more than Hermes passes to plugins")
         return adapters.payload(env)
 
     def _allowlist(self) -> list[str]:
@@ -150,8 +156,28 @@ class MailService:
             days = _int(params.get("days"), 7, 1, 365)
             op = spec["list_threads"]
             fetch = limit if spec["kind"] == "threads" else min(adapters.MAX_THREADS, limit * 3)
-            data = self._mcp(server, op["tool"], adapters.fill(op["args"], adapters.values(query=_str(params.get("query"), 500) or None, limit=fetch, days=days)))
-            items = [x for x in adapters.first_list(data, op.get("items", [])) if isinstance(x, dict)]
+            query = _str(params.get("query"), 500) or None
+            # Pages of at most PAGE items; a page that Hermes had to cut (too large) is fetched again at half
+            # the size. Further pages only when the result names a next-page token.
+            items: list = []
+            token: Optional[str] = None
+            page = min(fetch, PAGE)
+            for _ in range(MAX_PAGES):
+                want = min(page, fetch - len(items))
+                try:
+                    data = self._mcp(server, op["tool"], adapters.fill(op["args"], adapters.values(query=query, limit=want, days=days, page_token=token)), whole=True)
+                except AdapterError as exc:
+                    if exc.kind == "truncated" and page > 1:
+                        page = max(1, page // 2)
+                        continue
+                    if exc.kind == "truncated" and items:
+                        break
+                    raise
+                items += [x for x in adapters.first_list(data, op.get("items", [])) if isinstance(x, dict)]
+                token = adapters.next_page(data)
+                if len(items) >= fetch or not token:
+                    break
+            items = items[:fetch]
             fields = op.get("fields")
             if spec["kind"] == "threads":
                 threads = [adapters.thread_summary(x, fields) for x in items]
