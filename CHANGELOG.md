@@ -5,6 +5,30 @@ All notable changes. The backend + web UI and the app share one repository; app 
 
 ## Unreleased – universal spike
 
+### Settings, redone; installing plugins
+- **Settings keep the app header** (desktop): they open as an area of the home screen under the same
+  header as Board, Inbox and Skills & MCPs, with the sections on the left (General, Board, Notifications,
+  Connection & devices, Plugins, About) and the open one on the right at a readable width, in compact rows
+  (label and description left, control right). A plugin's settings open in the same place (*Plugins ›
+  Name*). Esc goes back one level, a tab leaves Settings, ⌘, toggles them. Phone: a list of sections, one
+  screen each. Deep links `/settings?section=<id>`, `/settings/plugins/<id>` (the old `/plugins/<id>`
+  redirects); demo `/demo?settings=plugins/<id>`.
+- **Plugins:** each plugin shows icon, name, version, source (bundled / installed), state and a switch,
+  plus a **gear** for its settings and a menu: settings, reload (no backend restart), logs and errors,
+  remove (installed plugins only).
+- **Install a plugin** from a **ZIP** (file dialog, drag and drop on the desktop) or a **URL** (https ZIP,
+  GitHub repository, tree or release). The backend unpacks and checks it first (Zip-Slip, symlinks, size
+  limits, zip bombs, manifest, import rules) and runs nothing; a confirmation shows name, version, source
+  and the capabilities it asks for, with a clear warning that plugins run with the backend's rights.
+  Installed plugins start switched off; installing again is an update. New routes `POST
+  /api/plugins/install`, `POST /api/plugins/install/confirm`, `DELETE /api/plugins/:id`, `POST
+  /api/plugins/:id/reload`, `GET /api/plugins/:id/logs`; code goes to `data/plugin-packages/`.
+  **Backend changed:** update the backend to install plugins. See
+  [ADR 0017](docs/decisions/0017-installing-plugins-and-settings-layout.md), [plugins.md](docs/plugins.md#installing-a-plugin).
+- Theme tokens for the new sizes: `text-title` (17 px, a phone screen's header), `max-w-content` (720 px),
+  `w-dialog` / `w-dialog-lg` (560 / 640 px).
+- Esc in a dialog no longer also closes the screen behind it.
+
 ### Fixes
 - **Agents button no longer greys out the app** (desktop): the agents list threw on an agent linked
   `via: "transcript"` (the usual case: the chat started it), and the render error unmounted the whole app.

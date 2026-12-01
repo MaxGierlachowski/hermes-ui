@@ -204,7 +204,8 @@ actions come from a backend module. What protects what:
 
 | Risk | Control |
 |---|---|
-| Plugin code in the backend (full Node authority) | v1 loads only plugins bundled in this repository (`server/plugins/<id>/`), reviewed like any other code; no install from a URL or the UI. A module may import only `src/plugins/api.mjs` and its own `./*.mjs` files and must not use `process`, `globalThis`, `fetch`, network objects, `eval`, `new Function`, `require` or `import()`: the host refuses it at load time and a test checks every bundled plugin. A tripwire, not a sandbox: a child-process runner comes before any third-party plugin. |
+| Plugin code in the backend (full Node authority) | Bundled plugins (`server/plugins/<id>/`) are reviewed like any other code. Plugins the user installs (Settings → Plugins, ZIP or https URL; [ADR 0017](decisions/0017-installing-plugins-and-settings-layout.md)) run with the same authority: the confirmation dialog says so before anything is installed, shows the exact source and what the plugin asks for, and installed plugins start **switched off** until the user consents. Every module, bundled or installed, may import only `src/plugins/api.mjs` and its own `./*.mjs` files and must not use `process`, `globalThis`, `fetch`, network objects, `eval`, `new Function`, `require` or `import()`: the host refuses it before it is written or loaded. A tripwire, not a sandbox: install only plugins from sources you trust; a child-process runner is the next step. |
+| A malicious or broken package (Zip-Slip, symlinks, zip bombs, oversized downloads) | Installing is two steps: the backend unpacks into a staging folder and checks, nothing runs; only the confirmation installs. Own ZIP reader (stored/deflate, no ZIP64, no encryption); entry names must be relative without `..`, backslashes, drive letters, NUL or control characters; symlinks and special entries are refused; 10 MB packed, 50 MB unpacked, 500 entries, every entry inflated with its declared size as the ceiling and CRC-checked. URLs: https only, no credentials, the final URL after redirects must be https, 30 s timeout, a hard byte cap while streaming. Ids of bundled plugins and reserved ids are refused; an installed id is replaced only with an explicit `replace` (an update the dialog names). Code lands in `data/plugin-packages/<id>/<sha256>/` (`0600`, directories `0700`), never in `server/`. Install routes sit behind the normal authentication. |
 | Plugin code in the clients (XSS, token theft) | None: plugins return declarative JSON views rendered by the app's own components. Markdown goes through the app's renderer, which shows raw HTML as text. Unknown sections become a placeholder. |
 | A plugin doing more than it said | Capabilities, default deny (`storage`, `inbox`, `push`, `hermes.chat`, `hermes.rpc:<companion>`), granted by the user when switching it on; a version that asks for more is stopped until the user consents again. No raw network, file or environment access in the API. |
 | Secrets in responses, files or logs | Settings of type `secret` are write-only: stored in `data/plugins/secrets.json` (0600) or `HERMES_UI_PLUGIN_<ID>_<KEY>`, never part of an API response (the UI shows "set"), never in `config.json`. |
@@ -213,8 +214,9 @@ actions come from a backend module. What protects what:
 | Bypassing authentication | All plugin routes sit behind the same gate as the rest of `/api` (token, device cookie, iroh allow-list, or the proxy in proxy mode). Plugins cannot add routes of their own. |
 | A crashing plugin | Hook errors are caught (502, logged), hooks time out (30 s, actions 180 s), timers go through `ctx.every` / `ctx.after`, which catch. The rest of the backend keeps running. |
 
-Known limits: any paired device or proxy user can approve an external action (there are no per-device
-scopes yet); bundled plugins run in the backend process with its permissions.
+Known limits: any paired device or proxy user can approve an external action and install a plugin
+(there are no per-device scopes yet); bundled and installed plugins run in the backend process with its
+permissions; packages are not signed (the user decides by source).
 
 ## What is stored where
 
@@ -230,6 +232,7 @@ scopes yet); bundled plugins run in the backend process with its permissions.
 | `data/plugins/config.json` | Which plugins are on, the capabilities granted, their settings (no secrets) | `0600`, directory `0700` |
 | `data/plugins/secrets.json` | Secret plugin settings (write-only in the UI) | `0600` |
 | `data/plugins/<id>/` | A plugin's own storage (e.g. the Mails plugin's thread cache, with retention) | `0600`, directory `0700` |
+| `data/plugin-packages/` | Installed plugins' code (`<id>/<sha256>/`), `installed.json` (source, version, time), `.staging/` (checked, not yet confirmed; wiped on start) | `0600`, directories `0700` |
 | `data/tailscale/` | State of the userspace Tailscale daemon (Tailscale modes) | Directory `0700` |
 | Browser | iroh key and remembered endpoint, preferences, the device cookie | Browser storage |
 | Mobile app | iroh key and gateway in Keystore / Keychain; cache and media in the app's documents directory | OS app sandbox |
