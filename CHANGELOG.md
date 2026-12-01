@@ -5,6 +5,22 @@ All notable changes. The backend + web UI and the app share one repository; app 
 
 ## Unreleased – universal spike
 
+### Plugins
+- **Plugin host** ([ADR 0015](docs/decisions/0015-plugin-host.md), [docs/plugins.md](docs/plugins.md)):
+  bundled backend plugins add tabs next to Board and Inbox. Settings → Plugins: switch on with consent
+  to the plugin's capabilities, a settings form from its manifest, write-only secrets.
+- Plugins return declarative views (board, detail with summary, facts, messages, checklist, draft,
+  feedback, buttons); the app renders them on phone, tablet, desktop and the web build. Cards move by drag
+  or menu (desktop) and long-press (touch). Plugin tabs in the bottom bar, the header (⌘5–⌘9) and the palette;
+  deep links `#/plugin:<id>[/<item>]`.
+- External actions (send, delete, …) need a setting, a confirmation with the backend's summary and a
+  one-time approval bound to the item's revision and content; each one is recorded in the inbox.
+- Capabilities default-deny (`storage`, `inbox`, `push`, `hermes.chat`, `hermes.rpc:<companion>`); plugin
+  modules may import only `src/plugins/api.mjs` (checked at load time and by a test).
+- New: `HERMES_UI_PLUGINS`, `HERMES_UI_PLUGINS_DEV`, `HERMES_UI_PLUGIN_<ID>_<KEY>`; push switch *Plugins*;
+  inbox source `plugin`. Board and Inbox are unchanged while no plugin is on. Web UI: plugin tabs say
+  "open in the app". Demo: `/demo?tab=plugin:example`, `/demo?plugins=off`.
+
 ### 0.4.0-rc: behind an agentbox, and still on its own
 - **Proxy mode** (`HERMES_UI_AUTH=proxy`, `HERMES_UI_PROXY_SECRET`), **base path**
   (`HERMES_UI_BASE_PATH`), `HERMES_UI_PAIRING_URL`, `HERMES_UI_HOST`, ported from 0.3.x to this line.

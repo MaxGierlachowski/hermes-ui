@@ -42,6 +42,9 @@ Settings come from CLI flags, then environment variables, then `.env`, then the 
 | `HERMES_UI_AUTOMATIONS_BACKFILL_HOURS` | `--automations-backfill-hours` | `0` | First start only: also add the runs of the last N hours. Later starts continue where the last one stopped. |
 | `HERMES_UI_AUTOMATIONS_IGNORE` | `--automations-ignore` | – | Job names, job ids or webhook routes (comma separated, case-insensitive) that never go into the inbox. |
 | `HERMES_UI_AUTOMATIONS_INTERVAL` | `--automations-interval` | `15` | Seconds between scans of `$HERMES_HOME/cron/output` and the webhook sessions (minimum 5). |
+| `HERMES_UI_PLUGINS` | `--plugins` | `on` | `off` = no plugin is loaded and `/api/plugins` answers with an empty list ([plugins.md](plugins.md)). Which plugins are on and their settings live in `data/plugins/config.json`, set in Settings → Plugins. |
+| `HERMES_UI_PLUGINS_DEV` | `--plugins-dev` | `off` | `on` = also list developer plugins (the example plugin). |
+| `HERMES_UI_PLUGIN_<ID>_<KEY>` | – | – | A plugin's secret setting from the environment (wins over the one saved in Settings), e.g. `HERMES_UI_PLUGIN_EXAMPLE_TOKEN`. |
 | `HERMES_UI_NOTIFY_TOKEN` | `--notify-token` | – | Optional second token that may only call `POST /api/notify` (scripts, other Hermes profiles). `hermes-ui notify` prefers it. In proxy mode it is the only way for scripts, and only on direct loopback. |
 | `PASEO_DAEMON_URL` | `--paseo-url` | from `PASEO_MCP_CONFIG`, else `ws://127.0.0.1:6767/ws` | Paseo daemon. |
 | `PASEO_MCP_CONFIG` | `--paseo-mcp-config` | `~/.config/paseo-mcp/config.json` | Where the daemon URL is read from. |

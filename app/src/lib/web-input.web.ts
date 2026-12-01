@@ -63,8 +63,11 @@ export function useComposerKeys(ref: RefObject<unknown>, opts: { onSend: () => v
 
 const CARD_MIME = 'application/x-hermes-session'
 
-/** A board card: draggable to another column (HTML5 drag & drop) and a right-click menu. */
-export function useCardDrag(ref: RefObject<unknown>, id: string, onContextMenu?: (at: { x: number; y: number }) => void) {
+/**
+ * A board card: draggable to another column (HTML5 drag & drop) and a right-click menu. `mime` keeps
+ * boards apart (a plugin's cards only drop onto that plugin's columns).
+ */
+export function useCardDrag(ref: RefObject<unknown>, id: string, onContextMenu?: (at: { x: number; y: number }) => void, mime = CARD_MIME) {
   const menu = useRef(onContextMenu)
   menu.current = onContextMenu
   useEffect(() => {
@@ -72,7 +75,7 @@ export function useCardDrag(ref: RefObject<unknown>, id: string, onContextMenu?:
     if (!node) return
     node.draggable = true
     const onStart = (e: DragEvent) => {
-      e.dataTransfer?.setData(CARD_MIME, id)
+      e.dataTransfer?.setData(mime, id)
       e.dataTransfer?.setData('text/plain', id)
       if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
       node.style.opacity = '0.45'
@@ -91,11 +94,11 @@ export function useCardDrag(ref: RefObject<unknown>, id: string, onContextMenu?:
       node.removeEventListener('dragend', onEnd)
       node.removeEventListener('contextmenu', onCtx)
     }
-  }, [ref, id])
+  }, [ref, id, mime])
 }
 
-/** A column as a drop target for cards; returns true while a card hovers over it. */
-export function useColumnDrop(ref: RefObject<unknown>, onDrop: (id: string) => void) {
+/** A column as a drop target for cards (of `mime`); returns true while a card hovers over it. */
+export function useColumnDrop(ref: RefObject<unknown>, onDrop: (id: string) => void, mime = CARD_MIME) {
   const [over, setOver] = useState(false)
   const latest = useRef(onDrop)
   latest.current = onDrop
@@ -103,7 +106,7 @@ export function useColumnDrop(ref: RefObject<unknown>, onDrop: (id: string) => v
     const node = el(ref)
     if (!node) return
     let depth = 0
-    const isCard = (e: DragEvent) => !!e.dataTransfer?.types.includes(CARD_MIME)
+    const isCard = (e: DragEvent) => !!e.dataTransfer?.types.includes(mime)
     const onEnter = (e: DragEvent) => { if (isCard(e)) { depth++; setOver(true) } }
     const onOver = (e: DragEvent) => { if (isCard(e)) { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'move' } }
     const onLeave = (e: DragEvent) => { if (isCard(e) && --depth <= 0) { depth = 0; setOver(false) } }
@@ -112,7 +115,7 @@ export function useColumnDrop(ref: RefObject<unknown>, onDrop: (id: string) => v
       e.preventDefault()
       depth = 0
       setOver(false)
-      const id = e.dataTransfer!.getData(CARD_MIME)
+      const id = e.dataTransfer!.getData(mime)
       if (id) latest.current(id)
     }
     node.addEventListener('dragenter', onEnter)
@@ -125,7 +128,7 @@ export function useColumnDrop(ref: RefObject<unknown>, onDrop: (id: string) => v
       node.removeEventListener('dragleave', onLeave)
       node.removeEventListener('drop', onDropEv)
     }
-  }, [ref])
+  }, [ref, mime])
   return over
 }
 

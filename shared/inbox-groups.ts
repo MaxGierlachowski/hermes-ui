@@ -4,7 +4,7 @@
 import type { InboxItem, InboxSource } from './types'
 
 // Same list as AUTOMATION_SOURCES in types.ts; a type-only import keeps this file runnable under `node --test`.
-const AUTOMATION_SOURCES: readonly InboxSource[] = ['cron', 'webhook', 'notify']
+const AUTOMATION_SOURCES: readonly InboxSource[] = ['cron', 'webhook', 'notify', 'plugin']
 
 export type InboxKindFilter = 'all' | 'requests' | 'done' | 'error'
 /** Chats = Hermes sessions, Agents = Paseo agents, Automations = cron, webhook, notify. */

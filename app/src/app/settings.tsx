@@ -21,6 +21,7 @@ import { PermissionNotice } from '@/components/PermissionNotice'
 import { Switch } from '@/components/ui/switch'
 import { automationPush, loadAutomationPush, saveAutomationPush, type AutomationPush } from '@/lib/push-settings'
 import { haptic } from '@/lib/haptics'
+import { PluginsSection } from '@/components/plugins/PluginSettings'
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -55,6 +56,7 @@ const AUTOMATION_SWITCHES: { key: keyof AutomationPush; label: string; hint: str
   { key: 'automations', label: 'Automationen: Meldungen', hint: 'Cron- und Webhook-Läufe, die etwas melden' },
   { key: 'automationErrors', label: 'Automationen: Fehler', hint: 'Fehlgeschlagene oder blockierte Läufe, notify mit Level error' },
   { key: 'notify', label: 'Nachrichten von Skripten (notify)', hint: 'POST /api/notify und hermes-ui notify' },
+  { key: 'plugins', label: 'Plugins', hint: 'Meldungen eingeschalteter Plugins (ohne Inhalt)' },
 ]
 
 export default function Settings() {
@@ -69,6 +71,7 @@ export default function Settings() {
   const [keep, setKeep] = useState<KeepAliveMode>(keepAliveMode())
   const [notifBlocked, setNotifBlocked] = useState(false)
   const [auto, setAuto] = useState<AutomationPush>(automationPush())
+  const pluginsOn = useStore((s) => s.plugins.some((p) => p.enabled))
   const b = getBackend()
 
   useEffect(() => { AsyncStorage.getItem('hk_theme').then((v) => v && setTheme(v as typeof theme)) }, [])
@@ -113,6 +116,10 @@ export default function Settings() {
           <Choice options={[{ id: '0', label: t('Cron/System ausblenden') }, { id: '1', label: 'Cron/System' }]} value={system ? '1' : '0'} onChange={(v) => setPrefs({ system: v === '1' })} />
         </Section>
 
+        <Section title="Plugins">
+          <PluginsSection />
+        </Section>
+
         <Section title={t('Benachrichtigungen')}>
           {Platform.OS === 'web' ? (
             <Text className="text-sm text-muted-foreground">{t('Solange die App läuft (auch nur im Tray), kommen neue Inbox-Einträge als Systembenachrichtigung; ein Klick öffnet den Chat.')}</Text>
@@ -129,13 +136,13 @@ export default function Settings() {
             </>
           )}
           <View className="gap-3 border-t border-border pt-3">
-            {AUTOMATION_SWITCHES.map((sw) => (
+            {AUTOMATION_SWITCHES.filter((sw) => sw.key !== 'plugins' || pluginsOn).map((sw) => (
               <View key={sw.key} className="flex-row items-center gap-3">
                 <View className="min-w-0 flex-1">
                   <Text className="text-sm">{t(sw.label)}</Text>
                   <Text className="text-xs text-muted-foreground">{t(sw.hint)}</Text>
                 </View>
-                <Switch value={auto[sw.key]} onValueChange={(v) => { setAuto((a) => ({ ...a, [sw.key]: v })); saveAutomationPush({ [sw.key]: v }) }} accessibilityLabel={t(sw.label)} />
+                <Switch value={auto[sw.key] !== false} onValueChange={(v) => { setAuto((a) => ({ ...a, [sw.key]: v })); saveAutomationPush({ [sw.key]: v }) }} accessibilityLabel={t(sw.label)} />
               </View>
             ))}
           </View>

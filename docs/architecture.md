@@ -180,7 +180,8 @@ child process and use the token and device cookies instead of iroh identities. S
 
 `GET /api/events` is a Server-Sent Events stream. Events include `session` (a card changed), `delta`
 and `message` (streaming replies), `removed`, `reload`, `inbox`, `inbox-item`, `inbox-read`,
-`gateway`, `remote` and `devices`. A comment ping every 20 s keeps tunnels open. The response sets
+`gateway`, `remote`, `devices`, `plugins` (the plugin catalog changed) and `plugin` (`{ plugin, type, ids }`:
+refetch that plugin's views). Clients ignore events they do not know. A comment ping every 20 s keeps tunnels open. The response sets
 `Cache-Control: no-store, no-transform` and `X-Accel-Buffering: no` so proxies do not buffer it.
 
 Paseo agent changes push the cards of every session that references the agent. An open Paseo
@@ -212,6 +213,31 @@ and anything in `HERMES_UI_IMAGE_ROOTS`. Details in [security.md](security.md#fi
 - **Per device:** kinds to push, quiet hours, and "skip while the app is visible" (the UI reports its
   visibility). The payload carries the chat title and the kind, nothing from the chat itself.
 
+## Plugins
+
+Bundled plugins (`server/plugins/<id>/`: `plugin.json`, `server.mjs`, `demo.mjs`) add tabs. Design:
+[ADR 0015](decisions/0015-plugin-host.md); writing one: [plugins.md](plugins.md).
+
+```mermaid
+flowchart LR
+  client["App (phone, desktop, web build)<br/>GenericBoard, PluginDetail"] -->|"/api/plugins/* (auth gate)"| host
+  subgraph backend["hermes-ui backend"]
+    host["plugins/host.mjs<br/>load, import check, files"] --> core["plugins/core.mjs<br/>registry, capabilities,<br/>settings, approvals, routes"]
+    core -->|ctx| plugin["server/plugins/&lt;id&gt;/server.mjs"]
+    core --> files[("data/plugins/<br/>config, secrets, storage")]
+    core --> inbox["inbox / push"]
+  end
+  core -->|"plugin.&lt;companion&gt;.* (JSON-RPC)"| hgw["Hermes gateway"]
+  hgw --> companion["companion Hermes plugin<br/>ctx.call_mcp, ctx.llm.complete_structured"]
+```
+
+- `core.mjs` has no Node imports: `host.mjs` connects it to files, crypto, the gateway, inbox, push and
+  HTTP; the app's demo mode connects it to memory (`app/src/lib/demo-plugins.ts`).
+- Views are JSON (`shared/plugins.ts`, `viewVersion` 1). The app has one tab list (`lib/tabs.ts`) for the
+  bottom bar, the header, ⌘5–⌘9 and the palette; a plugin item opens in the split pane (desktop) or as
+  `/plugin/<id>/<item>` (phone).
+- `web/` lists plugin tabs and shows "open in the app" for them.
+
 ## Caches
 
 | Where | What |
@@ -224,7 +250,7 @@ and anything in `HERMES_UI_IMAGE_ROOTS`. Details in [security.md](security.md#fi
 
 | Path | Contents |
 |---|---|
-| `server/` | Backend: `server.mjs` (HTTP API, SSE, column logic), `src/` (Hermes client, `state.db` reader, Paseo adapter, inbox, push, iroh, tunnels, devices, config), `bin/` (CLI), `scripts/` (LaunchAgent generator), `examples/`, `test/` (unit tests). |
+| `server/` | Backend: `server.mjs` (HTTP API, SSE, column logic), `src/` (Hermes client, `state.db` reader, Paseo adapter, inbox, push, iroh, tunnels, devices, config, `plugins/` host), `plugins/` (bundled plugins), `bin/` (CLI), `scripts/` (LaunchAgent generator), `examples/`, `test/` (unit tests). |
 | `web/` | React 19 + Vite + Tailwind 4 + shadcn/ui PWA. `e2e/` holds the Playwright tests (touch targets, mobile behaviour, desktop pixel regression). |
 | `app/` | Expo SDK 58 app (Expo Router, NativeWind) for iOS, Android and, through react-native-web, the web and the desktop app. Platform layers are `*.web.ts` files next to their native versions. `modules/expo-iroh/` is the native iroh client (Rust + UniFFI, Kotlin, Swift). |
 | `desktop-app/` | Tauri 2 shell (Rust) around the app's web build: menu, tray, Keychain, the backend as a sidecar ([desktop-app.md](desktop-app.md), [ADR 0012](decisions/0012-universal-app.md)). |

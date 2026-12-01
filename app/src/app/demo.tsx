@@ -3,11 +3,12 @@ import { View } from 'react-native'
 import { router, useLocalSearchParams } from 'expo-router'
 import { requestRecordingPermissionsAsync } from 'expo-audio'
 import { setTab, startDemo, toast, useStore } from '@/lib/store'
-import { showInboxItem, showThread } from '@/lib/nav'
+import { showInboxItem, showPluginItem, showThread } from '@/lib/nav'
+import { parsePluginTab } from '@shared/plugins'
 
 /**
  * <scheme>://demo starts the demo mode without the pairing screen (for reviewers and screenshots).
- * Optional: ?tab=inbox, ?thread=<demo chat id>, ?item=<inbox entry id> (the inbox at that entry, like a notification's tap), ?long=<n> (adds a chat with n messages, id demo-long), ?board=<n> (n chats in Done),
+ * Optional: ?tab=inbox|plugin:<id>, ?open=<plugin item> (with a plugin tab), ?plugins=off (no plugins), ?thread=<demo chat id>, ?item=<inbox entry id> (the inbox at that entry, like a notification's tap), ?long=<n> (adds a chat with n messages, id demo-long), ?board=<n> (n chats in Done),
  * ?selftest=microphone|camera (asks for the device at once; checks a build's permission setup). Ignored while the app is paired with a backend.
  */
 async function selfTest(kind: 'microphone' | 'camera') {
@@ -18,15 +19,17 @@ async function selfTest(kind: 'microphone' | 'camera') {
 }
 
 export default function DemoRoute() {
-  const { tab, thread, item, long, board, selftest } = useLocalSearchParams<{ tab?: string; thread?: string; item?: string; long?: string; board?: string; selftest?: string }>()
+  const { tab, thread, item, long, board, selftest, plugins, open } = useLocalSearchParams<{ tab?: string; thread?: string; item?: string; long?: string; board?: string; selftest?: string; plugins?: string; open?: string }>()
   const auth = useStore((s) => s.auth)
   const demo = useStore((s) => s.demo)
   useEffect(() => {
     if (auth === 'unknown') return
     ;(async () => {
-      if (!demo && auth !== 'ok') await startDemo({ longThread: Number(long) || undefined, board: Number(board) || undefined })
-      setTab(tab === 'inbox' ? 'inbox' : 'board')
+      if (!demo && auth !== 'ok') await startDemo({ longThread: Number(long) || undefined, board: Number(board) || undefined, plugins: plugins !== 'off' })
+      const pluginTab = parsePluginTab(tab)
+      setTab(tab === 'inbox' ? 'inbox' : pluginTab ? (tab as `plugin:${string}`) : 'board')
       router.replace('/')
+      if (pluginTab && open) showPluginItem(pluginTab.plugin, open)
       if (thread) showThread(thread)
       if (item) showInboxItem(item)
       // Permission check of a build: ask for the device at once, so the system dialog shows without

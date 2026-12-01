@@ -5,8 +5,8 @@ import type { Upload } from '@shared/types'
 
 export type DroppedImage = { uri: string; upload: Upload }
 export function useComposerKeys(_ref: RefObject<unknown>, _opts: { onSend: () => void; onImages: (images: DroppedImage[]) => void }) {}
-export function useCardDrag(_ref: RefObject<unknown>, _id: string, _onContextMenu?: (at: { x: number; y: number }) => void) {}
-export function useColumnDrop(_ref: RefObject<unknown>, _onDrop: (id: string) => void): boolean { return false }
+export function useCardDrag(_ref: RefObject<unknown>, _id: string, _onContextMenu?: (at: { x: number; y: number }) => void, _mime?: string) {}
+export function useColumnDrop(_ref: RefObject<unknown>, _onDrop: (id: string) => void, _mime?: string): boolean { return false }
 export function useSplitResize(_ref: RefObject<unknown>, _onResize: (dx: number) => void, _onEnd?: () => void) {}
 export const isWebDesktop = false
 /** Window-wide key handler (web); return true when the key was handled. */

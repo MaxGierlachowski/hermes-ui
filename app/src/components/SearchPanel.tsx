@@ -13,6 +13,7 @@ import { Icon } from '@/components/ui/icon'
 import { COLUMN_COLOR, StatusDot, sourceIcon } from '@/components/status'
 import { Kbd } from '@/components/ui/kbd'
 import { searchChats, useStore, type SearchHit } from '@/lib/store'
+import { pluginTabs } from '@/lib/tabs'
 import { relTime, t } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { shadow } from '@/lib/shadow'
@@ -101,12 +102,15 @@ export function SearchPanel({ palette = false, onClose, onPick, onCommand }: { p
   }, [q])
 
   const sessions = useStore((st) => st.sessions)
+  const plugins = useStore((st) => st.plugins)
+  // Plugin tabs join the actions (⌘5 … ⌘9 in the order of the header).
+  const commands = useMemo(() => [...PALETTE_COMMANDS.slice(0, 3), ...pluginTabs(plugins).map((tb, i) => ({ id: tb.id, label: tb.label, icon: tb.icon, hint: i < 5 ? `⌘${i + 5}` : undefined })), ...PALETTE_COMMANDS.slice(3)], [plugins])
   const recent = useMemo(() => (palette ? Object.values(sessions).filter((x) => !x.system).sort((x, y) => y.updatedAt - x.updatedAt).slice(0, 5) : []), [sessions, palette])
   const groups: Item[] = []
   if (palette && q.trim().length < 2) {
     // Empty palette like the web UI: the most recently active chats, then the actions.
     if (!q.trim() && recent.length) groups.push({ kind: 'group', label: t('Zuletzt aktiv') }, ...recent.map((session) => ({ kind: 'hit' as const, hit: { session } })))
-    const cmds = PALETTE_COMMANDS.filter((c) => !q.trim() || t(c.label).toLowerCase().includes(q.trim().toLowerCase()))
+    const cmds = commands.filter((c) => !q.trim() || t(c.label).toLowerCase().includes(q.trim().toLowerCase()))
     if (cmds.length) groups.push({ kind: 'group', label: t('Aktionen') }, ...cmds.map((cmd) => ({ kind: 'cmd' as const, cmd })))
   } else {
     for (const g of ['title', 'content'] as const) {
