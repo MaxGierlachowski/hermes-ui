@@ -22,6 +22,9 @@ All notable changes. The backend + web UI and the app share one repository; app 
   agent starts) or Paseo's own `paseo.parent-agent-id` link an agent to everything its parent is linked to,
   recursively, like `predecessor`.
 - No new indicator: the card is simply in Doing, with the notes it already had.
+- The wake file is re-read as soon as the plugin writes it, before a card is built and right after an agent
+  update, not only every 2 s: in the live probe the card showed Waiting for about a second between the
+  agent's end and the next read.
 - **Backend changed.** See [features.md, Linking agents to chats](docs/features.md#linking-agents-to-chats) and
   [ADR 0019](docs/decisions/0019-doing-until-nothing-is-pending.md).
 

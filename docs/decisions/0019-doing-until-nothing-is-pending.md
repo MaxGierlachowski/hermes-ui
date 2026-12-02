@@ -24,7 +24,10 @@ to Doing, and the inbox counted the chat as done.
    lists, per session (`session_key`, `session_id`), the events not yet handed to Hermes (`pending`, `since`)
    and when Hermes accepted the last turn (`injected_at`, kept 10 minutes). It is rewritten atomically on
    every change and at least every `heartbeat_seconds` (30), emptied on unload. The board reads the main home
-   and every profile every 2 s and maps the session to its card through the lineage (`rootOf`).
+   and every profile when the file changes (`fs.watch`), right before it builds a card (at most every 250 ms),
+   shortly after an agent update and at least every 2 s, and maps the session to its card through the
+   lineage (`rootOf`). The agent's end and the plugin's entry arrive within milliseconds of each other, so
+   the card does not show Waiting in between.
 2. **Pending wake = Doing.** A card whose session has `pending > 0`, or an `injected_at` newer than its last
    activity, is in Doing (`agentColumn({ wake })`). After that the chat's own state takes over: a queued
    admission or a running turn is Doing already (`columnFor`), and the turn's end writes activity newer than

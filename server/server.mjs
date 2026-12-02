@@ -304,7 +304,10 @@ function paseoFor(sessionId) {
   return sortAgents(list);
 }
 // Follow-up turns on their way (src/wake-state.mjs): a helper finished, Hermes has not started the turn
-// with its result yet. Re-read every 2 s; cards whose answer changed are pushed.
+// with its result yet. Re-read when the plugin writes the file (fs.watch), right before a card is built
+// (at most every 250 ms: only a stat when nothing changed), after an agent update, and every 2 s; cards
+// whose answer changed are pushed. The agent's end and the plugin's entry arrive within milliseconds of
+// each other, so a card never shows Waiting in between.
 const wakeState = new WakeState({ hermesHome: HERMES_HOME });
 let wakeByRoot = new Map();
 let wakeSig = '';
@@ -320,7 +323,29 @@ function refreshWake() {
   } catch (err) { console.error('wake state', err.message); return []; }
 }
 refreshWake();
-const wakeFor = (row, lv) => wakePending(wakeByRoot.get(row.id), Math.max(row.last_activity_at || 0, (lv?.at || 0) / 1000));
+let wakeReadAt = 0;
+function freshWake(force = false) {
+  if (!force && Date.now() - wakeReadAt < 250) return;
+  wakeReadAt = Date.now();
+  for (const id of refreshWake()) pushCard(id);
+}
+const wakeWatchers = new Map(); // directory -> fs.FSWatcher
+function watchWake() {
+  for (const file of wakeState.files()) {
+    const dir = path.dirname(file);
+    if (wakeWatchers.has(dir) || !fs.existsSync(dir)) continue;
+    try {
+      const w = fs.watch(dir, () => freshWake(true));
+      w.on('error', () => { w.close(); wakeWatchers.delete(dir); });
+      wakeWatchers.set(dir, w);
+    } catch { /* not watchable: the timer still reads it */ }
+  }
+}
+watchWake();
+const wakeFor = (row, lv) => {
+  freshWake();
+  return wakePending(wakeByRoot.get(row.id), Math.max(row.last_activity_at || 0, (lv?.at || 0) / 1000));
+};
 // All agents of a chat: Paseo agents and Hermes' own children.
 const agentsFor = (sessionId) => sortAgents([...paseoFor(sessionId), ...hermesAgents.agentsFor(sessionId)]);
 // Chats with a running Hermes child: re-checked on a timer (a process can end without a state.db write,
@@ -340,6 +365,8 @@ paseo.on('agent', (id) => {
   if (labelSig.get(id) !== sig) { labelSig.set(id, sig); linksDirty = true; }
   for (const sid of new Set([...before, ...sessionsOfAgent(id)])) pushCard(sid);
   observeAgent(id);
+  // A finished agent's wake entry may land a moment after its update: look again shortly.
+  if (!isBusyState(paseo.view(id).state)) setTimeout(() => freshWake(true), 400).unref?.();
 });
 paseo.on('status', (ok) => {
   console.log(`paseo ${ok ? `connected (${paseo.sourceLabel})` : 'disconnected'}`);
@@ -622,7 +649,8 @@ function poll() {
 setInterval(poll, 1500);
 setInterval(() => {
   // Pushed again once the wake answer flips (a notice injected, a turn that started, a stale file).
-  for (const id of refreshWake()) pushCard(id);
+  freshWake(true);
+  watchWake();
 }, 2000);
 setInterval(() => {
   for (const [id, sig] of childWatch) {
