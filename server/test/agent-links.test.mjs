@@ -16,6 +16,8 @@ test('labels: origin_ref, hermes_chat_id and hermes_session_id name a session; u
   assert.deepEqual(labelSessions({ origin_ref: 's1', hermes_chat_id: 's2', hermes_session_id: 's1', other: 's2' }, (id) => known.has(id)), ['s1', 's2']);
   assert.deepEqual(labelSessions({ origin_ref: 'slack:C123' }, (id) => known.has(id)), []);
   assert.deepEqual(labelSessions(null), []);
+  // an agent of a one-shot chat of another profile: only the chat that ran it is a card here
+  assert.deepEqual(labelSessions({ hermes_session_id: 'bot-1', hermes_parent_session_id: 's1' }, (id) => known.has(id)), ['s1']);
 });
 
 test('a label links the agent to that session with rel created', () => {

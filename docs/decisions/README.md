@@ -25,6 +25,7 @@ supersedes it and says so.
 | [0017](0017-installing-plugins-and-settings-layout.md) | Installing plugins from a ZIP or a URL; Settings inside the app shell | Proposed |
 | [0018](0018-background-tasks-keep-agents-busy.md) | A Paseo agent with running background tasks counts as busy | Accepted |
 | [0019](0019-doing-until-nothing-is-pending.md) | A chat stays in Doing until nothing of its work is pending | Accepted |
+| [0020](0020-other-profiles-on-the-board.md) | Other Hermes profiles show on the card of the chat that started their work | Accepted |
 
 ## Adding a record
 

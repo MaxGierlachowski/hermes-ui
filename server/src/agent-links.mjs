@@ -13,7 +13,9 @@
 // link to a continued or child session counts for the card the board shows. Pure: no I/O here.
 // Contract: docs/features.md "Linking agents to chats".
 
-export const SESSION_LABELS = ['origin_ref', 'hermes_chat_id', 'hermes_session_id'];
+// hermes_parent_session_id: hermes-paseo-bridge 0.3 sets it on agents of a one-shot chat of another profile
+// (`hermes -p <name> chat -q`) that a chat ran through the terminal tool; the agent belongs to that chat.
+export const SESSION_LABELS = ['origin_ref', 'hermes_chat_id', 'hermes_session_id', 'hermes_parent_session_id'];
 export const PREDECESSOR_LABEL = 'predecessor';
 export const PARENT_LABELS = ['parent_agent', 'paseo.parent-agent-id'];
 export const VIA_RANK = { manual: 4, label: 3, transcript: 2, successor: 1, parent: 1 };
