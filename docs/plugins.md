@@ -84,7 +84,14 @@ use `process`, `globalThis`, `fetch`, `WebSocket`, `eval`, `new Function`, `requ
 v1 loads only plugins bundled in the repository (reviewed code). `server/plugins/example/` is the
 smallest complete plugin and the host's test fixture; `server/plugins/mails/` (with its companion Hermes
 plugin `hermes-plugins/hermes-ui-mail/`) is the full example: setup states, timers, a cache with retention,
-an external action and AI work in Hermes.
+an external action, AI work in Hermes, and connector state kept in step with the board (archive, labels,
+threads handled elsewhere). Its companion's RPC methods (`list_threads`, `get_thread`, `thread_state`,
+`archive` / `unarchive`, `list_labels` / `label` / `unlabel`, `analyze`, `classify_labels`, `create_draft`,
+`send`), the capabilities it reports (`caps`) and the custom-mapping keys are in
+[hermes-plugins/hermes-ui-mail/README.md](../hermes-plugins/hermes-ui-mail/README.md). A pattern worth copying:
+ask the companion what the connector can do and degrade per feature (Mails: no archive tool → "Archive" works
+on the board only, with a hint; an older companion without `caps` → a hint to update it), and never guess a
+state the connector did not report.
 
 ### Manifest (`plugin.json`)
 

@@ -569,7 +569,7 @@ STATE_FIELDS = {"labels": ["labelIds", "label_ids", "labels"], "folder": ["folde
 
 
 def is_system_label(label_id: str, kind: Any = None) -> bool:
-    """Gmail-style system labels (INBOX, UNREAD, CATEGORY_*, …) and whatever the server marks as system."""
+    """System labels of thread-based servers (INBOX, UNREAD, CATEGORY_*, …) and whatever the server marks as system."""
     if isinstance(kind, str) and kind.lower() == "system":
         return True
     return label_id.upper() in SYSTEM_LABELS or label_id.upper().startswith("CATEGORY_")

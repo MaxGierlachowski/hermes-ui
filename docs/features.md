@@ -233,14 +233,14 @@ with the board's meaning; the finer status is a badge on the card:
 | **New** | it is new or has a new message, not analysed yet |
 | **Doing** | Hermes works on it: analysing, proposing again after feedback, creating the draft, sending |
 | **Waiting** | it is your turn: a proposal (*Vorschlag* / *Überarbeitet*), a draft created (*Entwurf angelegt*), an error (*Fehler*) |
-| **Done** | only by you: done, ignore (*Ignoriert*) or a send you confirmed (*Gesendet*); a new message puts it back to New |
+| **Done** | by you: done, archive (*Archiviert*) or a send you confirmed (*Gesendet*); or by your mailbox: the thread left the inbox there (*Im Postfach erledigt*). A new message puts it back to New |
 
 - Hermes reads every new thread and writes a **summary of the whole thread**, **proposed actions** and a
   **reply draft** (in the thread's language, with your style and signature from the settings).
 - In a thread's detail: edit the draft, **Create as draft** (in your mailbox), **Send** (only if the mail
   server can send and *Allow sending* is on; always with a confirmation that shows the exact mail), give
   **feedback** and get a new proposal, **open as chat** (a prefilled Hermes chat that runs when you send it),
-  *Do it with Hermes* per proposed action, *Done* / *Ignore*, and the original messages.
+  *Do it with Hermes* per proposed action, *Archive*, *Done*, and the original messages.
 - A new message in a thread puts it back to *New* and analyses it again. A draft that goes to addresses not
   in the thread is flagged.
 - Any mail MCP server Hermes has: the companion Hermes plugin `hermes-ui-mail` maps the operations to the
@@ -249,6 +249,27 @@ with the board's meaning; the finer status is a badge on the card:
   the tab explains the setup.
 - Sync every N minutes (setting) or *Sync now*; inbox only by default, last N days, at most N threads; cached
   threads are dropped after the retention time. A push says how many new threads there are, nothing more.
+
+**The mailbox follows the board** (needs a mail server whose tools can change labels, see the companion's README):
+
+- **Handled in your mail app:** a card whose thread the list no longer returns is looked up in the mailbox
+  (up to 20 per sync). Archived, deleted, in the trash or not found → *Done* with the badge *Im Postfach
+  erledigt* ("Done in mailbox"). When the mail server's answer does not tell, the card stays as it is.
+- **Archive** (every card's detail): takes the thread out of the inbox (removes `INBOX`; nothing is deleted,
+  trashed, marked as spam or as read) and moves the card to *Done* (*Archiviert*). It replaces *Ignore*; older
+  ignored cards show as *Archiviert* "on the board only" and can still be archived in the mailbox. Without a
+  server that can archive, the button only clears the card on the board and says so. When Hermes finds no
+  reply and nothing to do, *Archive* is the first button; *Archive when nothing is to do* (setting, off) does
+  it by itself.
+- **Done archives too** (*Done archives in the mailbox*, on by default): the *Done* button, a confirmed send and
+  moving a card to Done (drag or the card menu) take the thread out of the inbox; moving it back to New or
+  Waiting puts it into the inbox again.
+- **Labels** (*Set labels automatically*, on): every analysis picks fitting labels among your mailbox's own
+  labels (never system labels), guided by *Label rules* ("Invoices: invoices and receipts", one per line), and
+  sets the missing ones. A later analysis removes only labels the plugin set itself; labels you set are never
+  touched. Threads analysed before get a label-only pass (5 per run). Labels show as chips on the card and in
+  the detail ("Labels set by Hermes"); a failure shows *Fehler* with the reason, once. New labels are created
+  only with *Create missing labels* (off) and a server that can.
 
 ## How it talks to Hermes
 

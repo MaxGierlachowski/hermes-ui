@@ -555,14 +555,16 @@ export default definePlugin({
     }
     const sent = t.stage === 'sent';
     const working = t.column === 'doing';
-    if (a || t.draft) sections.push({ type: 'draft', id: 'draft', title: tx(lang, 'draft'), value: draft, editable: !sent && !working });
+    const draftSection = a || t.draft ? [{ type: 'draft', id: 'draft', title: tx(lang, 'draft'), value: draft, editable: !sent && !working }] : [];
     const send = canSend(s, st);
     // Archive: on every card that is not out of the inbox yet; first when Hermes says there is nothing to do.
     const canArchive = !!st.caps?.archive;
     const archivable = t.column !== 'done' || (canArchive && t.inInbox !== false && t.stage !== 'archived_elsewhere');
     const nothing = !!a && a.needs_reply === false && !a.proposed_actions?.length && t.column !== 'done';
     const archiveButton = archivable ? [{ action: 'archive', label: tx(lang, t.column === 'done' && canArchive ? 'archiveMailbox' : 'archive'), style: nothing ? 'primary' : 'ghost', effect: 'internal', disabled: working }] : [];
+    // Nothing to do: the buttons (Archive first) right below the summary, the draft after them.
     if (nothing) sections.push({ type: 'status', state: 'info', text: tx(lang, 'nothingToDo') });
+    else sections.push(...draftSection);
     sections.push({
       type: 'buttons', buttons: [
         ...(nothing ? archiveButton : []),
@@ -574,6 +576,7 @@ export default definePlugin({
       ],
     });
     if (archivable && !canArchive) sections.push({ type: 'status', state: 'info', text: tx(lang, st.caps?.old ? 'companionOld' : 'noArchive') });
+    if (nothing) sections.push(...draftSection);
     if (a && !send) sections.push({ type: 'status', state: 'info', text: s.allowSend ? tx(lang, 'draftOnly') : tx(lang, 'sendOff') });
     if (a) sections.push({ type: 'feedback', id: 'feedback', title: tx(lang, 'feedback'), placeholder: tx(lang, 'feedbackHint'), button: { action: 'revise', label: tx(lang, 'regenerate'), style: 'secondary', effect: 'internal' } });
     if (thread?.messages?.length) {
