@@ -1,14 +1,17 @@
-// Usage limits: an agent (a Paseo agent on one Claude account, or Hermes' own model credentials) hit its
-// session/usage limit. The chat is not done and does not need the user: someone (an orchestrator, a cron,
-// the user) restarts the work on another account, or after the earliest reset. Until then the card stays
-// in Doing with an indicator (docs/features.md "Usage limits").
+// Usage limits: something a chat waits for (one of its Paseo agents, or Hermes' own model credentials) hit
+// its session/usage limit. The chat is not done and does not need the user. The card shows one general
+// indicator, "Limit reached" (with "free from HH:MM" when the reset is known), and stays in Doing while
+// the work is blocked (docs/features.md "Usage limits", docs/decisions/0021-limit-blocks-until-work-goes-on.md).
 //
-//   switching  limit hit, another account is free: a successor takes over soon (target account if known)
-//   waiting    limit hit, every account is limited: the next one is free at `resetAt`
+//   limited   blocked: the limited agent (or Hermes' last turn) has nobody who took over, and the account
+//             it would continue on is not free yet
+//   resuming  the account is free again: the work is being continued (once per limit, by the server) and
+//             the indicator goes away as soon as it runs; if it does not start, after `resumeTimeout`
 //
-// Ends when a successor (labels.predecessor) is at work, or when the window is over: `switchTimeout` after
-// the hit for switching, `resetAt + grace` for waiting. After that the agent is a plain error again.
-// Pure: no I/O here; the caller passes agents, accounts and the clock.
+// It ends by itself when the work goes on: the agent runs again, a successor (labels.predecessor) or a
+// later agent of the chat took over, Hermes' next turn starts or ends without a limit. No target account
+// is ever promised: only the account the work actually continues on decides.
+// Pure: no I/O here; the caller passes agents, pools and the clock.
 
 /** Text of a usage/session limit (not a context-window or output-token limit). */
 const LIMIT_HIT = /\b(?:usage|session|weekly|daily|monthly|hourly|\d+-hour|opus|sonnet|plan|account|rate)\s+limit\b|\blimit\s+(?:reached|hit|exceeded)\b|\bhit\s+(?:your|the)\s+(?:\w+\s+)?limit\b|\bout of (?:extra )?usage\b|\brate[_ -]?limit(?:ed|_error)?\b|\bquota\b|\b429\b|too many requests|\bresets?\s+(?:at\s+|on\s+|in\s+)?\d/i;
@@ -106,6 +109,8 @@ export function agentLimit(a, { now = Date.now() / 1000, zone, extraText } = {})
   if (!text) return null;
   // Only an agent that stopped: error (or needs-attention because of the error), or archived with the error.
   if (['running', 'background', 'finished', 'idle'].includes(a.state)) return null;
+  // A lastError that outlived a later good turn (Paseo status no longer "error") is history.
+  if (!a.archived && a.state !== 'archived' && a.status && !['error', 'closed'].includes(a.status)) return null;
   const at = toSecs(a.updatedAt) ?? now;
   return { at, resetAt: parseReset(text, { now: at, zone }), text: limitSentence(text) };
 }
@@ -125,65 +130,146 @@ export function limitSentence(text) {
   return hit.length > 160 ? `${hit.slice(0, 159)}…` : hit;
 }
 
-export const LIMIT_DEFAULTS = { switchTimeout: 15 * 60, grace: 10 * 60 };
+/**
+ * Times in seconds. grace: after a reset before the work counts as free (clocks, cached usage);
+ * fallbackWait: a limit without a known reset is over after this (Claude's session window);
+ * resumeTimeout: how long "resuming" shows (and no second resume is sent) before it gives up;
+ * maxAge: older hits are history; poolLag: pool data must be this much newer than the hit to say "free".
+ */
+export const LIMIT_DEFAULTS = { grace: 2 * 60, fallbackWait: 5 * 3600, resumeTimeout: 10 * 60, maxAge: 7 * 86400, poolLag: 150 };
+
+const cfgOf = (opts) => ({ ...LIMIT_DEFAULTS, ...Object.fromEntries(Object.entries(opts || {}).filter(([, v]) => v != null)) });
 
 /**
- * The usage-limit state of a card, or null.
+ * The limit that blocks a card's Paseo work, or null.
+ * The newest limited agent the chat started or steers (archived ones too: the gap until a successor), unless
+ * the work went on: a successor (successorOf) of it exists, or an agent of the chat was created after the hit.
  * @param {object} o
- * @param {object[]} o.agents  the card's agents (paseo chips with lastError/updatedAt/successorOf; archived ones too)
- * @param {{ id: string, label?: string, limited: boolean, resetAt: number|null, active?: boolean, usable?: boolean }[]|null} [o.accounts]
- *   the account pool (null: unknown). limited: no session left now; resetAt: when it is free again.
+ * @param {object[]} o.agents  the card's agents (paseo chips with lastError/updatedAt/createdAt/successorOf)
  * @param {number} [o.now]  unix seconds
- * @param {{ switchTimeout?: number, grace?: number, zone?: string }} [o.opts]
- * @param {(agentId: string) => string|null} [o.limitTextOf]  limit text found in an agent's timeline
- * @returns {null | { state: 'switching'|'waiting', agentId: string, agentTitle: string, account: string|null, target: string|null, since: number, resetAt: number|null, until: number, text: string }}
+ * @param {(agentId: string) => string|null} [o.limitTextOf]  limit text at the end of an agent's timeline
+ * @returns {null | { source: 'paseo', agentId: string, agentTitle: string, account: string|null, archived: boolean, since: number, resetAt: number|null, text: string }}
  */
-export function cardLimit({ agents, accounts = null, now = Date.now() / 1000, opts = {}, limitTextOf = () => null }) {
-  const { switchTimeout, grace } = { ...LIMIT_DEFAULTS, ...opts };
-  const owned = (agents || []).filter((a) => a.rel !== 'watches');
-  // Agents a successor took over from: the switch happened (if the successor hits a limit too, its own
-  // limit counts from then on).
+export function paseoBlock({ agents, now = Date.now() / 1000, opts = {}, limitTextOf = () => null }) {
+  const { maxAge } = cfgOf(opts);
+  const owned = (agents || []).filter((a) => a.rel !== 'watches' && a.provider !== 'hermes');
   const handled = new Set(owned.map((a) => a.successorOf).filter(Boolean));
   let best = null;
   for (const a of owned) {
     if (handled.has(a.id)) continue;
     const lim = agentLimit(a, { now, zone: opts.zone, extraText: limitTextOf(a.id) });
-    if (!lim) continue;
+    if (!lim || now - lim.at > maxAge) continue;
     if (!best || lim.at > best.lim.at) best = { a, lim };
   }
   if (!best) return null;
   const { a, lim } = best;
-  const pool = Array.isArray(accounts) ? accounts : null;
-  const others = pool ? pool.filter((x) => x.id !== a.account && x.label !== a.account && x.usable !== false) : [];
-  const free = others.filter((x) => !x.limited);
-  // Earliest reset among the pool (the agent's own account included), else what the message says.
-  const resets = pool ? pool.filter((x) => x.limited && x.resetAt).map((x) => x.resetAt) : [];
-  const nextFree = resets.length ? Math.min(...resets) : lim.resetAt;
-  const base = { agentId: a.id, agentTitle: a.title || a.id.slice(0, 8), account: a.account || null, since: lim.at, text: lim.text };
-  if (pool?.length && !free.length) {
-    // An old hit (its own reset long over, or older than a week) is history, not a wait.
-    if ((lim.resetAt && now >= lim.resetAt + grace) || now - lim.at > 7 * 86400) return null;
-    const until = (nextFree ?? lim.at + switchTimeout) + grace;
-    return now < until ? { ...base, state: 'waiting', target: null, resetAt: nextFree ?? null, until } : null;
+  // Restarted without the label: a newer agent of the chat carries the work on.
+  if (owned.some((x) => x.id !== a.id && (toSecs(x.createdAt) ?? 0) > lim.at)) return null;
+  return { source: 'paseo', agentId: a.id, agentTitle: a.title || a.id.slice(0, 8), account: a.account || null, archived: !!a.archived || a.state === 'archived', since: lim.at, resetAt: lim.resetAt, text: lim.text };
+}
+
+/** The block of Hermes' own chat from its last turn's limit (hermesLimit, stored), or null while a turn runs. */
+export function hermesBlock(lim, { now = Date.now() / 1000, running = false, opts = {} } = {}) {
+  if (!lim || running || now - lim.at > cfgOf(opts).maxAge) return null;
+  return { source: 'hermes', agentId: null, agentTitle: 'Hermes', account: null, archived: false, since: lim.at, resetAt: lim.resetAt ?? null, text: lim.text, provider: lim.provider || null };
+}
+
+/** Free once the reset (+ grace) passed, or, with no reset known, after fallbackWait. */
+function byTime(block, now, o) {
+  const at = block.resetAt ? block.resetAt + o.grace : block.since + o.fallbackWait;
+  return now >= at ? { recovered: true, resetAt: null } : { recovered: false, resetAt: block.resetAt ?? null };
+}
+
+/**
+ * Whether a Paseo block is over by its account: the account the agent continues on (the pool's active one,
+ * where paseo-multi-account opens resumed and new chats; else the agent's own) is free. Pool data counts
+ * only when read well after the hit (`poolAt`, the usage is cached); without it, by the reset time.
+ * @returns {{ recovered: boolean, resetAt: number|null }}  resetAt: when that account is free (unknown: null)
+ */
+export function paseoRecovery(block, pool, { now = Date.now() / 1000, poolAt = 0, opts = {} } = {}) {
+  const o = cfgOf(opts);
+  const list = Array.isArray(pool) && pool.length ? pool : null;
+  const next = list && (list.find((x) => x.active && x.usable !== false) || list.find((x) => x.id === block.account || x.label === block.account));
+  if (next && next.usable !== false) {
+    if (next.limited) return next.resetAt ? { recovered: now >= next.resetAt + o.grace, resetAt: next.resetAt } : byTime(block, now, o);
+    if (poolAt >= block.since + o.poolLag) return { recovered: true, resetAt: null };
   }
-  if (now < lim.at + switchTimeout) {
-    const target = free.find((x) => x.active)?.label || free[0]?.label || free[0]?.id || null;
-    return { ...base, state: 'switching', target, resetAt: nextFree ?? null, until: lim.at + switchTimeout };
+  return byTime(block, now, o);
+}
+
+/**
+ * Hermes' credential pool for one provider from ~/.hermes/auth.json (credential_pool), status fields only:
+ * [{ label, status: 'ok'|'exhausted'|'dead', until }]. Hermes clears an exhausted credential lazily (on its
+ * next pick), so `until` is computed here the way Hermes does: last_error_reset_at, else last_status_at +
+ * ttl. Nothing else of the file is read or kept.
+ */
+export function hermesPoolFromAuth(doc, provider, { ttl = 3600 } = {}) {
+  const pools = doc?.credential_pool;
+  if (!pools || typeof pools !== 'object') return null;
+  const names = provider && Array.isArray(pools[provider]) ? [provider] : Object.keys(pools).filter((k) => Array.isArray(pools[k]));
+  const out = [];
+  for (const name of names) {
+    for (const c of pools[name]) {
+      if (!c || typeof c !== 'object') continue;
+      const status = c.last_status === 'exhausted' || c.last_status === 'dead' ? c.last_status : 'ok';
+      const until = status === 'exhausted' ? (Number(c.last_error_reset_at) || (Number(c.last_status_at) ? Number(c.last_status_at) + ttl : null)) : null;
+      out.push({ provider: name, label: String(c.label || ''), status, until, clearedAt: Number(c.status_cleared_at) || null });
+    }
   }
-  // Switch window over and no successor: if the message names a reset still ahead, nobody was free after
-  // all (or no account data): waiting until then. Otherwise a plain error.
-  if (!pool && lim.resetAt && now < lim.resetAt + grace) return { ...base, state: 'waiting', target: null, resetAt: lim.resetAt, until: lim.resetAt + grace };
-  return null;
+  return out;
+}
+
+/**
+ * Whether Hermes' block is over: a credential that was exhausted is due again, or the pool was reset by
+ * hand after the hit (`hermes auth reset`). Without exhausted credentials in the file (a model cooldown,
+ * an upstream limit), by the reset time Hermes named.
+ */
+export function hermesRecovery(block, creds, { now = Date.now() / 1000, opts = {} } = {}) {
+  const o = cfgOf(opts);
+  const list = Array.isArray(creds) ? creds.filter((c) => c.status !== 'dead') : [];
+  if (list.some((c) => c.clearedAt && c.clearedAt > block.since)) return { recovered: true, resetAt: null };
+  const out = list.filter((c) => c.status === 'exhausted' && c.until);
+  if (!out.length) return byTime(block, now, o);
+  const first = Math.min(...out.map((c) => c.until));
+  return now >= first + o.grace ? { recovered: true, resetAt: null } : { recovered: false, resetAt: first };
+}
+
+/** One resume per limit event: the key of a block (its source, agent or chat, and the time of the hit). */
+export const blockKey = (block, sessionId) => `${block.source}:${block.agentId || sessionId}:${Math.floor(block.since)}`;
+
+/**
+ * The indicator of a card and whether to continue the work now.
+ * @param {object} o
+ * @param {object|null} o.block  paseoBlock / hermesBlock
+ * @param {{ recovered: boolean, resetAt: number|null }} o.recovery
+ * @param {{ at: number, ok?: boolean }|null} [o.resume]  the resume sent for this block (key), if any
+ * @param {boolean} [o.canResume]  a way to continue exists (paseo write path / gateway) and is switched on
+ * @param {boolean} [o.busy]  the chat itself runs a turn or a wake is on its way: it may take over; wait
+ * @returns {{ limit: object|null, resume: boolean }}
+ */
+export function limitState({ block, recovery, resume = null, canResume = true, busy = false, now = Date.now() / 1000, opts = {} }) {
+  if (!block) return { limit: null, resume: false };
+  const o = cfgOf(opts);
+  const view = { source: block.source, agentId: block.agentId, agentTitle: block.agentTitle, account: block.account, since: block.since, text: block.text };
+  if (resume?.at) {
+    // Sent: "resuming" until the work runs (the block ends) or the timeout; a failed send counts the same,
+    // nothing is sent twice for one limit.
+    return { limit: now - resume.at < o.resumeTimeout ? { ...view, state: 'resuming', resetAt: null } : null, resume: false };
+  }
+  if (!recovery?.recovered) return { limit: { ...view, state: 'limited', resetAt: recovery?.resetAt ?? block.resetAt ?? null }, resume: false };
+  // Free again: continue now (unless the chat is busy and may do it itself); nothing to continue with: gone.
+  if (!canResume) return { limit: null, resume: false };
+  return { limit: { ...view, state: 'resuming', resetAt: null }, resume: !busy };
 }
 
 // Codes of Hermes' error surface (tui_gateway contracts: ErrorSurface.code, the failover reason) that
 // mean a usage/rate limit. Billing (credits used up) has no reset and stays a plain error.
-const HERMES_LIMIT_CODES = new Set(['rate_limit', 'usage_window', 'usage_limit']);
+const HERMES_LIMIT_CODES = new Set(['rate_limit', 'upstream_rate_limit', 'usage_window', 'usage_limit']);
 
 /**
- * The limit a Hermes turn ended with (message.complete payload), or null: { at, resetAt, text }.
- * Hermes rotates within its credential pool by itself, so a turn that still ends on a limit means no
- * credential of the pool is free: the chat waits for the reset.
+ * The limit a Hermes turn ended with (message.complete payload), or null: { at, resetAt, text, provider }.
+ * Hermes rotates within its credential pool and retries inside the turn by itself, so a turn that still
+ * ends on a limit means no credential of the pool is free: the chat is blocked until one is.
  */
 export function hermesLimit(p, { now = Date.now() / 1000, zone } = {}) {
   if (!p?.error) return null;
@@ -192,16 +278,18 @@ export function hermesLimit(p, { now = Date.now() / 1000, zone } = {}) {
   if (!HERMES_LIMIT_CODES.has(es.code) && !usage && !isLimitText(p.error)) return null;
   if (es.code === 'billing') return null;
   const resetAt = Number(es.resets_at) || (usage?.resets_at_ms ? Math.floor(usage.resets_at_ms / 1000) : null) || parseReset(p.error, { now, zone });
-  return { at: now, resetAt: resetAt || null, text: limitSentence(usage?.message || p.error) };
+  return { at: now, resetAt: resetAt ? Math.floor(resetAt) : null, text: limitSentence(usage?.message || p.error), provider: es.provider || null };
 }
 
-/** The card limit of Hermes' own chat from its last turn's limit (hermesLimit), or null. */
-export function hermesCardLimit(lim, { now = Date.now() / 1000, running = false, opts = {} } = {}) {
-  if (!lim || running) return null;
-  const { switchTimeout, grace } = { ...LIMIT_DEFAULTS, ...opts };
-  const until = (lim.resetAt ?? lim.at + switchTimeout) + grace;
-  if (now >= until) return null;
-  return { state: 'waiting', source: 'hermes', agentId: null, agentTitle: 'Hermes', account: null, target: null, since: lim.at, resetAt: lim.resetAt, until, text: lim.text };
+/**
+ * Hermes waits inside a running turn for a rate limit ("⏳ rate limited — resets in 12m, retrying in 60s
+ * (attempt 1/3)", a thinking.delta / status.update line): { at, resetAt, text }, or null.
+ */
+export function hermesRetryLimit(text, { now = Date.now() / 1000, zone } = {}) {
+  const s = String(text || '');
+  if (!/rate[ -]?limited|usage limit|limit reached/i.test(s) || !isLimitText(s)) return null;
+  const reset = s.match(/resets?\s+in\s+([^,;()]+)/i);
+  return { at: now, resetAt: parseReset(reset ? `resets in ${reset[1]}` : s, { now, zone }), text: limitSentence(s.replace(/^[^\p{L}\d]+/u, '')) };
 }
 
 /**

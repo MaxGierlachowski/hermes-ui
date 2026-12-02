@@ -35,8 +35,9 @@ import { callsOf, paseoItem, paseoTool } from './src/paseo-calls.mjs';
 import { linkRel, mergeLink, outputIds, paseoTerminal, REL_RANK } from './src/paseo-cli.mjs';
 import { HermesAgents } from './src/hermes-agents.mjs';
 import { agentColumn, agentsBusy, isBusyState, sortAgents } from './src/agent-column.mjs';
-import { cardLimit, hermesCardLimit, hermesLimit, isLimitText, limitSentence } from './src/agent-limit.mjs';
-import { Accounts } from './src/accounts.mjs';
+import { blockKey, hermesBlock, hermesLimit, hermesRecovery, hermesRetryLimit, isLimitText, limitSentence, limitState, paseoBlock, paseoRecovery } from './src/agent-limit.mjs';
+import { Accounts, HermesPool } from './src/accounts.mjs';
+import { LimitStore } from './src/limit-store.mjs';
 import { extraLinks, mergeCardLinks } from './src/agent-links.mjs';
 import { WakeState, wakePending } from './src/wake-state.mjs';
 import { Library } from './src/library/index.mjs';
@@ -379,8 +380,11 @@ paseo.on('log', (m) => console.log(m));
 const isEmptyShell = (row) => SYSTEM_SOURCES.has(row.source) && !row.message_count && !row.ended_at
   && Date.now() / 1000 - row.started_at >= 90 && !board.data.created[row.id];
 
-// ---------- usage limits (src/agent-limit.mjs, docs/features.md "Usage limits") ----------
-const LIMIT_OPTS = { switchTimeout: cfg.limits.switchTimeout, grace: cfg.limits.grace };
+// ---------- usage limits (src/agent-limit.mjs, docs/features.md "Usage limits", ADR 0021) ----------
+const LIMIT_OPTS = { grace: cfg.limits.grace };
+// Hermes' own last-turn limits and the continuations sent (one per limit), across restarts.
+const limitStore = new LimitStore(cfg.dataDir);
+const hermesPool = new HermesPool({ hermesHome: HERMES_HOME });
 // Limit text from the end of an agent's timeline, for agents whose lastError does not say it: only the
 // sentence naming the limit is kept (nothing else of the transcript). agentId -> { sig, text|null }
 const timelineLimits = new Map();
@@ -400,26 +404,89 @@ function limitTextOf(a) {
   }).catch(() => {});
   return null;
 }
-// Cards with a limit: re-pushed when the account pool changes and when their state ends by time.
-const limitCards = new Map(); // sessionId -> until (unix s)
-function limitFor(sessionId, agents, lv) {
+
+// What a continuation says. To a Paseo agent: carry on (its chat keeps the whole context). To Hermes (its
+// own limit, or an agent that cannot take a message: archived, no paseo-mcp): a marked notice turn
+// (src/user-markers.mjs shows it as an event, not as the user's words).
+const AGENT_CONTINUE = 'Your usage limit is over. Continue where you left off.';
+function hermesContinue(block) {
+  if (block.source === 'hermes') return '[Hermes UI: usage limit over]\nThe usage limit that stopped your last turn is over. Continue where you left off.';
+  const how = block.archived
+    ? `It is archived: continue its work in a successor (label predecessor=${block.agentId}).`
+    : `Continue it with paseo_send_message (agent_id ${block.agentId}).`;
+  return `[Hermes UI: usage limit over]\nPaseo agent "${block.agentTitle}" (${block.agentId}) stopped on a usage limit; its account is free again. ${how}`;
+}
+const continuing = new Set();
+/** Continues blocked work once (the record is written before sending): the agent itself, else its chat. */
+async function continueWork(sessionId, block, key) {
+  if (continuing.has(key) || limitStore.resume(key)) return;
+  continuing.add(key);
+  const direct = block.source === 'paseo' && !block.archived && paseo.canSend;
+  limitStore.markResume(key, { how: direct ? 'paseo' : 'hermes', sessionId, agentId: block.agentId });
+  try {
+    try {
+      if (!direct) throw Object.assign(new Error('via Hermes'), { skip: true });
+      await paseo.continueAgent(block.agentId, AGENT_CONTINUE);
+    } catch (err) {
+      if (!err.skip) console.warn(`limit: continuing agent ${block.agentId.slice(0, 8)} failed (${err.message}); asking the chat`);
+      const lv = getLive(sessionId);
+      await gateway.submit(sessionId, { text: hermesContinue(block) });
+      lv.running = true; lv.activity = t('started'); lv.at = Date.now();
+      limitStore.updateResume(key, { how: 'hermes' });
+    }
+    limitStore.updateResume(key, { ok: true });
+    console.log(`limit: continued ${block.source === 'hermes' ? `chat ${sessionId.slice(0, 8)}` : `agent ${block.agentId.slice(0, 8)}`} (usage limit over)`);
+  } catch (err) {
+    limitStore.updateResume(key, { ok: false, error: clip(err.message, 200) });
+    console.warn(`limit: continuing ${sessionId.slice(0, 8)} failed: ${err.message}`);
+  } finally {
+    continuing.delete(key);
+    pushCard(sessionId);
+  }
+}
+
+// Cards with a limit: re-checked while it lasts (the pool, the clock and Hermes' auth.json decide when it
+// is over). sessionId -> { at: next check (unix s), hermes: whether it waits for Hermes' credentials }
+const limitCards = new Map();
+function limitFor(row, agents, lv, { done = false, wake = false } = {}) {
+  const sessionId = row.id;
   const now = Date.now() / 1000;
-  const texts = new Map();
-  for (const a of agents) { const x = limitTextOf(a); if (x) texts.set(a.id, x); }
-  const candidates = agents.some((a) => a.provider !== 'hermes' && (isLimitText(a.lastError) || texts.has(a.id)));
-  const limit = (candidates ? cardLimit({ agents, accounts: accounts.pool(), now, opts: LIMIT_OPTS, limitTextOf: (id) => texts.get(id) || null }) : null)
-    || hermesCardLimit(lv?.limit, { now, running: !!lv?.running, opts: LIMIT_OPTS });
-  if (limit) limitCards.set(sessionId, limit.until);
-  else limitCards.delete(sessionId);
+  let limit = null;
+  if (!done) {
+    const texts = new Map();
+    for (const a of agents) { const x = limitTextOf(a); if (x) texts.set(a.id, x); }
+    const candidates = agents.some((a) => a.provider !== 'hermes' && (isLimitText(a.lastError) || texts.has(a.id)));
+    let block = candidates ? paseoBlock({ agents, now, opts: LIMIT_OPTS, limitTextOf: (id) => texts.get(id) || null }) : null;
+    let recovery = null;
+    if (block) recovery = paseoRecovery(block, accounts.pool(), { now, poolAt: accounts.listAt, opts: LIMIT_OPTS });
+    else if (lv?.running && lv.retryLimit) {
+      // Hermes waits inside its running turn for a rate limit: blocked; the turn goes on by itself.
+      const r = lv.retryLimit;
+      block = { source: 'hermes', agentId: null, agentTitle: 'Hermes', account: null, archived: false, since: r.at, resetAt: r.resetAt, text: r.text };
+      recovery = { recovered: false, resetAt: r.resetAt };
+    } else {
+      block = hermesBlock(limitStore.hermesLimit(sessionId), { now, running: !!lv?.running, opts: LIMIT_OPTS });
+      if (block) recovery = hermesRecovery(block, hermesPool.credentials(block.provider), { now, opts: LIMIT_OPTS });
+    }
+    if (block) {
+      const key = blockKey(block, sessionId);
+      const canResume = cfg.limits.resume && !lv?.retryLimit && (gateway.connected || (block.source === 'paseo' && !block.archived && paseo.canSend));
+      const st = limitState({ block, recovery, resume: limitStore.resume(key), canResume, busy: sessionRunning(sessionId, row) || wake, now, opts: LIMIT_OPTS });
+      limit = st.limit;
+      if (st.resume) continueWork(sessionId, block, key);
+    }
+    if (limit) limitCards.set(sessionId, { at: now + (limit.resetAt && limit.resetAt > now ? Math.min(60, limit.resetAt - now + 1) : 60), hermes: block.source === 'hermes' });
+  }
+  if (!limit) limitCards.delete(sessionId);
   return limit;
 }
 accounts.on('change', () => { for (const sid of limitCards.keys()) pushCard(sid); });
-// A limit ends by time (switch timeout, reset + grace): re-check the cards that show one.
+// A limit ends by time (reset, Hermes' credentials, the resume timeout) and by the pool: re-check.
 setInterval(() => {
   const now = Date.now() / 1000;
-  for (const [sid, until] of limitCards) if (now >= until) pushCard(sid);
+  for (const [sid, c] of limitCards) if (now >= c.at) pushCard(sid);
   if (limitCards.size) accounts.pool();
-}, 30_000).unref?.();
+}, 15_000).unref?.();
 
 function toCard(row) {
   const lv = live.get(row.id);
@@ -439,9 +506,10 @@ function toCard(row) {
   const kids = agents.filter((a) => a.provider === 'hermes');
   if (kids.some((a) => a.state === 'running')) childWatch.set(row.id, kids.map((a) => `${a.id}=${a.state}`).join(','));
   else childWatch.delete(row.id);
-  // Usage limit (src/agent-limit.mjs): a Paseo agent of the chat, or Hermes' own last turn, hit a limit.
-  const limit = SYSTEM_SOURCES.has(row.source) ? null : limitFor(row.id, agents, lv);
   const wake = !SYSTEM_SOURCES.has(row.source) && wakeFor(row, lv);
+  // Usage limit (src/agent-limit.mjs): a Paseo agent of the chat, or Hermes itself, is blocked by a limit.
+  // Moved to Done by the user: neither shown nor continued.
+  const limit = SYSTEM_SOURCES.has(row.source) ? null : limitFor(row, agents, lv, { done: !!overridden && column === 'done', wake });
   const ac = agentColumn({ autoColumn, column, overridden: !!overridden, pending: pending.length, system: SYSTEM_SOURCES.has(row.source), agents, limit, wake, t });
   column = ac.column;
   const paseoNote = ac.note;
@@ -450,6 +518,7 @@ function toCard(row) {
     const p = pending[0];
     activity = p.kind === 'approval' ? t('approvalNeeded', { what: p.description || p.command }) : t('question', { what: p.question });
   } else if (paseoNote && autoColumn === 'waiting') activity = limit ? `⏳ ${paseoNote}` : paseoNote;
+  else if (limit && autoColumn === 'doing') activity = `⏳ ${paseoNote || t('limitNote', { title: limit.agentTitle })}`;
   else if (autoColumn === 'doing') activity = lv?.activity || row.last_activity_description || (row.message_count ? t('working') : t('starting'));
   else if (eventActivity(row)) activity = eventActivity(row);
   else if (row.last_assistant) activity = `💬 ${clip(extractMediaTags(row.last_assistant).text, 180)}`;
@@ -463,7 +532,7 @@ function toCard(row) {
     column,
     autoColumn,
     override: !!overridden,
-    running: autoColumn === 'doing' || ((!!paseoNote || wake) && column === 'doing'),
+    running: autoColumn === 'doing' || ((!!paseoNote || wake || !!limit) && column === 'doing'),
     paseoNote,
     ...(limit ? { limit } : {}),
     paseo: agents.map(({ id, title, state, status, rel, account, kind, archived, pendingPermissions, createdAt, updatedAt, provider, match, via, successorOf, predecessorTitle, backgroundTasks }) => ({ id, title, state, status, rel, account, kind, archived, pendingCount: pendingPermissions?.length || 0, createdAt, updatedAt, ...(provider === 'hermes' ? { provider, match } : {}), ...(via && via !== 'transcript' ? { via } : {}), ...(successorOf ? { successorOf, predecessorTitle } : {}), ...(backgroundTasks ? { backgroundTasks } : {}) })),
@@ -545,15 +614,23 @@ gateway.on('event', (ev) => {
   if (ev.execution_generation != null) lv.generation = ev.execution_generation;
   switch (ev.type) {
     case 'message.start':
-      lv.running = true; lv.activity = t('thinking'); break;
+      lv.running = true; lv.activity = t('thinking'); lv.retryLimit = null; break;
     case 'reasoning.delta':
       lv.running = true; if (!/^🔧/.test(lv.activity)) lv.activity = t('thinking'); break;
+    case 'thinking.delta':
+    case 'status.update': {
+      // Hermes waits inside the turn for a rate limit ("rate limited — resets in …, retrying"): blocked.
+      const r = hermesRetryLimit(p.text);
+      if (!r) { if (ev.type === 'thinking.delta') return; break; }
+      lv.running = true; lv.retryLimit = r; lv.activity = `⏳ ${clip(r.text, 160)}`;
+      break;
+    }
     case 'message.delta':
-      lv.running = true; lv.activity = t('writing');
+      lv.running = true; lv.activity = t('writing'); lv.retryLimit = null;
       if (p.text) broadcast('delta', { id, text: p.text });
       break;
     case 'tool.start':
-      lv.running = true;
+      lv.running = true; lv.retryLimit = null;
       lv.activity = `🔧 ${p.name}${p.preview ? `: ${clip(p.preview, 140)}` : ''}`;
       broadcast('message', { id, message: { role: 'tool', toolName: p.name, summary: clip(p.preview, 140), text: '', ts: Date.now() / 1000, live: true } });
       break;
@@ -562,8 +639,10 @@ gateway.on('event', (ev) => {
     case 'message.complete':
       lv.running = false; lv.activity = p.error ? `⚠️ ${clip(p.error, 160)}` : '';
       lv.error = p.error ? { at: Date.now(), text: clip(p.error, 300) } : null;
-      // Hermes' own credentials all hit a limit (it rotates within its pool before a turn fails).
-      lv.limit = hermesLimit(p);
+      lv.retryLimit = null;
+      // Hermes' own credentials all hit a limit (it rotates within its pool and retries before a turn
+      // fails); a turn without one ends it. Stored: the gateway does not replay it after a restart.
+      limitStore.setHermesLimit(id, hermesLimit(p));
       for (const k of lv.prompts.keys()) settledElsewhere(k, 'expired');
       lv.prompts.clear(); // a finished turn has no open prompts (late *.settled may never come)
       pushInbox();
@@ -588,7 +667,6 @@ gateway.on('event', (ev) => {
       break;
     case 'session.title':
     case 'session.info':
-    case 'status.update':
       break;
     default:
       return;

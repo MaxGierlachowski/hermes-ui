@@ -1,10 +1,11 @@
 // Usage limit of a chat (Session.limit, server src/agent-limit.mjs), in three places with the same tones
 // and words: a badge on the board card, a banner above the composer, a minimal chip in the chat header.
-//   switching  info tone, ArrowRightLeft: limit hit, another account takes over
-//   waiting    warning tone, Hourglass: every account is limited, the next is free at HH:MM (live countdown)
+// One general indicator, whatever is blocked (a Paseo agent or Hermes itself); it goes away by itself.
+//   limited   warning tone, Hourglass: "Limit reached", "free from HH:MM" when the reset is known (live countdown)
+//   resuming  info tone, Play: the account is free again, the work is being continued
 import { useEffect, useState } from 'react'
 import { View } from 'react-native'
-import { ArrowRightLeft, Hourglass, type LucideIcon } from 'lucide-react-native'
+import { Hourglass, Play, type LucideIcon } from 'lucide-react-native'
 import type { SessionLimit } from '@shared/types'
 import { Text } from '@/components/ui/text'
 import { Icon } from '@/components/ui/icon'
@@ -27,8 +28,8 @@ export function useNow(ms = 15_000, on = true) {
 }
 
 const LOOK: Record<SessionLimit['state'], { tone: Tone; icon: LucideIcon }> = {
-  switching: { tone: 'info', icon: ArrowRightLeft },
-  waiting: { tone: 'warning', icon: Hourglass },
+  limited: { tone: 'warning', icon: Hourglass },
+  resuming: { tone: 'info', icon: Play },
 }
 
 /** "15:00 (in 2 h 10 min)"; empty once the reset is due. */
@@ -41,27 +42,26 @@ function when(resetAt: number, now: number) {
 export function limitText(l: SessionLimit, now = Date.now()) {
   const hermes = l.source === 'hermes'
   const account = l.account ? t(' auf {account}', { account: l.account }) : ''
-  if (l.state === 'switching') {
-    const short = l.target ? t('Limit · wechselt zu {target}', { target: l.target }) : t('Limit · wird gewechselt')
-    const title = l.target ? t('Limit erreicht, wechselt zu {target}', { target: l.target }) : t('Limit erreicht, wird gewechselt')
-    const body = t('„{agent}“ ist{account} ins Nutzungslimit gelaufen. Ein anderer Account ist frei, die Arbeit geht dort weiter. Bis dahin bleibt die Karte in Doing, du musst nichts tun.', { agent: l.agentTitle, account })
-    return { short, title, body, header: t('Wechsel'), tip: `${title} · ${l.text}` }
+  if (l.state === 'resuming') {
+    const title = t('Limit vorbei, die Arbeit geht weiter')
+    const body = hermes
+      ? t('Das Limit ist vorbei: Hermes setzt den Chat fort. Der Hinweis verschwindet, sobald die Arbeit läuft.')
+      : t('Das Limit ist vorbei: „{agent}“ wird fortgesetzt. Der Hinweis verschwindet, sobald die Arbeit läuft.', { agent: l.agentTitle })
+    return { short: t('Limit vorbei · geht weiter'), title, body, header: t('Weiter'), tip: `${title} · ${l.text}` }
   }
   const at = l.resetAt ? when(l.resetAt, now) : ''
   const due = !!l.resetAt && !at
-  const short = at ? t('Alle im Limit · {when}', { when: at }) : due ? t('Alle im Limit · gleich frei') : t('Alle Accounts im Limit')
-  const title = hermes
-    ? (at ? t('Hermes im Limit, wieder frei um {when}', { when: at }) : due ? t('Hermes im Limit, gleich wieder frei') : t('Hermes im Limit'))
-    : (at ? t('Alle Accounts im Limit, übernimmt um {when}', { when: at }) : due ? t('Alle Accounts im Limit, übernimmt gleich') : t('Alle Accounts im Limit'))
+  const short = at ? t('Limit erreicht · frei ab {when}', { when: atTime(l.resetAt!, now) }) : due ? t('Limit erreicht · gleich frei') : t('Limit erreicht')
+  const title = at ? t('Limit erreicht · frei ab {when}', { when: at }) : due ? t('Limit erreicht · gleich frei') : t('Limit erreicht')
   const body = hermes
-    ? t('Alle Modell-Zugänge von Hermes sind im Nutzungslimit. Sobald einer wieder frei ist, kannst du hier weiterschreiben.')
-    : t('„{agent}“ ist{account} ins Nutzungslimit gelaufen und gerade ist kein anderer Account frei. Sobald der nächste frei wird, übernimmt er. Bis dahin bleibt die Karte in Doing, du musst nichts tun.', { agent: l.agentTitle, account })
-  return { short, title, body, header: l.resetAt ? atTime(l.resetAt, now) : t('Limit'), tip: `${title} · ${l.text}` }
+    ? t('Hermes ist mit den Modell-Zugängen dieses Chats ins Nutzungslimit gelaufen. Sobald einer wieder frei ist, geht der Chat automatisch weiter und dieser Hinweis verschwindet. Bis dahin bleibt die Karte in Doing, du musst nichts tun.')
+    : t('„{agent}“ ist{account} ins Nutzungslimit gelaufen. Sobald der Account wieder frei ist oder die Arbeit auf einem anderen Account weiterläuft, geht es automatisch weiter und dieser Hinweis verschwindet. Bis dahin bleibt die Karte in Doing, du musst nichts tun.', { agent: l.agentTitle, account })
+  return { short, title, body, header: l.resetAt && at ? atTime(l.resetAt, now) : t('Limit'), tip: `${title} · ${l.text}` }
 }
 
-/** Board card: a compact chip, info (switching) or warning (waiting, with the time). */
+/** Board card: a compact chip, warning (limited, with the time when known) or info (resuming). */
 export function LimitBadge({ limit, dense }: { limit: SessionLimit; dense?: boolean }) {
-  const now = useNow(15_000, limit.state === 'waiting' && !!limit.resetAt)
+  const now = useNow(15_000, limit.state === 'limited' && !!limit.resetAt)
   const { tone, icon } = LOOK[limit.state]
   const x = limitText(limit, now)
   return (
@@ -74,7 +74,7 @@ export function LimitBadge({ limit, dense }: { limit: SessionLimit; dense?: bool
 
 /** Chat detail, above the composer: what happened, on which account, what happens next and when. */
 export function LimitBanner({ limit, className }: { limit: SessionLimit; className?: string }) {
-  const now = useNow(15_000, limit.state === 'waiting' && !!limit.resetAt)
+  const now = useNow(15_000, limit.state === 'limited' && !!limit.resetAt)
   const { tone, icon } = LOOK[limit.state]
   const x = limitText(limit, now)
   return (
@@ -87,7 +87,7 @@ export function LimitBanner({ limit, className }: { limit: SessionLimit; classNa
 
 /** Chat header: icon and a short time, the details in the tooltip. */
 export function LimitHeaderChip({ limit }: { limit: SessionLimit }) {
-  const now = useNow(15_000, limit.state === 'waiting' && !!limit.resetAt)
+  const now = useNow(15_000, limit.state === 'limited' && !!limit.resetAt)
   const { tone, icon } = LOOK[limit.state]
   const x = limitText(limit, now)
   return (

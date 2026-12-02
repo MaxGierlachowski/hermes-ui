@@ -64,20 +64,19 @@ export type PaseoItem = {
 }
 
 /**
- * An agent of the chat (or Hermes' own last turn) hit a usage limit; the card stays in Doing (server
- * src/agent-limit.mjs). switching: another account is free (target if known); waiting: every account
- * is limited, the next is free at resetAt. Times in unix seconds; `until`: when the state ends by itself.
+ * Something the chat waits for (one of its Paseo agents, or Hermes' own model credentials) hit a usage
+ * limit and nobody carries the work on yet; the card stays in Doing (server src/agent-limit.mjs).
+ * limited: blocked, free again at resetAt if known; resuming: free again, the work is being continued.
+ * No target account: only the account the work actually continues on counts. Times in unix seconds.
  */
 export type SessionLimit = {
-  state: 'switching' | 'waiting'
-  source?: 'hermes'
+  state: 'limited' | 'resuming'
+  source: 'paseo' | 'hermes'
   agentId: string | null
   agentTitle: string
   account: string | null
-  target: string | null
   since: number
   resetAt: number | null
-  until: number
   text: string
 }
 

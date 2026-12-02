@@ -1,7 +1,7 @@
 import { memo, useState } from 'react'
 import { Pressable, View } from 'react-native'
 import { showPaseo } from '@/lib/nav'
-import { AlertTriangle, Archive, Bell, ChevronRight, Clock, CornerDownRight, FileText, RotateCcw, ShieldCheck, Webhook, Wrench, Zap, type LucideIcon } from 'lucide-react-native'
+import { AlertTriangle, Archive, Bell, ChevronRight, Clock, CornerDownRight, FileText, Hourglass, RotateCcw, ShieldCheck, Webhook, Wrench, Zap, type LucideIcon } from 'lucide-react-native'
 import type { Attachment, PaseoChip, ThreadMessage } from '@shared/types'
 import { stripMediaTags } from '@shared/media-tags'
 import { Text } from '@/components/ui/text'
@@ -38,8 +38,8 @@ function ToolChip({ m }: { m: ThreadMessage }) {
   )
 }
 
-const EVENT_ICON: Record<string, LucideIcon> = { webhook: Webhook, cron: Clock, scheduled: Clock, process: Zap, delegation: Zap }
-const EVENT_LABEL: Record<string, string> = { webhook: 'Webhook', cron: 'Cron', scheduled: 'Geplanter Lauf', process: 'Hintergrundprozess', delegation: 'Subagent', compaction: 'Kontext verdichtet' }
+const EVENT_ICON: Record<string, LucideIcon> = { webhook: Webhook, cron: Clock, scheduled: Clock, process: Zap, delegation: Zap, limit: Hourglass }
+const EVENT_LABEL: Record<string, string> = { webhook: 'Webhook', cron: 'Cron', scheduled: 'Geplanter Lauf', process: 'Hintergrundprozess', delegation: 'Subagent', compaction: 'Kontext verdichtet', limit: 'Limit vorbei' }
 
 function EventCard({ m }: { m: ThreadMessage }) {
   const [open, setOpen] = useState(false)

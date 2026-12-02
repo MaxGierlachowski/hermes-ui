@@ -19,9 +19,9 @@ export const ownedAgents = (agents) => (agents || []).filter((a) => a.rel !== 'w
 
 /**
  * Column and note for a card from Hermes' own column and the chat's agents.
- * `limit` (src/agent-limit.mjs cardLimit): an agent hit a usage limit and is being switched or waits for
- * the next free account; the chat is not done and needs nobody, so it stays in Doing too (an open
- * permission or question still wins: Waiting).
+ * `limit` (src/agent-limit.mjs limitState): an agent of the chat, or Hermes itself, is blocked by a usage
+ * limit (or the work is being continued after it); the chat is not done and needs nobody, so it stays in
+ * Doing however long that takes (an open permission or question still wins: Waiting).
  * `wake` (src/wake-state.mjs): a helper of the chat finished and its follow-up turn is on its way (the
  * notice waits to be injected, or was injected and the turn has not started): Doing, with no note of
  * its own, also over an agent that waits for a permission (Hermes answers that first). The chat's own
@@ -51,7 +51,7 @@ export function agentColumn({ autoColumn, column, overridden, pending, system, a
   } else if (busy.length) {
     note = t(`${k}Running`, { n });
   } else if (limit) {
-    note = limit.state === 'waiting' ? t('limitWaitingNote', { title: limit.agentTitle }) : t('limitSwitchingNote', { title: limit.agentTitle });
+    note = t(limit.state === 'resuming' ? 'limitResumingNote' : 'limitNote', { title: limit.agentTitle });
     if (autoColumn === 'waiting' && !overridden) column = 'doing';
   } else if (wake && autoColumn === 'waiting' && !overridden) {
     column = 'doing';

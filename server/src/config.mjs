@@ -135,11 +135,12 @@ export function loadConfig(argv = []) {
     paseoHome: expand(get('PASEO_HOME', 'paseo-home', path.join(os.homedir(), '.paseo'))),
     // Usage-limit indicator (src/agent-limit.mjs, docs/features.md "Usage limits"). accountsCmd: the
     // paseo-multi-account CLI for the account pool (default: `paseo-claude-accounts` if on PATH; a path to
-    // its .mjs works too; "off" = from the limit message alone). Times in minutes.
+    // its .mjs works too; "off" = from the limit message alone). resume: continue blocked work once its
+    // account is free again ("off": only the indicator). grace: minutes after a reset before that.
     limits: {
       accountsCmd: expand(get('HERMES_UI_ACCOUNTS_CMD', 'accounts-cmd', '')),
-      switchTimeout: Math.max(1, Number(get('HERMES_UI_LIMIT_SWITCH_MINUTES', 'limit-switch-minutes', 15)) || 15) * 60,
-      grace: Math.max(0, Number(get('HERMES_UI_LIMIT_GRACE_MINUTES', 'limit-grace-minutes', 10)) || 0) * 60,
+      resume: get('HERMES_UI_LIMIT_RESUME', 'limit-resume', 'on') !== 'off',
+      grace: Math.max(0, Number(get('HERMES_UI_LIMIT_GRACE_MINUTES', 'limit-grace-minutes', 2)) || 0) * 60,
     },
     // UI: serve the built UI from this backend ("on") or run headless ("off").
     ui: get('HERMES_UI_SERVE_UI', 'ui', 'on') !== 'off',

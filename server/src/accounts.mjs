@@ -5,11 +5,14 @@
 //   agents   $PASEO_HOME/claude-accounts.json `agents` (agent id -> account id), re-read when it changes.
 // Off (null pool) when the command is not configured or fails: the indicator then works from the limit
 // message alone.
+// HermesPool: Hermes' own credential pool (~/.hermes/auth.json `credential_pool`), status fields only, for
+// when a chat Hermes could not continue is free again. The gateway has no event for it; the file is read
+// on demand while a card shows a Hermes limit and re-parsed only when it changed. Tokens are never kept.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { poolFromList } from './agent-limit.mjs';
+import { hermesPoolFromAuth, poolFromList } from './agent-limit.mjs';
 
 const onPath = (bin) => (process.env.PATH || '').split(path.delimiter).some((d) => d && fs.existsSync(path.join(d, bin)));
 
@@ -31,6 +34,7 @@ export class Accounts extends EventEmitter {
     this.run = run;
     this.list = null; // last `list --usage` JSON
     this.fetchedAt = 0;
+    this.listAt = 0; // unix s of the last successful read
     this.inFlight = false;
     this.map = { mtime: 0, agents: {} };
   }
@@ -52,6 +56,7 @@ export class Accounts extends EventEmitter {
       this.inFlight = false;
       let next = null;
       if (!err) { try { next = JSON.parse(String(stdout)); } catch { next = null; } }
+      if (next) this.listAt = Date.now() / 1000;
       const before = JSON.stringify(this.list ? poolFromList(this.list) : null);
       this.list = next;
       if (JSON.stringify(next ? poolFromList(next) : null) !== before) this.emit('change');
@@ -66,5 +71,33 @@ export class Accounts extends EventEmitter {
       if (st.mtimeMs !== this.map.mtime) this.map = { mtime: st.mtimeMs, agents: JSON.parse(fs.readFileSync(this.mapFile, 'utf8')).agents || {} };
     } catch { return null; }
     return this.map.agents[agentId] || null;
+  }
+}
+
+export class HermesPool {
+  constructor({ hermesHome, readFile = fs.readFileSync, stat = fs.statSync } = {}) {
+    this.file = hermesHome ? path.join(hermesHome, 'auth.json') : null;
+    this.io = { readFile, stat };
+    this.cache = { mtimeMs: -1, size: -1, pools: null };
+  }
+
+  /** [{ provider, label, status, until, clearedAt }] of one provider (or all), or null when unreadable. */
+  credentials(provider) {
+    if (!this.file) return null;
+    try {
+      const st = this.io.stat(this.file);
+      if (st.mtimeMs !== this.cache.mtimeMs || st.size !== this.cache.size) {
+        let pools = null;
+        try {
+          // Keep only the status fields of each credential; the parsed document is dropped right away.
+          const doc = JSON.parse(this.io.readFile(this.file, 'utf8'));
+          pools = Object.fromEntries(Object.entries(doc?.credential_pool || {}).filter(([, v]) => Array.isArray(v)).map(([k, v]) => [k, v.map((c) => ({
+            label: c?.label, last_status: c?.last_status, last_status_at: c?.last_status_at, last_error_reset_at: c?.last_error_reset_at, status_cleared_at: c?.status_cleared_at,
+          }))]));
+        } catch { pools = null; }
+        this.cache = { mtimeMs: st.mtimeMs, size: st.size, pools };
+      }
+    } catch { return null; }
+    return this.cache.pools ? hermesPoolFromAuth({ credential_pool: this.cache.pools }, provider) : null;
   }
 }
