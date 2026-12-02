@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { agentLimit, blockKey, hermesBlock, hermesLimit, hermesPoolFromAuth, hermesRecovery, hermesRetryLimit, isLimitText, limitSentence, limitState, paseoBlock, paseoRecovery, parseReset, poolFromList } from '../src/agent-limit.mjs';
+import { agentLimit, blockKey, findAccount, hermesBlock, hermesLimit, hermesPoolFromAuth, hermesRecovery, hermesRetryLimit, isLimitText, limitSentence, limitState, paseoBlock, paseoRecovery, parseReset, poolFromList } from '../src/agent-limit.mjs';
 import { Accounts, HermesPool, accountsCommand } from '../src/accounts.mjs';
 import { LimitStore } from '../src/limit-store.mjs';
 import fs from 'node:fs';
@@ -67,11 +67,12 @@ test('agentLimit: only stopped agents with a limit text', () => {
 });
 
 // The card's whole limit, as the server computes it: block, recovery, state (src/agent-limit.mjs).
-const card = ({ agents, accounts = null, poolAt = NOW + 3600, now = NOW, resume = null, canResume = true, busy = false }) => {
-  const block = paseoBlock({ agents, now });
+const card = ({ agents, accounts = null, poolAt = NOW + 3600, now = NOW, resume = null, previous = null, canResume = true, busy = false, chatActivity = 0 }) => {
+  const block = paseoBlock({ agents, now, chatActivity });
   if (!block) return { limit: null, resume: false, block };
-  return { ...limitState({ block, recovery: paseoRecovery(block, accounts, { now, poolAt }), resume, canResume, busy, now }), block };
+  return { ...limitState({ block, recovery: paseoRecovery(block, accounts, { now, poolAt }), resume, previous, canResume, busy, now }), block };
 };
+const archivedAgent = (id, p = {}) => agent(id, { state: 'archived', archived: true, archivedAt: at(NOW - 30), ...p });
 
 test('paseo limit: one general "limited" state, no target account, the reset of the account it continues on', () => {
   const { limit, resume } = card({ agents: [agent('x')], accounts: pool(['b']).map((x) => ({ ...x, active: x.id === 'acc-a' })), now: NOW });
@@ -93,26 +94,75 @@ test('paseo limit: never names another account, even when one is free (no promis
 
 test('paseo limit: stays (Doing) longer than 15 minutes, also for an archived agent without a successor', () => {
   const accounts = pool(['b']).map((x) => ({ ...x, active: x.id === 'acc-a' }));
-  for (const ag of [agent('x'), agent('x', { state: 'archived', archived: true })]) {
+  for (const ag of [agent('x'), archivedAgent('x')]) {
     const { limit } = card({ agents: [ag], accounts, now: NOW + 3 * 3600 });
     assert.equal(limit.state, 'limited');
     assert.deepEqual(agentColumn({ ...col, agents: [ag], limit }), { column: 'doing', note: 'limitNote:x' });
   }
 });
 
-test('paseo limit: the account it continues on is free again -> resuming, continue exactly once', () => {
-  const accounts = [{ id: 'acc-a', label: 'acc-a', active: true, limited: false, resetAt: null }];
-  const first = card({ agents: [agent('x')], accounts, now: NOW + 600, poolAt: NOW + 600 });
+test('paseo limit: the agent\'s own account is free again and its reset is over -> resuming, continue exactly once', () => {
+  const free = [{ id: 'acc-a', label: 'acc-a', active: false, limited: false, resetAt: null }];
+  const ag = agent('x', { lastError: 'usage limit reached' }); // no reset in the message: the pool decides
+  const first = card({ agents: [ag], accounts: free, now: NOW + 600, poolAt: NOW + 600 });
   assert.deepEqual([first.limit.state, first.resume], ['resuming', true]);
   // Recorded: the next checks show "resuming" and send nothing more.
   const rec = { at: NOW + 600 };
-  const again = card({ agents: [agent('x')], accounts, now: NOW + 700, poolAt: NOW + 700, resume: rec });
+  const again = card({ agents: [ag], accounts: free, now: NOW + 700, poolAt: NOW + 700, resume: rec });
   assert.deepEqual([again.limit.state, again.resume], ['resuming', false]);
   // The agent runs: no block, no indicator.
-  assert.deepEqual(card({ agents: [agent('x', { state: 'running', status: 'running' })], accounts, now: NOW + 720, resume: rec }).limit, null);
+  assert.deepEqual(card({ agents: [agent('x', { state: 'running', status: 'running' })], accounts: free, now: NOW + 720, resume: rec }).limit, null);
   // It never started: gone after the resume timeout, still nothing sent twice.
-  const late = card({ agents: [agent('x')], accounts, now: NOW + 600 + 601, poolAt: NOW + 1200, resume: rec });
+  const late = card({ agents: [ag], accounts: free, now: NOW + 600 + 601, poolAt: NOW + 1200, resume: rec });
   assert.deepEqual([late.limit, late.resume], [null, false]);
+});
+
+// Live bug (desktop-spike-25): agents on bot-02 were sent "continue" every 3-5 minutes because the active
+// account (bot-03) was free, while bot-02 was limited until 00:20 as every new error said.
+test('regression: another free (active) account never frees an agent; its own account and message decide', () => {
+  const reset = NOW + 5 * 3600;
+  const pool = [
+    { id: 'claude-bot-02', label: 'Claude (Bot-02)', active: false, usable: true, limited: true, resetAt: reset },
+    { id: 'claude-bot-03', label: 'Claude (Bot-03)', active: true, usable: true, limited: false, resetAt: null },
+  ];
+  const ag = agent('c2', { account: 'bot-02', status: 'error', lastError: "You've hit your session limit · resets 3pm (Europe/Vienna)" });
+  for (const p of [{}, { poolAccount: 'claude-bot-02' }]) {
+    const r = card({ agents: [{ ...ag, ...p }], accounts: pool, now: NOW + 600, poolAt: NOW + 600 });
+    assert.deepEqual([r.limit.state, r.limit.resetAt, r.resume], ['limited', reset, false]);
+  }
+  // The pool has not caught up (says free), the message names a reset ahead: still limited until then.
+  const stale = pool.map((x) => ({ ...x, limited: false, resetAt: null }));
+  const at3 = Date.parse('2026-12-01T14:00:00Z') / 1000;
+  const r = card({ agents: [ag], accounts: stale, now: NOW + 600, poolAt: NOW + 600 });
+  assert.deepEqual([r.limit.state, r.limit.resetAt, r.resume], ['limited', at3, false]);
+  assert.equal(card({ agents: [ag], accounts: stale, now: at3 + 121, poolAt: at3 + 121 }).resume, true);
+});
+
+test('regression: limited again right after a continuation -> backoff (doubling, at most 6 h), not a retry', () => {
+  const ag = agent('x', { lastError: 'usage limit reached', updatedAt: at(NOW + 60) });
+  const free = [{ id: 'acc-a', label: 'acc-a', limited: false, resetAt: null }];
+  // One continuation at NOW: a new limit right after waits 30 min from it.
+  const one = card({ agents: [ag], accounts: free, now: NOW + 600, poolAt: NOW + 600, previous: { count: 1, lastAt: NOW } });
+  assert.deepEqual([one.limit.state, one.limit.resetAt, one.resume], ['limited', NOW + 1800, false]);
+  assert.equal(card({ agents: [ag], accounts: free, now: NOW + 1801, poolAt: NOW + 1801, previous: { count: 1, lastAt: NOW } }).resume, true);
+  // Third time: 2 h; many times: capped at 6 h.
+  assert.equal(card({ agents: [ag], accounts: free, now: NOW + 3600, poolAt: NOW + 3600, previous: { count: 3, lastAt: NOW } }).limit.resetAt, NOW + 7200);
+  assert.equal(card({ agents: [ag], accounts: free, now: NOW + 3600, poolAt: NOW + 3600, previous: { count: 9, lastAt: NOW } }).limit.resetAt, NOW + 6 * 3600);
+  // A reset later than the backoff wins.
+  const late = agent('x', { lastError: "You've hit your limit · resets 3pm (Europe/Vienna)" });
+  assert.equal(card({ agents: [late], accounts: free, now: NOW + 600, poolAt: NOW + 600, previous: { count: 1, lastAt: NOW } }).limit.resetAt, Date.parse('2026-12-01T14:00:00Z') / 1000);
+});
+
+test('regression: an archived agent is never continued and not announced to Hermes; the chat went on: nothing open', () => {
+  const at3 = Date.parse('2026-12-01T14:00:00Z') / 1000;
+  // Archived, the chat quiet since: the gap until a successor shows (Doing) until the reset, then just goes.
+  assert.equal(card({ agents: [archivedAgent('x')], now: NOW }).limit.state, 'limited');
+  const due = card({ agents: [archivedAgent('x')], now: at3 + 121 });
+  assert.deepEqual([due.limit, due.resume], [null, false]);
+  // The chat was active after the archiving (it handled the limit): no block at all.
+  assert.equal(card({ agents: [archivedAgent('x')], now: NOW, chatActivity: NOW }).limit, null);
+  // Unknown archive time: let go on purpose too.
+  assert.equal(card({ agents: [archivedAgent('x', { archivedAt: null })], now: NOW }).limit, null);
 });
 
 test('paseo limit: pool data from right after the hit does not count as free (usage is cached)', () => {
@@ -135,14 +185,15 @@ test('paseo limit: reset over without pool data -> resuming; a busy chat (a turn
   assert.equal(card({ agents: [noReset], now: NOW + 5 * 3600 }).limit.state, 'resuming');
 });
 
-test('paseo limit: the agent moved to another account that is free -> resuming', () => {
-  // paseo-multi-account switched the active account: the agent continues there.
-  const accounts = [{ id: 'acc-a', label: 'acc-a', active: false, limited: true, resetAt: NOW + 4 * 3600 }, { id: 'acc-b', label: 'acc-b', active: true, limited: false, resetAt: null }];
-  assert.equal(card({ agents: [agent('x')], accounts, now: NOW + 300, poolAt: NOW + 300 }).limit.state, 'resuming');
+test('paseo limit: the agent was moved to another account (its assignment) that is free -> resuming once its message reset passed', () => {
+  const accounts = [{ id: 'acc-a', label: 'acc-a', limited: true, resetAt: NOW + 4 * 3600 }, { id: 'acc-b', label: 'acc-b', limited: false, resetAt: null }];
+  const moved = agent('x', { lastError: 'Session limit reached', poolAccount: 'acc-b' });
+  assert.equal(card({ agents: [moved], accounts, now: NOW + 300, poolAt: NOW + 300 }).limit.state, 'resuming');
+  assert.equal(card({ agents: [{ ...moved, poolAccount: null }], accounts, now: NOW + 300, poolAt: NOW + 300 }).limit.state, 'limited'); // still on acc-a
 });
 
 test('successor: takes over (banner gone); a later agent of the chat counts too; its own limit counts', () => {
-  const pred = agent('old', { state: 'archived', archived: true });
+  const pred = archivedAgent('old');
   assert.equal(card({ agents: [pred] }).limit.agentId, 'old');
   const succ = { id: 'new', title: 'new', state: 'running', status: 'running', rel: 'created', archived: false, account: 'acc-b', successorOf: 'old', createdAt: at(NOW) };
   assert.equal(card({ agents: [pred, succ] }).limit, null);
@@ -176,6 +227,10 @@ test('column: a limit keeps the card in Doing; an open question or blocked agent
   assert.equal(agentColumn({ ...col, pending: 1, agents: [agent('Fix')], limit }).column, 'waiting');
   assert.equal(agentColumn({ ...col, agents: [agent('Fix'), { id: 'p', title: 'P', state: 'needs-attention', rel: 'created' }], limit }).column, 'waiting');
   assert.equal(agentColumn({ ...col, overridden: true, column: 'done', agents: [agent('Fix')], limit }).column, 'done');
+  // The limited agent shows needs-attention for its limit error alone (live c2afbe62): still Doing.
+  const errAttention = agent('Fix', { state: 'needs-attention', pendingPermissions: [] });
+  assert.deepEqual(agentColumn({ ...col, agents: [errAttention], limit: { ...limit, agentId: 'Fix' } }), { column: 'doing', note: 'limitNote:Fix' });
+  assert.equal(agentColumn({ ...col, agents: [{ ...errAttention, pendingPermissions: [{ id: 'p' }] }], limit: { ...limit, agentId: 'Fix' } }).column, 'waiting');
 });
 
 const win = (id, usedPct, resetsAt) => ({ id, label: id, shortLabel: null, usedPct, resetsAt: resetsAt == null ? null : at(resetsAt) });
@@ -199,13 +254,27 @@ test('pool: a full window limits an account until its latest full window resets'
   assert.equal(p.e.limited, false); // its reset already passed (usage is cached)
 });
 
-test('pool + card: the active account decides; a limited one gives the time it is free', () => {
+test('pool + card: the agent\'s own account decides (id, label or a short form), not the active one', () => {
   const p = poolFromList(listJson, { now: NOW });
-  const ag = agent('x', { account: 'b' });
-  const r = paseoRecovery(paseoBlock({ agents: [ag], now: NOW }), p, { now: NOW, poolAt: NOW + 3600 });
-  assert.deepEqual(r, { recovered: false, resetAt: NOW + 3600 }); // A is active, free at its five-hour reset
-  const pc = p.map((x) => ({ ...x, active: x.id === 'c' }));
-  assert.equal(paseoRecovery(paseoBlock({ agents: [ag], now: NOW }), pc, { now: NOW, poolAt: NOW + 3600 }).recovered, true);
+  const block = (account, poolAccount = null) => paseoBlock({ agents: [agent('x', { account, poolAccount, lastError: 'Session limit reached' })], now: NOW });
+  assert.deepEqual(paseoRecovery(block('b'), p, { now: NOW, poolAt: NOW + 3600 }), { recovered: false, resetAt: NOW + 2 * 86400 }); // B: weekly full
+  assert.deepEqual(paseoRecovery(block('Account A'), p, { now: NOW, poolAt: NOW + 3600 }), { recovered: false, resetAt: NOW + 3600 });
+  assert.equal(paseoRecovery(block('x', 'c'), p, { now: NOW, poolAt: NOW + 3600 }).recovered, true); // C is free
+  assert.equal(paseoRecovery(block('nowhere'), p, { now: NOW, poolAt: NOW + 3600 }).recovered, false); // unknown: fallback wait
+  assert.equal(findAccount([{ id: 'claude-bot-02', label: 'Claude (Bot-02)' }], 'bot-02')?.id, 'claude-bot-02');
+  assert.equal(findAccount([{ id: 'claude-bot-02', label: 'Claude (Bot-02)' }], 'bot-03'), null);
+});
+
+test('LimitStore.previous: continuations of one agent (or chat) in the last day', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hui-prev-'));
+  const st = new LimitStore(dir, { now: () => NOW });
+  st.markResume('paseo:a:1', { agentId: 'a', sessionId: 's' });
+  st.markResume('paseo:a:2', { agentId: 'a', sessionId: 's' });
+  st.markResume('hermes:s:3', { agentId: null, sessionId: 's' });
+  assert.deepEqual(st.previous({ agentId: 'a' }), { count: 2, lastAt: NOW });
+  assert.deepEqual(st.previous({ sessionId: 's' }), { count: 1, lastAt: NOW });
+  assert.equal(st.previous({ agentId: 'b' }), null);
+  assert.equal(new LimitStore(dir, { now: () => NOW + 86401 }).previous({ agentId: 'a' }), null);
 });
 
 test('Accounts: runs the CLI, parses the pool, maps agents to accounts; off without a command', async () => {

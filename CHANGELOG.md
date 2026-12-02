@@ -5,6 +5,18 @@ All notable changes. The backend + web UI and the app share one repository; app 
 
 ## Unreleased – universal spike
 
+### Usage limits: continue only when the agent's own account is free, with backoff
+- **Fixed:** desktop-spike-25 sent "Your usage limit is over …" to agents every 3–5 minutes while their
+  account was still limited. It measured the active account instead of the agent's own, ignored the reset
+  in the limit message, and counted each new limit error as a new limit.
+  - Now the agent's own account (paseo-multi-account's assignment, matched by id, label or short form) and
+    the reset its message names decide.
+  - A limit that comes right back is not retried at once: 30 min, doubling, at most 6 h.
+- **Fixed:** archived agents are no longer continued or announced to Hermes ("start a successor"). If the
+  chat went on after the archiving, they block nothing.
+- **Fixed:** a limited agent that shows needs-attention only because of its error keeps the card in Doing.
+- Why: [ADR 0021](docs/decisions/0021-limit-blocks-until-work-goes-on.md), amendment.
+
 ### Usage limits: one "Limit reached" indicator that goes away by itself, and the work goes on
 - **One general indicator, "Limit reached",** whether a Paseo agent of the chat or Hermes itself (the chat's
   model credentials) is blocked. It adds "free from HH:MM" when the reset is known. It no longer names a

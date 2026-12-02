@@ -406,33 +406,29 @@ function limitTextOf(a) {
 }
 
 // What a continuation says. To a Paseo agent: carry on (its chat keeps the whole context). To Hermes (its
-// own limit, or an agent that cannot take a message: archived, no paseo-mcp): a marked notice turn
+// own limit, or a Paseo agent when paseo-mcp is not available): a marked notice turn
 // (src/user-markers.mjs shows it as an event, not as the user's words).
 const AGENT_CONTINUE = 'Your usage limit is over. Continue where you left off.';
 function hermesContinue(block) {
   if (block.source === 'hermes') return '[Hermes UI: usage limit over]\nThe usage limit that stopped your last turn is over. Continue where you left off.';
-  const how = block.archived
-    ? `It is archived: continue its work in a successor (label predecessor=${block.agentId}).`
-    : `Continue it with paseo_send_message (agent_id ${block.agentId}).`;
-  return `[Hermes UI: usage limit over]\nPaseo agent "${block.agentTitle}" (${block.agentId}) stopped on a usage limit; its account is free again. ${how}`;
+  return `[Hermes UI: usage limit over]\nPaseo agent "${block.agentTitle}" (${block.agentId}) stopped on a usage limit; its account is free again. Continue it with paseo_send_message (agent_id ${block.agentId}).`;
 }
 const continuing = new Set();
-/** Continues blocked work once (the record is written before sending): the agent itself, else its chat. */
+/**
+ * Continues blocked work once (the record is written before sending): a Paseo agent directly, Hermes' own
+ * limit (or an agent without paseo-mcp) through a turn of the chat. A failed send is not retried another way.
+ */
 async function continueWork(sessionId, block, key) {
-  if (continuing.has(key) || limitStore.resume(key)) return;
+  if (continuing.has(key) || limitStore.resume(key) || block.archived) return;
   continuing.add(key);
-  const direct = block.source === 'paseo' && !block.archived && paseo.canSend;
+  const direct = block.source === 'paseo' && paseo.canSend;
   limitStore.markResume(key, { how: direct ? 'paseo' : 'hermes', sessionId, agentId: block.agentId });
   try {
-    try {
-      if (!direct) throw Object.assign(new Error('via Hermes'), { skip: true });
-      await paseo.continueAgent(block.agentId, AGENT_CONTINUE);
-    } catch (err) {
-      if (!err.skip) console.warn(`limit: continuing agent ${block.agentId.slice(0, 8)} failed (${err.message}); asking the chat`);
+    if (direct) await paseo.continueAgent(block.agentId, AGENT_CONTINUE);
+    else {
       const lv = getLive(sessionId);
       await gateway.submit(sessionId, { text: hermesContinue(block) });
       lv.running = true; lv.activity = t('started'); lv.at = Date.now();
-      limitStore.updateResume(key, { how: 'hermes' });
     }
     limitStore.updateResume(key, { ok: true });
     console.log(`limit: continued ${block.source === 'hermes' ? `chat ${sessionId.slice(0, 8)}` : `agent ${block.agentId.slice(0, 8)}`} (usage limit over)`);
@@ -456,7 +452,7 @@ function limitFor(row, agents, lv, { done = false, wake = false } = {}) {
     const texts = new Map();
     for (const a of agents) { const x = limitTextOf(a); if (x) texts.set(a.id, x); }
     const candidates = agents.some((a) => a.provider !== 'hermes' && (isLimitText(a.lastError) || texts.has(a.id)));
-    let block = candidates ? paseoBlock({ agents, now, opts: LIMIT_OPTS, limitTextOf: (id) => texts.get(id) || null }) : null;
+    let block = candidates ? paseoBlock({ agents, now, opts: LIMIT_OPTS, limitTextOf: (id) => texts.get(id) || null, chatActivity: Math.max(row.last_activity_at || 0, (lv?.at || 0) / 1000) }) : null;
     let recovery = null;
     if (block) recovery = paseoRecovery(block, accounts.pool(), { now, poolAt: accounts.listAt, opts: LIMIT_OPTS });
     else if (lv?.running && lv.retryLimit) {
@@ -470,8 +466,9 @@ function limitFor(row, agents, lv, { done = false, wake = false } = {}) {
     }
     if (block) {
       const key = blockKey(block, sessionId);
-      const canResume = cfg.limits.resume && !lv?.retryLimit && (gateway.connected || (block.source === 'paseo' && !block.archived && paseo.canSend));
-      const st = limitState({ block, recovery, resume: limitStore.resume(key), canResume, busy: sessionRunning(sessionId, row) || wake, now, opts: LIMIT_OPTS });
+      const canResume = cfg.limits.resume && !lv?.retryLimit && !block.archived && (block.source === 'paseo' && paseo.canSend ? true : gateway.connected);
+      const previous = limitStore.previous(block.source === 'paseo' ? { agentId: block.agentId } : { sessionId });
+      const st = limitState({ block, recovery, resume: limitStore.resume(key), previous, canResume, busy: sessionRunning(sessionId, row) || wake, now, opts: LIMIT_OPTS });
       limit = st.limit;
       if (st.resume) continueWork(sessionId, block, key);
     }
@@ -502,7 +499,8 @@ function toCard(row) {
   const pending = lv?.prompts?.size ? [...lv.prompts.values()].map(promptView) : [];
   // N6: Hermes is done, but agents it started or steers are still at work -> Doing, not Waiting
   // (src/agent-column.mjs; Paseo agents and Hermes' own subagents / terminal runs alike).
-  const agents = agentsFor(row.id).map((a) => (a.provider === 'hermes' || a.account ? a : { ...a, account: accounts.accountOf(a.id) }));
+  // account: the agent's label (or paseo-multi-account's assignment); poolAccount: the assignment, the pool's id.
+  const agents = agentsFor(row.id).map((a) => (a.provider === 'hermes' ? a : { ...a, account: a.account || accounts.accountOf(a.id), poolAccount: accounts.accountOf(a.id) }));
   const kids = agents.filter((a) => a.provider === 'hermes');
   if (kids.some((a) => a.state === 'running')) childWatch.set(row.id, kids.map((a) => `${a.id}=${a.state}`).join(','));
   else childWatch.delete(row.id);

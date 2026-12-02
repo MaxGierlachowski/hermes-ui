@@ -111,7 +111,7 @@ again and nobody else has continued, Hermes UI continues the work itself, once
 No target account is ever named. Only the account the work actually continues on counts.
 
 **What blocks** (server, `server/src/agent-limit.mjs`, pure and tested in `server/test/agent-limit.test.mjs`):
-- **A Paseo agent.** An agent of the chat (started or steered, archived ones included) that stopped
+- **A Paseo agent.** An agent of the chat (started or steered, archived ones see below) that stopped
   (`error`, `needs-attention`, `archived`) with a usage-limit text, either in `lastError` or, if
   `lastError` does not say it, in its last few timeline items. A non-archived agent counts only while Paseo
   reports it as `error`. Only the sentence naming the limit is kept and shown. Context-window and token
@@ -135,13 +135,19 @@ No target account is ever named. Only the account the work actually continues on
 - **Older than 7 days.**
 
 **Free again (then it is continued):**
-- **Paseo:** the account the agent continues on is free. That is paseo-multi-account's *active* account,
-  where resumed and new chats run, else the agent's own. The pool comes from
+- **Paseo:** the agent's *own* account is free. paseo-multi-account keeps an agent on the account it
+  was assigned (`agents` / `pinned` in `claude-accounts.json`), so another free account, the active one
+  included, does not help it. The account is matched by pool id, label or a short form (`bot-02` ↔
+  `claude-bot-02` ↔ `Claude (Bot-02)`). **The reset named in the limit message always counts:** the work is
+  never continued before it, even if the pool says "free". The pool comes from
   `paseo-claude-accounts list --usage` (JSON; its daemon caches usage for 2 minutes). It is run at most
   once a minute and only while a card shows a limit. An account is limited while a usage window is at
   100 %; it is free again at the latest reset among its full windows. Pool data counts as "free" only if it
   was read at least 2.5 minutes after the hit. Without the CLI: the reset the message names plus the grace
   period, else 5 hours after the hit.
+- **Backoff:** a limit that comes right back after a continuation is not retried at once. The next
+  continuation of the same agent (or chat) waits 30 min after the last one, doubling with each continuation
+  within a day, at most 6 h. A later reset still wins. The card shows that time as "free from".
 - **Hermes:** an exhausted credential of the provider is due again, or the pool was reset after the hit
   (`hermes auth reset`). Due means `last_error_reset_at`, else `last_status_at` + 1 h; this is read from
   `~/.hermes/auth.json`, status fields only, never tokens. The gateway has no event for this. Without
@@ -152,11 +158,14 @@ No target account is ever named. Only the account the work actually continues on
   server's local zone. DST is handled.
 
 **Continuing (once per limit, when the chat itself is not busy with a turn or a pending wake):**
-- **A Paseo agent that is not archived** gets `paseo_send_message` "Your usage limit is over. Continue where
-  you left off." It goes through paseo-mcp on a short-lived client and keeps its whole context.
-- **Hermes' own limit, an archived agent, or no paseo-mcp:** the chat gets a turn
+- **A Paseo agent** gets `paseo_send_message` "Your usage limit is over. Continue where you left off." It goes
+  through paseo-mcp on a short-lived client and keeps its whole context. If the send fails, nothing else is
+  tried for that limit.
+- **Hermes' own limit (or a Paseo agent when paseo-mcp is not available):** the chat gets a turn
   `[Hermes UI: usage limit over] …`. The thread shows it as an event "Limit over", not as your words.
-  Hermes carries on: it continues the agent or starts a successor.
+- **An archived agent is never continued, and Hermes is not asked about it.** Archiving it was a
+  decision. If the chat was active after the archiving, the agent blocks nothing at all. Otherwise the card
+  shows the gap (Doing) until its account's reset, then the indicator just goes.
 - **One per limit, also across restarts.** Every continuation is recorded under its limit (source, agent
   or chat, time of the hit) in `<dataDir>/limits.json` before it is sent.
 
