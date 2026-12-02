@@ -5,6 +5,13 @@ All notable changes. The backend + web UI and the app share one repository; app 
 
 ## Unreleased – universal spike
 
+### Agents of other profiles' one-shot chats are on the card of the chat that ran them
+- An agent with `hermes_parent_session_id` belongs to that chat (a `SESSION_LABELS` entry). hermes-paseo-bridge
+  0.3 sets it on agents a one-shot chat of another profile (`hermes -p <name> chat -q`) starts, and sends the
+  agent's end to the chat that ran the one-shot chat once that is over. The card stays in Doing while such an
+  agent runs, across profiles.
+- Board and inbox stay on the main profile's chats; why: [ADR 0020](docs/decisions/0020-other-profiles-on-the-board.md).
+
 ### Doing until nothing is pending: a chat whose helper just finished stays in Doing
 - **No more drop to Waiting between a helper's end and Hermes' follow-up turn.** When an agent of a chat
   finishes, the [hermes-paseo-bridge](https://github.com/MaxGierlachowski/hermes-paseo-bridge) plugin (0.2.0)
