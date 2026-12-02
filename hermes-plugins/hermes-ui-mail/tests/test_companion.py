@@ -130,7 +130,8 @@ class RegisterTest(unittest.TestCase):
     def test_registers_every_method_with_the_gateway_signature(self):
         ctx = FakeCtx({"mail": ThreadServer()}, ["mail"])
         pkg.register(ctx)
-        self.assertEqual(sorted(ctx.rpc), sorted(["servers", "detect", "list_threads", "get_thread", "analyze", "create_draft", "send"]))
+        self.assertEqual(sorted(ctx.rpc), sorted(["servers", "detect", "list_threads", "get_thread", "analyze", "create_draft", "send",
+                                                  "thread_state", "archive", "unarchive", "list_labels", "label", "unlabel", "classify_labels"]))
         # The gateway calls handler(dict(params), session_id=...).
         out = ctx.rpc["analyze"]({"thread": {"subject": "x", "messages": [{"from": "a@example.com", "text": "hi"}]}}, session_id=None)
         self.assertTrue(out["ok"])
@@ -424,6 +425,295 @@ class PagingTest(unittest.TestCase):
         self.assertEqual(calls[0]["pageSize"], 15)
         self.assertTrue(all(c["pageSize"] <= 8 for c in calls[2:]))
         self.assertIn("pageToken", calls[-1])
+
+
+class LabelServer:
+    """A thread server with label tools whose input schemas use camelCase (threadId, labelIds, messageFormat),
+    like real thread-based mail servers. Strict: unknown arguments are an error."""
+
+    SCHEMAS = {
+        "search_threads": {"type": "object", "properties": {"query": {}, "pageSize": {}, "pageToken": {}}},
+        "get_thread": {"type": "object", "properties": {"threadId": {}, "messageFormat": {"type": "string", "enum": ["FULL_CONTENT", "METADATA_ONLY", "MINIMAL"]}}, "required": ["threadId"]},
+        "create_draft": {"type": "object", "properties": {"to": {}, "subject": {}, "body": {}, "threadId": {}}},
+        "list_labels": {"type": "object", "properties": {}},
+        "label_thread": {"type": "object", "properties": {"threadId": {}, "labelIds": {"type": "array"}}, "required": ["threadId", "labelIds"]},
+        "unlabel_thread": {"type": "object", "properties": {"threadId": {}, "labelIds": {"type": "array"}}, "required": ["threadId", "labelIds"]},
+        "create_label": {"type": "object", "properties": {"displayName": {}}},
+    }
+
+    def __init__(self, create=False, big=None):
+        self.calls = []
+        self.labels = [{"id": "INBOX", "name": "INBOX", "type": "system"}, {"id": "UNREAD", "name": "UNREAD", "type": "system"},
+                       {"id": "TRASH", "name": "TRASH", "type": "system"}, {"id": "Label_1", "name": "Rechnungen", "type": "user"},
+                       {"id": "Label_2", "name": "Kunden", "type": "user"}]
+        self.thread_labels = {"t1": {"INBOX", "UNREAD"}, "t2": {"Label_1"}, "t3": {"TRASH"}}
+        self.create = create
+        self.big = big or set()
+
+    def tools(self):
+        return [f"mcp_mail_{t}" for t in self.SCHEMAS if t != "create_label" or self.create]
+
+    def schema(self, server, tool):
+        return self.SCHEMAS.get(tool)
+
+    def __call__(self, tool, args):
+        self.calls.append((tool, args))
+        allowed = set(self.SCHEMAS.get(tool, {}).get("properties", {}))
+        if tool not in self.SCHEMAS or (tool == "create_label" and not self.create):
+            return {"ok": False, "error": f"unknown tool {tool}"}
+        if set(args) - allowed:
+            return {"ok": False, "error": f"unknown arguments {sorted(set(args) - allowed)}"}
+        if tool == "list_labels":
+            return {"ok": True, "result": {"labels": self.labels}}
+        if tool == "get_thread":
+            tid = args["threadId"]
+            if tid not in self.thread_labels:
+                return {"ok": False, "error": {"code": 404, "message": "Requested entity was not found."}}
+            msgs = [{"id": f"{tid}-m", "labelIds": sorted(self.thread_labels[tid])}]
+            if tid in self.big:
+                body = json.dumps({"id": tid, "messages": msgs + [{"id": "x", "body": "y" * 70000}]})
+                return {"ok": True, "result": body[:65536] + "… [truncated]", "truncated": True}
+            return {"ok": True, "result": {"id": tid, "messages": msgs}}
+        if tool in ("label_thread", "unlabel_thread"):
+            ids = set(args["labelIds"])
+            cur = self.thread_labels.setdefault(args["threadId"], set())
+            self.thread_labels[args["threadId"]] = cur | ids if tool == "label_thread" else cur - ids
+            return {"ok": True, "result": {"id": args["threadId"]}}
+        if tool == "create_label":
+            new = {"id": f"Label_{len(self.labels) + 1}", "name": args["displayName"], "type": "user"}
+            self.labels.append(new)
+            return {"ok": True, "result": new}
+        return {"ok": True, "result": {}}
+
+
+def label_service(srv, allow=("mail",)):
+    ctx = FakeCtx({"mail": srv}, list(allow))
+    return MailService(call_mcp=lambda s, t, a, timeout: ctx.call_mcp(s, t, a, timeout=timeout), llm=lambda: ctx.llm, read_config=lambda: {},
+                       tool_names=lambda server: srv.tools(), tool_schema=srv.schema)
+
+
+AUTO = {"preset": "auto"}
+
+
+class PresetOpsTest(unittest.TestCase):
+    def test_thread_preset_resolves_label_tools_and_caps(self):
+        tools = ["search_threads", "get_thread", "create_draft", "list_labels", "label_thread", "unlabel_thread"]
+        spec = adapters.resolve({"preset": "threads"}, tools)
+        self.assertEqual(spec["label"]["tool"], "label_thread")
+        self.assertEqual(spec["unlabel"]["tool"], "unlabel_thread")
+        self.assertEqual(spec["thread_state"]["tool"], "get_thread")
+        self.assertNotIn("archive", spec)
+        from hermes_ui_mail.service import caps
+        self.assertEqual(caps(spec), {"send": False, "archive": True, "unarchive": True, "labels": True, "unlabel": True, "create_label": False})
+
+    def test_writing_ops_are_never_guessed_but_state_is(self):
+        spec = adapters.resolve({"preset": "threads"}, None)
+        self.assertNotIn("label", spec)
+        self.assertNotIn("unlabel", spec)
+        self.assertNotIn("archive", spec)
+        self.assertEqual(spec["thread_state"]["tool"], "get_thread")
+
+    def test_message_preset_archives_only_with_an_archive_tool(self):
+        from hermes_ui_mail.service import caps
+        self.assertFalse(caps(adapters.resolve({"preset": "messages"}, ["list_messages", "get_message", "save_draft"]))["archive"])
+        spec = adapters.resolve({"preset": "messages"}, ["list_messages", "get_message", "save_draft", "archive_email"])
+        self.assertEqual(spec["archive"]["tool"], "archive_email")
+        self.assertTrue(caps(spec)["archive"])
+        self.assertFalse(caps(spec)["labels"])
+
+    def test_custom_mapping_keys(self):
+        mapping = {
+            "list_threads": {"tool": "find", "args": {}}, "get_thread": {"tool": "read", "args": {"t": "{thread_id}"}}, "create_draft": {"tool": "compose", "args": {}},
+            "archive": {"tool": "box.archive", "args": {"conv": "{thread_id}"}},
+            "list_labels": {"tool": "tags", "args": {}, "items": "data.tags", "fields": {"id": "key", "name": "title", "bogus": "x"}},
+            "label": {"tool": "tag", "args": {"conv": "{thread_id}", "tags": "{label_ids}"}},
+            "unlabel": {"tool": "untag", "args": {"conv": "{thread_id}", "tag": "{label_id}"}},
+            "thread_state": {"tool": "where", "args": {"conv": "{thread_id}"}, "fields": {"folder": "box.name"}},
+        }
+        spec = adapters.custom(mapping)
+        self.assertEqual(spec["list_labels"]["fields"], {"id": "key", "name": "title"})
+        self.assertEqual(spec["thread_state"]["fields"], {"folder": "box.name"})
+        self.assertEqual(adapters.fill(spec["unlabel"]["args"], adapters.values(thread_id="c1", label_ids=["k2", "k3"])), {"conv": "c1", "tag": "k2"})
+        self.assertEqual(adapters.fill(spec["label"]["args"], adapters.values(thread_id="c1", label_ids=["k2"])), {"conv": "c1", "tags": ["k2"]})
+        with self.assertRaises(adapters.AdapterError):
+            adapters.custom({**mapping, "archive": {"tool": "rm -rf"}})
+
+    def test_custom_mapping_end_to_end(self):
+        calls = []
+
+        def server(tool, args):
+            calls.append((tool, args))
+            if tool == "tags":
+                return {"ok": True, "result": {"data": {"tags": [{"key": "k1", "title": "Kunden"}, {"key": "k2", "title": "Rechnungen"}]}}}
+            if tool == "where":
+                return {"ok": True, "result": {"box": {"name": "Archive" if args["conv"] == "c1" else "INBOX"}}}
+            return {"ok": True, "result": {}}
+
+        mapping = {"list_threads": {"tool": "find", "args": {}}, "get_thread": {"tool": "read", "args": {}}, "create_draft": {"tool": "compose", "args": {}},
+                   "archive": {"tool": "box.archive", "args": {"conv": "{thread_id}"}}, "list_labels": {"tool": "tags", "args": {}, "items": "data.tags", "fields": {"id": "key", "name": "title"}},
+                   "label": {"tool": "tag", "args": {"conv": "{thread_id}", "tags": "{label_ids}"}}, "thread_state": {"tool": "where", "args": {"conv": "{thread_id}"}, "fields": {"folder": "box.name"}}}
+        ctx = FakeCtx({"c": server}, ["c"])
+        svc = service(ctx)
+        ad = {"preset": "custom", "mapping": json.dumps(mapping)}
+        self.assertEqual(svc.archive({"server": "c", "adapter": ad, "thread_id": "c1"}), {"ok": True})
+        self.assertEqual(calls[-1], ("box.archive", {"conv": "c1"}))
+        out = svc.label({"server": "c", "adapter": ad, "thread_id": "c1", "labels": ["rechnungen"]})
+        self.assertEqual(out["labels"], [{"id": "k2", "name": "Rechnungen"}])
+        self.assertEqual(calls[-1], ("tag", {"conv": "c1", "tags": ["k2"]}))
+        st = svc.thread_state({"server": "c", "adapter": ad, "thread_ids": ["c1", "c2"]})["states"]
+        self.assertEqual((st["c1"]["known"], st["c1"]["in_inbox"]), (True, False))
+        self.assertEqual((st["c2"]["known"], st["c2"]["in_inbox"]), (True, True))
+        # No unarchive mapped: refused, nothing called (a custom mapping never falls back to label with INBOX).
+        n = len(calls)
+        self.assertEqual(svc.unarchive({"server": "c", "adapter": ad, "thread_id": "c1"})["error"]["kind"], "no_unarchive")
+        self.assertEqual(len(calls), n)
+
+
+class ArchiveAndLabelTest(unittest.TestCase):
+    def test_archive_removes_inbox_with_camelcase_args_and_unarchive_puts_it_back(self):
+        srv = LabelServer()
+        svc = label_service(srv)
+        self.assertEqual(svc.archive({"server": "mail", "adapter": AUTO, "thread_id": "t1"}), {"ok": True})
+        self.assertEqual(srv.calls[-1], ("unlabel_thread", {"threadId": "t1", "labelIds": ["INBOX"]}))
+        self.assertEqual(srv.thread_labels["t1"], {"UNREAD"})  # read state untouched
+        self.assertEqual(svc.unarchive({"server": "mail", "adapter": AUTO, "thread_id": "t1"}), {"ok": True})
+        self.assertEqual(srv.calls[-1], ("label_thread", {"threadId": "t1", "labelIds": ["INBOX"]}))
+        # Never delete, trash, spam or mark as read.
+        self.assertFalse(any(t.startswith(("delete", "trash", "modify")) or "TRASH" in json.dumps(a) or "SPAM" in json.dumps(a) for t, a in srv.calls))
+
+    def test_no_archive_tool(self):
+        srv = ThreadServer()
+        ctx = FakeCtx({"mail": srv}, ["mail"])
+        svc = service(ctx, tools={"mail": ["search_threads", "get_thread", "create_draft"]})
+        self.assertEqual(svc.archive({"server": "mail", "adapter": AUTO, "thread_id": "t1"})["error"]["kind"], "no_archive")
+        self.assertFalse(svc.list_threads({"server": "mail", "adapter": AUTO, "days": 30})["caps"]["archive"])
+
+    def test_names_to_ids_cached_per_sync(self):
+        srv = LabelServer()
+        svc = label_service(srv)
+        labels = svc.list_labels({"server": "mail", "adapter": AUTO})["labels"]
+        self.assertIn({"id": "Label_1", "name": "Rechnungen", "system": False}, labels)
+        self.assertTrue(next(x for x in labels if x["id"] == "INBOX")["system"])
+        n = len(srv.calls)
+        out = svc.label({"server": "mail", "adapter": AUTO, "thread_id": "t1", "labels": ["Kunden", "rechnungen"]})
+        self.assertEqual(out["labels"], [{"id": "Label_2", "name": "Kunden"}, {"id": "Label_1", "name": "Rechnungen"}])
+        self.assertEqual(srv.calls[n:], [("label_thread", {"threadId": "t1", "labelIds": ["Label_2", "Label_1"]})])  # no second list_labels
+        self.assertEqual(svc.unlabel({"server": "mail", "adapter": AUTO, "thread_id": "t1", "labels": ["Kunden"]})["ok"], True)
+        self.assertEqual(srv.calls[-1], ("unlabel_thread", {"threadId": "t1", "labelIds": ["Label_2"]}))
+
+    def test_unknown_and_system_labels_are_refused(self):
+        srv = LabelServer()
+        svc = label_service(srv)
+        out = svc.label({"server": "mail", "adapter": AUTO, "thread_id": "t1", "labels": ["Privat"]})
+        self.assertEqual(out["error"]["kind"], "unknown_label")
+        for name in ("TRASH", "UNREAD", "INBOX"):
+            self.assertEqual(svc.label({"server": "mail", "adapter": AUTO, "thread_id": "t1", "labels": [name]})["error"]["kind"], "system_label")
+            self.assertEqual(svc.unlabel({"server": "mail", "adapter": AUTO, "thread_id": "t1", "labels": [name]})["error"]["kind"], "system_label")
+        self.assertFalse(any(t in ("label_thread", "unlabel_thread", "create_label") for t, _ in srv.calls))
+        # create: only when asked and only when the server can.
+        self.assertEqual(svc.label({"server": "mail", "adapter": AUTO, "thread_id": "t1", "labels": ["Privat"], "create": True})["error"]["kind"], "no_create_label")
+        srv2 = LabelServer(create=True)
+        svc2 = label_service(srv2)
+        out = svc2.label({"server": "mail", "adapter": AUTO, "thread_id": "t1", "labels": ["Privat"], "create": True})
+        self.assertTrue(out["ok"], out)
+        self.assertEqual(srv2.calls[-2], ("create_label", {"displayName": "Privat"}))
+        self.assertEqual(srv2.calls[-1], ("label_thread", {"threadId": "t1", "labelIds": ["Label_6"]}))
+
+
+class ThreadStateTest(unittest.TestCase):
+    def test_states_with_the_minimal_format(self):
+        srv = LabelServer(big={"t4"})
+        srv.thread_labels["t4"] = {"INBOX"}
+        svc = label_service(srv)
+        out = svc.thread_state({"server": "mail", "adapter": AUTO, "threads": [{"thread_id": "t1"}, {"thread_id": "t2"}, {"thread_id": "t3"}, {"thread_id": "gone"}, {"thread_id": "t4"}]})
+        st = out["states"]
+        self.assertEqual(st["t1"], {"known": True, "exists": True, "in_inbox": True, "labels": ["INBOX", "UNREAD"]})
+        self.assertEqual((st["t2"]["known"], st["t2"]["in_inbox"]), (True, False))  # archived, has a user label
+        self.assertEqual((st["t3"]["known"], st["t3"]["in_inbox"]), (True, False))  # in the trash
+        self.assertEqual(st["gone"], {"known": True, "exists": False, "in_inbox": False, "labels": []})
+        self.assertEqual((st["t4"]["known"], st["t4"]["in_inbox"]), (True, True))  # cut by Hermes, INBOX still visible
+        # camelCase arguments, the smallest format from the schema's enum.
+        self.assertIn(("get_thread", {"threadId": "t1", "messageFormat": "MINIMAL"}), srv.calls)
+
+    def test_unknown_is_never_guessed(self):
+        def server(tool, args):
+            if args.get("thread_id") == "x1":
+                return {"ok": True, "result": {"id": "x1", "messages": [{"id": "m", "flags": ["\\Seen"]}]}}  # flags are no labels
+            if args.get("thread_id") == "x2":
+                return {"ok": False, "error": "rate limit exceeded"}
+            body = json.dumps({"id": "x3", "messages": [{"id": "m", "labelIds": ["Label_1"]}, {"id": "n", "body": "z" * 70000}]})
+            return {"ok": True, "result": body[:65536] + "… [truncated]", "truncated": True}
+
+        ctx = FakeCtx({"mail": server}, ["mail"])
+        svc = service(ctx, tools={"mail": ["search_threads", "get_thread", "create_draft"]})
+        st = svc.thread_state({"server": "mail", "adapter": AUTO, "thread_ids": ["x1", "x2", "x3"]})["states"]
+        self.assertFalse(st["x1"]["known"])
+        self.assertFalse(st["x2"]["known"])
+        self.assertFalse(st["x3"]["known"])  # truncated without INBOX in sight: cannot tell
+
+    def test_bounded_per_call_and_by_time(self):
+        srv = LabelServer()
+        svc = label_service(srv)
+        ids = [f"t{i}" for i in range(40)]
+        out = svc.thread_state({"server": "mail", "adapter": AUTO, "thread_ids": ids})
+        self.assertEqual(len(out["states"]), 20)
+        ticks = iter([0, 0, 200] + [200] * 50)
+        svc._clock = lambda: next(ticks)
+        out = svc.thread_state({"server": "mail", "adapter": AUTO, "thread_ids": ["t1", "t2", "t3"]})
+        self.assertEqual([out["states"][t]["known"] for t in ("t1", "t2", "t3")], [True, False, False])
+
+    def test_message_based_by_folder_or_not_found(self):
+        def server(tool, args):
+            mid = args.get("message_id")
+            if mid == "1":
+                return {"ok": True, "result": {"message": {"uid": "1", "folder": "Archive", "flags": ["\\Seen"]}}}
+            if mid == "2":
+                return {"ok": True, "result": {"message": {"uid": "2", "folder": "INBOX"}}}
+            return {"ok": False, "error": "No such message"}
+
+        ctx = FakeCtx({"box": server}, ["box"])
+        svc = service(ctx)
+        ad = {"preset": "messages"}
+        st = svc.thread_state({"server": "box", "adapter": ad, "threads": [{"thread_id": "a", "message_ids": ["0", "1"]}, {"thread_id": "b", "message_ids": ["2"]},
+                                                                            {"thread_id": "c", "message_ids": ["9"]}, {"thread_id": "d"}]})["states"]
+        self.assertEqual((st["a"]["known"], st["a"]["in_inbox"]), (True, False))
+        self.assertEqual((st["b"]["known"], st["b"]["in_inbox"]), (True, True))
+        self.assertEqual((st["c"]["known"], st["c"]["exists"]), (True, False))
+        self.assertFalse(st["d"]["known"])
+
+    def test_not_allowed_is_a_setup_error(self):
+        srv = LabelServer()
+        out = label_service(srv, allow=()).thread_state({"server": "mail", "adapter": {"preset": "threads"}, "thread_ids": ["t1"]})
+        self.assertEqual(out["error"]["kind"], "not_allowed")
+
+
+class LabelAnalysisTest(unittest.TestCase):
+    def test_analysis_gets_the_labels_and_rules_and_keeps_only_valid_names(self):
+        llm = FakeLlm({**GOOD, "labels": ["rechnungen", "Erfunden", "Kunden", "Kunden"]})
+        ctx = FakeCtx({}, [], llm)
+        out = service(ctx).analyze({"thread": {"subject": "s", "messages": [{"from": "a@example.com", "text": "Invoice"}]},
+                                    "labels": ["Rechnungen", "Kunden"], "label_rules": "Rechnungen: invoices and receipts"})
+        self.assertEqual(out["analysis"]["labels"], ["Rechnungen", "Kunden"])
+        texts = "\n".join(b["text"] for b in llm.calls[0]["input"])
+        self.assertIn("- Rechnungen", texts)
+        self.assertIn("Rechnungen: invoices and receipts", texts)
+        self.assertIn("labels", analysis.SCHEMA["required"])
+        # Without a label list: none, whatever the model says.
+        out = service(FakeCtx({}, [], FakeLlm({**GOOD, "labels": ["Kunden"]}))).analyze({"thread": {"messages": []}})
+        self.assertEqual(out["analysis"]["labels"], [])
+
+    def test_classify_is_small_and_validated(self):
+        llm = FakeLlm({"labels": ["Kunden", "INBOX", "nope"]})
+        ctx = FakeCtx({}, [], llm)
+        thread = {"subject": "s", "messages": [{"from": "a@example.com", "text": "x" * 50000}]}
+        out = service(ctx).classify_labels({"thread": thread, "labels": ["Kunden", "Rechnungen"]})
+        self.assertEqual(out, {"ok": True, "labels": ["Kunden"]})
+        kw = llm.calls[0]
+        self.assertEqual(kw["json_schema"], analysis.LABEL_SCHEMA)
+        self.assertLessEqual(kw["max_tokens"], 300)
+        self.assertLess(len(kw["input"][0]["text"]), analysis.MAX_CLASSIFY_CHARS + 100)
+        self.assertEqual(service(ctx).classify_labels({"thread": thread, "labels": []}), {"ok": True, "labels": []})
+        self.assertEqual(len(llm.calls), 1)  # no list, no model call
 
 
 if __name__ == "__main__":

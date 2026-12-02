@@ -5,6 +5,26 @@ All notable changes. The backend + web UI and the app share one repository; app 
 
 ## Unreleased – universal spike
 
+### Mails: the mailbox follows the board (archive, labels, threads handled elsewhere)
+- **Threads you handled in your mail app leave the board:** cards the list no longer returns are looked up in
+  the mailbox with the next sync (up to 20 per sync); not in the inbox any more (archived, deleted, trash, not
+  found) → Done with the badge *Im Postfach erledigt* / *Done in mailbox*. A state the server does not tell
+  leaves the card alone.
+- **Archive on every card** (no action needed): removes `INBOX` in the mailbox and moves the card to Done
+  (*Archiviert*). Replaces *Ignore* (old ignored cards become *Archiviert*, "on the board only"). The primary
+  button when Hermes finds nothing to do; optional *Archive when nothing is to do* (off).
+- **Done archives in the mailbox** (setting, on): the Done button, a confirmed send and moving a card to Done;
+  moving it back out of Done puts `INBOX` back. Never delete, trash, spam or mark as read.
+- **Labels set automatically** (setting, on): Hermes picks among the mailbox's own labels (plus *Label rules*),
+  sets the missing ones after every analysis, removes only labels it set itself; backfill for threads analysed
+  before (5 per run); chips on the card and in the detail; *Create missing labels* (off).
+- Companion **hermes-ui-mail 0.2.0**: new RPCs `thread_state`, `archive`, `unarchive`, `list_labels`, `label`,
+  `unlabel`, `classify_labels`; `labels` in `analyze`; `caps` in `list_threads` / `detect`; custom-mapping keys
+  `archive`, `unarchive`, `list_labels`, `label`, `unlabel`, `create_label`, `thread_state`; arguments fitted
+  to camelCase schemas (`threadId`, `labelIds`). Archiving and labels need a mail server with write access to
+  labels (`label_thread` / `unlabel_thread` / `list_labels`).
+- **Backend changed. Hermes companion changed.** See [features.md, Mails](docs/features.md#mails).
+
 ### Usage limits: cards stay in Doing, with when the next account takes over
 - **An agent that hit its account's session/usage limit no longer drops its card to Waiting.** The card
   stays in Doing and shows either *switching* ("Limit · switching to <account>", info tone) when another
