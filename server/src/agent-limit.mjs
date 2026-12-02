@@ -134,23 +134,28 @@ export function limitSentence(text) {
  * Times in seconds. grace: after a reset before the work counts as free (clocks, cached usage);
  * fallbackWait: a limit without a known reset is over after this (Claude's session window);
  * resumeTimeout: how long "resuming" shows (and no second resume is sent) before it gives up;
- * maxAge: older hits are history; poolLag: pool data must be this much newer than the hit to say "free".
+ * maxAge: older hits are history; poolLag: pool data must be this much newer than the hit to say "free";
+ * backoff / maxBackoff: after a continuation of the same agent (or chat) another one waits this long,
+ * doubling per continuation within a day, at most maxBackoff (a limit that comes right back is not retried).
  */
-export const LIMIT_DEFAULTS = { grace: 2 * 60, fallbackWait: 5 * 3600, resumeTimeout: 10 * 60, maxAge: 7 * 86400, poolLag: 150 };
+export const LIMIT_DEFAULTS = { grace: 2 * 60, fallbackWait: 5 * 3600, resumeTimeout: 10 * 60, maxAge: 7 * 86400, poolLag: 150, backoff: 30 * 60, maxBackoff: 6 * 3600 };
 
 const cfgOf = (opts) => ({ ...LIMIT_DEFAULTS, ...Object.fromEntries(Object.entries(opts || {}).filter(([, v]) => v != null)) });
 
 /**
  * The limit that blocks a card's Paseo work, or null.
- * The newest limited agent the chat started or steers (archived ones too: the gap until a successor), unless
- * the work went on: a successor (successorOf) of it exists, or an agent of the chat was created after the hit.
+ * The newest limited agent the chat started or steers, unless the work went on: a successor (successorOf) of
+ * it exists, or an agent of the chat was created after the hit. An archived agent was let go on purpose (by
+ * the chat, after its limit event): it blocks only until the chat is active again after the archiving (the
+ * gap until a successor) and is never continued.
  * @param {object} o
  * @param {object[]} o.agents  the card's agents (paseo chips with lastError/updatedAt/createdAt/successorOf)
  * @param {number} [o.now]  unix seconds
  * @param {(agentId: string) => string|null} [o.limitTextOf]  limit text at the end of an agent's timeline
- * @returns {null | { source: 'paseo', agentId: string, agentTitle: string, account: string|null, archived: boolean, since: number, resetAt: number|null, text: string }}
+ * @param {number} [o.chatActivity]  the chat's last activity (unix s)
+ * @returns {null | { source: 'paseo', agentId: string, agentTitle: string, account: string|null, poolAccount: string|null, archived: boolean, since: number, resetAt: number|null, text: string }}
  */
-export function paseoBlock({ agents, now = Date.now() / 1000, opts = {}, limitTextOf = () => null }) {
+export function paseoBlock({ agents, now = Date.now() / 1000, opts = {}, limitTextOf = () => null, chatActivity = 0 }) {
   const { maxAge } = cfgOf(opts);
   const owned = (agents || []).filter((a) => a.rel !== 'watches' && a.provider !== 'hermes');
   const handled = new Set(owned.map((a) => a.successorOf).filter(Boolean));
@@ -165,7 +170,11 @@ export function paseoBlock({ agents, now = Date.now() / 1000, opts = {}, limitTe
   const { a, lim } = best;
   // Restarted without the label: a newer agent of the chat carries the work on.
   if (owned.some((x) => x.id !== a.id && (toSecs(x.createdAt) ?? 0) > lim.at)) return null;
-  return { source: 'paseo', agentId: a.id, agentTitle: a.title || a.id.slice(0, 8), account: a.account || null, archived: !!a.archived || a.state === 'archived', since: lim.at, resetAt: lim.resetAt, text: lim.text };
+  const archived = !!a.archived || a.state === 'archived';
+  // Archived, and the chat went on after that (it saw the limit and let the agent go): nothing is open.
+  const archivedAt = toSecs(a.archivedAt);
+  if (archived && (!archivedAt || (chatActivity && chatActivity > archivedAt))) return null;
+  return { source: 'paseo', agentId: a.id, agentTitle: a.title || a.id.slice(0, 8), account: a.account || null, poolAccount: a.poolAccount || null, archived, since: lim.at, resetAt: lim.resetAt, text: lim.text };
 }
 
 /** The block of Hermes' own chat from its last turn's limit (hermesLimit, stored), or null while a turn runs. */
@@ -180,20 +189,36 @@ function byTime(block, now, o) {
   return now >= at ? { recovered: true, resetAt: null } : { recovered: false, resetAt: block.resetAt ?? null };
 }
 
+const norm = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+/** The pool entry of an account ref: its id, label, or a short form of either ("bot-02" for "claude-bot-02"). */
+export function findAccount(pool, ...refs) {
+  for (const ref of refs.map(norm).filter(Boolean)) {
+    const hit = pool.find((x) => norm(x.id) === ref || norm(x.label) === ref)
+      || pool.find((x) => norm(x.id).endsWith(ref) || norm(x.label).endsWith(ref));
+    if (hit) return hit;
+  }
+  return null;
+}
+
 /**
- * Whether a Paseo block is over by its account: the account the agent continues on (the pool's active one,
- * where paseo-multi-account opens resumed and new chats; else the agent's own) is free. Pool data counts
- * only when read well after the hit (`poolAt`, the usage is cached); without it, by the reset time.
+ * Whether a Paseo block is over by the agent's own account (paseo-multi-account keeps an agent on the
+ * account it was assigned; other free accounts do not help it). The reset the limit message names always
+ * counts: never free before it. The pool adds the account's own reset, and says "free" for a message
+ * without a reset only when read well after the hit (`poolAt`; the usage is cached). Without either, the
+ * fallback wait.
  * @returns {{ recovered: boolean, resetAt: number|null }}  resetAt: when that account is free (unknown: null)
  */
 export function paseoRecovery(block, pool, { now = Date.now() / 1000, poolAt = 0, opts = {} } = {}) {
   const o = cfgOf(opts);
-  const list = Array.isArray(pool) && pool.length ? pool : null;
-  const next = list && (list.find((x) => x.active && x.usable !== false) || list.find((x) => x.id === block.account || x.label === block.account));
-  if (next && next.usable !== false) {
-    if (next.limited) return next.resetAt ? { recovered: now >= next.resetAt + o.grace, resetAt: next.resetAt } : byTime(block, now, o);
-    if (poolAt >= block.since + o.poolLag) return { recovered: true, resetAt: null };
-  }
+  const list = Array.isArray(pool) && pool.length ? pool : [];
+  const own = findAccount(list, block.poolAccount, block.account);
+  const ownReset = own?.usable !== false && own?.limited ? own.resetAt : null;
+  const msgReset = block.resetAt && block.resetAt + o.grace > now ? block.resetAt : null;
+  const until = Math.max(msgReset || 0, ownReset || 0) || null;
+  if (until) return { recovered: now >= until + o.grace, resetAt: until };
+  if (own?.usable !== false && own?.limited) return byTime(block, now, o); // limited, no reset known
+  if (block.resetAt) return { recovered: true, resetAt: null }; // the named reset is over
+  if (own && own.usable !== false && poolAt >= block.since + o.poolLag) return { recovered: true, resetAt: null };
   return byTime(block, now, o);
 }
 
@@ -245,9 +270,10 @@ export const blockKey = (block, sessionId) => `${block.source}:${block.agentId |
  * @param {{ at: number, ok?: boolean }|null} [o.resume]  the resume sent for this block (key), if any
  * @param {boolean} [o.canResume]  a way to continue exists (paseo write path / gateway) and is switched on
  * @param {boolean} [o.busy]  the chat itself runs a turn or a wake is on its way: it may take over; wait
+ * @param {{ count: number, lastAt: number }|null} [o.previous]  earlier continuations of the same agent/chat (24 h)
  * @returns {{ limit: object|null, resume: boolean }}
  */
-export function limitState({ block, recovery, resume = null, canResume = true, busy = false, now = Date.now() / 1000, opts = {} }) {
+export function limitState({ block, recovery, resume = null, previous = null, canResume = true, busy = false, now = Date.now() / 1000, opts = {} }) {
   if (!block) return { limit: null, resume: false };
   const o = cfgOf(opts);
   const view = { source: block.source, agentId: block.agentId, agentTitle: block.agentTitle, account: block.account, since: block.since, text: block.text };
@@ -256,9 +282,16 @@ export function limitState({ block, recovery, resume = null, canResume = true, b
     // nothing is sent twice for one limit.
     return { limit: now - resume.at < o.resumeTimeout ? { ...view, state: 'resuming', resetAt: null } : null, resume: false };
   }
-  if (!recovery?.recovered) return { limit: { ...view, state: 'limited', resetAt: recovery?.resetAt ?? block.resetAt ?? null }, resume: false };
-  // Free again: continue now (unless the chat is busy and may do it itself); nothing to continue with: gone.
-  if (!canResume) return { limit: null, resume: false };
+  // Continued before and limited again: back off (doubling) instead of retrying.
+  const wait = previous?.count ? Math.min(o.maxBackoff, o.backoff * 2 ** (previous.count - 1)) : 0;
+  const notBefore = previous?.lastAt ? previous.lastAt + wait : 0;
+  if (!recovery?.recovered || now < notBefore) {
+    const resetAt = Math.max(recovery?.resetAt ?? block.resetAt ?? 0, now < notBefore ? notBefore : 0) || null;
+    return { limit: { ...view, state: 'limited', resetAt }, resume: false };
+  }
+  // Free again: continue now (unless the chat is busy and may do it itself); an archived agent is never
+  // continued, nothing to continue with either: gone.
+  if (!canResume || block.archived) return { limit: null, resume: false };
   return { limit: { ...view, state: 'resuming', resetAt: null }, resume: !busy };
 }
 

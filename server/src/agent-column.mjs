@@ -31,7 +31,10 @@ export const ownedAgents = (agents) => (agents || []).filter((a) => a.rel !== 'w
  */
 export function agentColumn({ autoColumn, column, overridden, pending, system, agents, limit = null, wake = false, t }) {
   const owned = ownedAgents(agents);
-  const blocked = owned.filter((a) => a.state === 'needs-attention');
+  // The limited agent itself wants attention only because of its limit error (no open permission): the
+  // limit handles it, it does not move the card to Waiting.
+  const byLimit = (a) => limit && a.id === limit.agentId && !(a.pendingPermissions?.length || a.pendingCount);
+  const blocked = owned.filter((a) => a.state === 'needs-attention' && !byLimit(a));
   const busy = owned.filter((a) => BUSY.has(a.state));
   let note = '';
   if (pending || system || (autoColumn !== 'waiting' && autoColumn !== 'doing')) return { column, note };

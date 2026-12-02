@@ -1,7 +1,8 @@
 // What the usage-limit handling must remember across restarts (docs/features.md "Usage limits"):
 //   hermes   the limit Hermes' last turn of a chat ended with (message.complete), until a turn runs or ends
 //            without one: the gateway does not replay it after a restart.
-//   resumes  every continuation sent, by limit event (blockKey): exactly one per limit, also after a restart.
+//   resumes  every continuation sent, by limit event (blockKey): exactly one per limit, also after a restart;
+//            per agent (or chat) they also give the backoff before the next one (previous()).
 // <dataDir>/limits.json, written atomically; entries older than maxAge are dropped.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -47,6 +48,13 @@ export class LimitStore {
   }
 
   resume(key) { return this.data.resumes[key] || null; }
+
+  /** Continuations of one agent (or, for Hermes' own limits, one chat) in the last day: { count, lastAt } or null. */
+  previous({ agentId = null, sessionId = null }, within = 86400) {
+    const since = this.now() - within;
+    const hits = Object.values(this.data.resumes).filter((r) => r?.at > since && (agentId ? r.agentId === agentId : !r.agentId && r.sessionId === sessionId));
+    return hits.length ? { count: hits.length, lastAt: Math.max(...hits.map((r) => r.at)) } : null;
+  }
 
   /** Records a continuation before it is sent (a crash in between must not send it twice). */
   markResume(key, entry) {

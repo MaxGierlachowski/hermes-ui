@@ -206,6 +206,7 @@ export class Paseo extends EventEmitter {
       // What runs in the background (paseo-mcp only): kind agent | shell | monitor | other, the agent's own description.
       backgroundTaskList: (a.backgroundTasks?.tasks || []).slice(0, 20).map(({ id, kind, description, startedAt }) => ({ id, kind, description: description ?? null, startedAt })),
       archived: !!a.archivedAt,
+      archivedAt: a.archivedAt || null,
       pendingPermissions: (a.pendingPermissions || []).map((p) => permissionView(p, this.permDetail.get(p.id))),
       attentionReason: a.attentionReason || null,
       lastError: a.lastError ? String(a.lastError.message || a.lastError).slice(0, 300) : null,

@@ -71,6 +71,31 @@ What the other parts can do (checked in their code, 2026-12):
    The same happens when the user moved the card to Done, and when nothing can continue it (resume off,
    gateway and paseo-mcp unreachable).
 
+## Amendment (2026-12-02, after desktop-spike-25)
+
+desktop-spike-25 sent "continue" to agents on bot-02 every 3–5 minutes. bot-02 was limited until 00:20, and
+every new error said so. It also sent a Hermes turn ("start a successor") for an archived agent whose work
+was done. Three causes:
+- **The wrong account decided.** "Free" was measured on the pool's active account (bot-03, free). The
+  agent's own account did not count: paseo-multi-account keeps an agent on the account it was assigned.
+  Matching the agent's label `bot-02` to the pool id `claude-bot-02` also failed.
+- **The message's reset did not count once the pool said "free".**
+- **Every new limit error is a new limit event** (a new key), so "once per limit" allowed one continuation
+  per error, about every 3 minutes.
+
+Changed:
+- "Free" is the agent's own account only (assignment, else label; matched by id, label or short form).
+- The reset the message names always counts.
+- Continuations of the same agent (or chat) back off: 30 min after the last one, doubling per continuation
+  within a day, at most 6 h.
+- Archived agents are never continued and never announced to Hermes. If the chat was active after the
+  archiving, they block nothing.
+- A failed `paseo_send_message` no longer falls back to a Hermes turn.
+- The limited agent's own `needs-attention` (its error, no open permission) keeps the card in Doing.
+
+Decision 4 above reads accordingly: point 3's "the pool's *active* account" and point 4's Hermes turn for an
+archived agent are replaced by this amendment.
+
 ## Why in Hermes UI and not in hermes-paseo-bridge
 
 Hermes UI's backend already has everything the decision needs:

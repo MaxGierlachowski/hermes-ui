@@ -2,7 +2,8 @@
 // which accounts are free now and when a limited one is free again, and which account an agent runs on.
 //   usage    `paseo-claude-accounts list --usage` (JSON on stdout; the daemon caches usage for 2 minutes).
 //            Read on demand only while a card shows a limit, at most every `ttl` ms.
-//   agents   $PASEO_HOME/claude-accounts.json `agents` (agent id -> account id), re-read when it changes.
+//   agents   $PASEO_HOME/claude-accounts.json `agents` / `pinned` (agent id -> account id), re-read when it
+//            changes. An agent stays on that account: only its reset frees it (other free accounts do not).
 // Off (null pool) when the command is not configured or fails: the indicator then works from the limit
 // message alone.
 // HermesPool: Hermes' own credential pool (~/.hermes/auth.json `credential_pool`), status fields only, for
@@ -63,14 +64,17 @@ export class Accounts extends EventEmitter {
     });
   }
 
-  /** The account an agent runs on (paseo-multi-account's assignment), or null. */
+  /** The account an agent runs on (paseo-multi-account's assignment, else the account it is pinned to), or null. */
   accountOf(agentId) {
     if (!this.mapFile || !agentId) return null;
     try {
       const st = fs.statSync(this.mapFile);
-      if (st.mtimeMs !== this.map.mtime) this.map = { mtime: st.mtimeMs, agents: JSON.parse(fs.readFileSync(this.mapFile, 'utf8')).agents || {} };
+      if (st.mtimeMs !== this.map.mtime) {
+        const doc = JSON.parse(fs.readFileSync(this.mapFile, 'utf8'));
+        this.map = { mtime: st.mtimeMs, agents: doc.agents || {}, pinned: doc.pinned || {} };
+      }
     } catch { return null; }
-    return this.map.agents[agentId] || null;
+    return this.map.agents[agentId] || this.map.pinned?.[agentId] || null;
   }
 }
 
