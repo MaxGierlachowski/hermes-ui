@@ -213,7 +213,7 @@ export class Store {
   delegations(ids) {
     if (!ids.length) return [];
     try {
-      return this.db.prepare(`SELECT delegation_id, state, completed_at, owner_pid FROM async_delegations
+      return this.db.prepare(`SELECT delegation_id, state, completed_at, owner_pid, delivery_state FROM async_delegations
         WHERE delegation_id IN (${ids.map(() => '?').join(',')})`).all(...ids);
     } catch { return []; } // older Hermes without the table
   }

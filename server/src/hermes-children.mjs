@@ -176,9 +176,11 @@ export function childCalls(rows) {
           const tasks = Array.isArray(args.tasks) && args.tasks.length ? args.tasks : (args.goal ? [{ goal: args.goal }] : []);
           started = tasks.map((task) => ({ kind: 'subagent', goal: clipText(task?.goal || task?.task || '', 400) || null }));
         } else if (short === 'terminal') {
-          started = hermesRuns(args.command).map((run) => ({ kind: 'terminal', command: clipText(args.command, 600), background: !!args.background, ...run }));
+          // notify: Hermes starts a turn of this chat when the process ends (notify / notify_on_complete).
+          const notify = !!(args.notify ?? args.notify_on_complete);
+          started = hermesRuns(args.command).map((run) => ({ kind: 'terminal', command: clipText(args.command, 600), background: !!args.background, notify, ...run }));
           // Any other command: a candidate background process, kept below if it became one.
-          if (!started.length && args.command) started = [{ kind: 'process', command: clipText(args.command, 600), title: processTitle(args.command), background: !!args.background }];
+          if (!started.length && args.command) started = [{ kind: 'process', command: clipText(args.command, 600), title: processTitle(args.command), background: !!args.background, notify }];
         }
         const prev = byCall.get(callId) || [];
         const first = prev.length;
@@ -342,6 +344,14 @@ export function matchTerminal(call, candidates, taken = new Set(), promptText = 
 
 const ERROR_END = /error|fail|crash|exception|timeout|killed|abort/i;
 const STALE_S = 6 * 3600;
+// A process started with notify that is gone but whose completion notice is not in the chat yet: Hermes
+// checks its watched processes every few seconds and then starts the chat's follow-up turn. Until the
+// notice lands it still counts as running, for at most this long after it was first seen gone (a lost
+// notice must not keep a card in Doing).
+export const NOTIFY_GRACE_S = 120;
+// A background delegation that completed but whose result Hermes has not delivered to the chat yet
+// (async_delegations.delivery_state 'pending'): running, for at most this long after it completed.
+export const DELIVERY_GRACE_S = 15 * 60;
 
 /**
  * State of a subagent from its session rows and its delegation record. Never guessed from time alone:
@@ -351,6 +361,9 @@ const STALE_S = 6 * 3600;
 export function subagentState({ call, segments = [], delegation = null, now = Date.now() / 1000 }) {
   const tip = segments.at(-1);
   if (call.failed && !tip) return 'error';
+  // Done, but the result is still on its way to the chat (Hermes starts a turn with it): not over yet.
+  if (delegation && delegation.state !== 'running' && delegation.delivery_state === 'pending'
+    && now - (delegation.completed_at || now) < DELIVERY_GRACE_S) return 'running';
   if (tip?.ended_at) return ERROR_END.test(tip.end_reason || '') || /fail|error/i.test(call.taskStatus || '') ? 'error' : 'finished';
   if (delegation?.state === 'error') return 'error';
   if (delegation?.state === 'completed') return 'finished';
@@ -366,8 +379,9 @@ export function subagentState({ call, segments = [], delegation = null, now = Da
  * State of a terminal `hermes chat` run: exit code from the result / completion notice, else the
  * child session (ended_at), else whether its process is alive (pid from the tool result).
  */
-export function terminalState({ call, session = null, pidAlive = null, now = Date.now() / 1000 }) {
+export function terminalState({ call, session = null, pidAlive = null, goneFor = null, now = Date.now() / 1000 }) {
   if (call.exitCode != null) return call.exitCode === 0 && !call.killed ? 'finished' : 'error';
+  if (call.pid && pidAlive === false && notifyPending(call, goneFor)) return 'running';
   if (session?.ended_at) return ERROR_END.test(session.end_reason || '') ? 'error' : 'finished';
   if (call.pid && pidAlive === false) return session ? 'unknown' : 'error';
   if (call.pid && pidAlive === true) return 'running';
@@ -382,11 +396,16 @@ export function terminalState({ call, session = null, pidAlive = null, now = Dat
  * pid lives (when the result named one). Without a notice it counts as unknown after STALE_S, so a
  * lost notice or a reused pid never keeps a card in Doing for good.
  */
-export function processState({ call, pidAlive = null, now = Date.now() / 1000 }) {
+export function processState({ call, pidAlive = null, goneFor = null, now = Date.now() / 1000 }) {
   if (call.exitCode != null) return call.exitCode === 0 && !call.killed ? 'finished' : 'error';
   if (now - (call.resultTs ?? call.ts) > STALE_S) return 'unknown';
-  if (call.pid && pidAlive === false) return 'unknown'; // gone; its notice may still be on the way
+  if (call.pid && pidAlive === false) return notifyPending(call, goneFor) ? 'running' : 'unknown'; // gone; its notice may still be on the way
   return 'running';
+}
+
+/** A notify process that is gone: its completion notice (and the chat's turn) is still on its way. */
+function notifyPending(call, goneFor) {
+  return !!call.notify && call.background !== false && goneFor != null && goneFor < NOTIFY_GRACE_S;
 }
 
 // ---------- views ----------

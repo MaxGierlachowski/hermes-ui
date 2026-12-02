@@ -5,6 +5,26 @@ All notable changes. The backend + web UI and the app share one repository; app 
 
 ## Unreleased – universal spike
 
+### Doing until nothing is pending: a chat whose helper just finished stays in Doing
+- **No more drop to Waiting between a helper's end and Hermes' follow-up turn.** When an agent of a chat
+  finishes, the [hermes-paseo-bridge](https://github.com/MaxGierlachowski/hermes-paseo-bridge) plugin (0.2.0)
+  injects a turn into exactly that chat; the board reads the plugin's `wake-state.json` and keeps the card in
+  Doing while the notice waits to be injected or was injected and the turn has not started. Waiting only once
+  Hermes' last turn ended and nothing is pending. The chat's own open permission or question still means
+  Waiting; an agent's permission request is Hermes' to handle first (the bridge wakes the chat with it).
+- **Silent sessions do not stick:** a wake file older than three heartbeats (plugin unloaded, gateway gone) is
+  ignored, and so is any entry older than 15 minutes. Main home and every profile (`profiles/*`) are read.
+- **Hermes' own background work, same rule:** a `terminal` process started with `notify` counts as running
+  until its completion notice is in the chat (for at most 2 minutes after the process is gone); a background
+  `delegate_task` whose result Hermes has not delivered yet (`async_delegations.delivery_state = pending`)
+  counts as running (at most 15 minutes after it completed).
+- **Agents of agents** are on their parent's card: `parent_agent=<id>` (paseo-mcp 0.7 sets it on agents an
+  agent starts) or Paseo's own `paseo.parent-agent-id` link an agent to everything its parent is linked to,
+  recursively, like `predecessor`.
+- No new indicator: the card is simply in Doing, with the notes it already had.
+- **Backend changed.** See [features.md, Linking agents to chats](docs/features.md#linking-agents-to-chats) and
+  [ADR 0019](docs/decisions/0019-doing-until-nothing-is-pending.md).
+
 ### Mails: the mailbox follows the board (archive, labels, threads handled elsewhere)
 - **Threads you handled in your mail app leave the board:** cards the list no longer returns are looked up in
   the mailbox with the next sync (up to 20 per sync); not in the inbox any more (archived, deleted, trash, not

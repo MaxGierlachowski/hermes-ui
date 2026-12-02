@@ -29,6 +29,16 @@ export class HermesAgents {
     this.childOf = new Map(); // child session id -> chat id (for pushing the chat when a child changes)
     this.index = new Map(); // agent id -> { parent, profile, sessionId }
     this.stores = new Map(); // profile -> Store | null
+    this.goneSince = new Map(); // call key -> when its pid was first seen gone (notify grace, hermes-children.mjs)
+  }
+
+  /** pidAlive for a call, and for how long its pid has been gone (null while alive or unknown). */
+  liveness(chatId, c, now) {
+    const alive = c.pid && c.exitCode == null ? this.isAlive(c.pid) : null;
+    const key = `${chatId}:${c.callId}:${c.index}`;
+    if (alive !== false) { this.goneSince.delete(key); return { pidAlive: alive, goneFor: null }; }
+    if (!this.goneSince.has(key)) this.goneSince.set(key, now);
+    return { pidAlive: alive, goneFor: now - this.goneSince.get(key) };
   }
 
   /** Profile database (read-only), or the main one for null / 'default'. Null when it does not exist. */
@@ -111,14 +121,14 @@ export class HermesAgents {
         if (hit) { t.add(hit.session.id); c.match = hit.match; }
       }
       const session = hit?.session || null;
-      const state = terminalState({ call: c, session, pidAlive: c.pid && c.exitCode == null ? this.isAlive(c.pid) : null, now });
+      const state = terminalState({ call: c, session, ...this.liveness(chatId, c, now), now });
       const v = childView(c, { session, state, profile: c.profile });
       if (session && !c.profile) this.childOf.set(session.id, chatId);
       this.index.set(v.id, { parent: chatId, profile: c.profile, sessionId: session?.id || null, segments: session ? [session.id] : [] });
       out.push({ ...v, linkedAt: c.ts, msgId: c.msgId, callId: c.callId, index: c.index });
     }
     for (const c of entry.calls.filter((x) => x.kind === 'process')) {
-      const state = processState({ call: c, pidAlive: c.pid && c.exitCode == null ? this.isAlive(c.pid) : null, now });
+      const state = processState({ call: c, ...this.liveness(chatId, c, now), now });
       const v = childView(c, { state });
       this.index.set(v.id, { parent: chatId, profile: null, sessionId: null, segments: [], items: processTimeline(c, state) });
       out.push({ ...v, linkedAt: c.ts, msgId: c.msgId, callId: c.callId, index: c.index });
