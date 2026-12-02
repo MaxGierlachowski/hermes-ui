@@ -82,3 +82,9 @@ test('preview: events show their title, user text keeps file hints', () => {
   assert.deepEqual(previewOf('hi\n[Image attached at: /a.png]'), { event: false, text: 'hi 🖼' });
   assert.equal(titleOf('\n\n**Fett** zuerst\n## Später'), 'Später');
 });
+
+test('the continuation Hermes UI sends after a usage limit is an event, not the user\'s words', () => {
+  const p = parseUserMessage('[Hermes UI: usage limit over]\nThe usage limit that stopped your last turn is over. Continue where you left off.');
+  assert.equal(p.type, 'event');
+  assert.deepEqual(p.event, { source: 'limit', title: 'Hermes UI: usage limit over' });
+});

@@ -236,33 +236,44 @@ function addLongThread(d: Data, n: number) {
   })
 }
 
-/** Two chats whose Paseo agent hit a usage limit (/demo?limits=1): one switching, one waiting for the reset. */
+/**
+ * Chats blocked by a usage limit (/demo?limits=1): a Paseo agent (archived, no successor yet) waiting for its
+ * account's reset, Hermes itself out of model credentials, and one whose account is free again (resuming).
+ */
 function addLimits(d: Data) {
   const T = now()
   const msg = 'You\'ve hit your limit · resets 3pm (Europe/Berlin)'
-  const agent = (id: string, title: string, account: string): PaseoChip => ({
-    id, title, state: 'archived', status: 'error', rel: 'created', account, kind: 'claude', archived: true, pendingCount: 0,
+  const agent = (id: string, title: string, account: string, archived = true): PaseoChip => ({
+    id, title, state: archived ? 'archived' : 'error', status: 'error', rel: 'created', account, kind: 'claude', archived, pendingCount: 0,
     createdAt: new Date((T - 2400) * 1000).toISOString(), updatedAt: new Date((T - 90) * 1000).toISOString(),
   })
   const base = { source: 'kanban', system: false, column: 'doing' as const, autoColumn: 'waiting' as const, override: false, running: true, createdAt: T - 3000, updatedAt: T - 90, messageCount: 6, test: false, pending: [], initialPrompt: '' }
-  const switching: Session = {
-    ...base, id: 'demo-limit-switch', title: L('Migrate the API tests to the new client', 'API-Tests auf den neuen Client umstellen'),
-    activity: '', paseo: [agent('demo-agent-limit-1', 'Migrate API tests', 'Bot-01')], paseoNote: L('Usage limit reached: switching account', 'Limit erreicht: wechselt den Account'),
-    limit: { state: 'switching', agentId: 'demo-agent-limit-1', agentTitle: 'Migrate API tests', account: 'Bot-01', target: 'Bot-02', since: T - 90, resetAt: null, until: T + 810, text: msg },
-  }
   const reset = T + 2 * 3600 + 10 * 60
-  const waiting: Session = {
-    ...base, id: 'demo-limit-wait', title: L('Refactor the billing module', 'Billing-Modul refaktorieren'), updatedAt: T - 300,
-    activity: '', paseo: [agent('demo-agent-limit-2', 'Refactor billing', 'Bot-03')], paseoNote: L('Usage limit reached: all accounts are limited', 'Limit erreicht: alle Accounts im Limit'),
-    limit: { state: 'waiting', agentId: 'demo-agent-limit-2', agentTitle: 'Refactor billing', account: 'Bot-03', target: null, since: T - 300, resetAt: reset, until: reset + 600, text: msg },
+  const paseo: Session = {
+    ...base, id: 'demo-limit-paseo', title: L('Refactor the billing module', 'Billing-Modul refaktorieren'), updatedAt: T - 300,
+    activity: '', paseo: [agent('demo-agent-limit-1', 'Refactor billing', 'Bot-03')], paseoNote: L('Usage limit reached: "Refactor billing" continues once an account is free', 'Limit erreicht: „Refactor billing“ geht weiter, sobald ein Account frei ist'),
+    limit: { state: 'limited', source: 'paseo', agentId: 'demo-agent-limit-1', agentTitle: 'Refactor billing', account: 'Bot-03', since: T - 300, resetAt: reset, text: msg },
   }
-  for (const s of [switching, waiting]) {
+  const hermes: Session = {
+    ...base, id: 'demo-limit-hermes', title: L('Summarise the open pull requests', 'Offene Pull Requests zusammenfassen'), updatedAt: T - 120,
+    activity: '', paseo: [], paseoNote: L('Usage limit reached: "Hermes" continues once an account is free', 'Limit erreicht: „Hermes“ geht weiter, sobald ein Account frei ist'),
+    limit: { state: 'limited', source: 'hermes', agentId: null, agentTitle: 'Hermes', account: null, since: T - 120, resetAt: T + 40 * 60, text: 'Rate limited: resets in 40m' },
+  }
+  const resuming: Session = {
+    ...base, id: 'demo-limit-resume', title: L('Migrate the API tests to the new client', 'API-Tests auf den neuen Client umstellen'),
+    activity: '', paseo: [agent('demo-agent-limit-2', 'Migrate API tests', 'Bot-01', false)], paseoNote: L('Usage limit over: "Migrate API tests" continues', 'Limit vorbei: „Migrate API tests“ geht weiter'),
+    limit: { state: 'resuming', source: 'paseo', agentId: 'demo-agent-limit-2', agentTitle: 'Migrate API tests', account: 'Bot-01', since: T - 5 * 3600, resetAt: null, text: msg },
+  }
+  for (const s of [paseo, hermes, resuming]) {
     d.sessions.set(s.id, s)
-    d.messages.set(s.id, [
-      { id: 1, role: 'user', ts: T - 3000, text: s.title },
-      { id: 2, role: 'paseo', ts: T - 2400, text: '', paseo: { action: 'create', ref: s.paseo[0].id, agentId: s.paseo[0].id, title: s.paseo[0].title, account: s.paseo[0].account } },
-      { id: 3, role: 'assistant', ts: T - 2300, text: L('A coding agent is on it. I will report back when it is done.', 'Ein Coding-Agent ist dran. Ich melde mich, sobald er fertig ist.') },
-    ])
+    const msgs: ThreadMessage[] = [{ id: 1, role: 'user', ts: T - 3000, text: s.title }]
+    if (s.paseo.length) {
+      msgs.push(
+        { id: 2, role: 'paseo', ts: T - 2400, text: '', paseo: { action: 'create', ref: s.paseo[0].id, agentId: s.paseo[0].id, title: s.paseo[0].title, account: s.paseo[0].account } },
+        { id: 3, role: 'assistant', ts: T - 2300, text: L('A coding agent is on it. I will report back when it is done.', 'Ein Coding-Agent ist dran. Ich melde mich, sobald er fertig ist.') },
+      )
+    } else msgs.push({ id: 2, role: 'assistant', ts: T - 120, text: L('Looking at the open pull requests …', 'Ich sehe mir die offenen Pull Requests an …') })
+    d.messages.set(s.id, msgs)
   }
 }
 
@@ -293,7 +304,7 @@ export class DemoBackend implements Backend {
 
   /**
    * `longThread`: adds a chat with that many messages (/demo?long=450); `board`: that many chats in Done (/demo?board=250);
-   * `limits`: two chats whose agent hit a usage limit, one switching account, one waiting for the next reset (/demo?limits=1);
+   * `limits`: chats blocked by a usage limit (a Paseo agent, Hermes itself) and one being continued (/demo?limits=1);
    * `plugins: false`: no plugins (/demo?plugins=off), the home screen as without the plugin host; `enable`: plugins to
    * switch on that the demo leaves off (/demo?enable=example).
    */

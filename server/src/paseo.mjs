@@ -6,9 +6,11 @@
 //   daemon  a direct @getpaseo/client connection: list + agent_update stream.
 // auto = mcp when PASEO_MCP_COMMAND / PASEO_MCP_URL is configured (or `paseo-mcp` is on PATH) and works,
 // otherwise daemon. Even in mcp mode a reachable daemon is used for richer transcripts and the app deep link.
-// Nothing here sends a prompt, archives or changes an agent. The one write path is respondPermission(),
-// used when the user answers a permission in the inbox: it goes through paseo-mcp's own
-// paseo_respond_permission tool (HERMES_UI_PASEO_RESPOND=off disables it).
+// Nothing here archives or changes an agent. Two write paths, both through paseo-mcp's own tools on a
+// short-lived client: respondPermission() when the user answers a permission in the inbox
+// (paseo_respond_permission, HERMES_UI_PASEO_RESPOND=off disables it), and continueAgent() when an agent
+// stopped on a usage limit and its account is free again (paseo_send_message, once per limit;
+// HERMES_UI_LIMIT_RESUME=off disables it; docs/decisions/0021-limit-blocks-until-work-goes-on.md).
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -246,6 +248,18 @@ export class Paseo extends EventEmitter {
     try {
       await mcp.open();
       return await mcp.respondPermission(agentId, requestId, decision, message);
+    } finally { mcp.close(); }
+  }
+
+  get canSend() { return !!(this.mcpConfig.command || this.mcpConfig.url); }
+
+  /** Sends one message into an agent's chat (paseo_send_message): it continues with its whole context. */
+  async continueAgent(agentId, text) {
+    if (!this.canSend) throw new Error('Continuing Paseo agents needs paseo-mcp');
+    const mcp = new McpSource({ ...this.mcpConfig, readOnly: false });
+    try {
+      await mcp.open();
+      return await mcp.sendMessage(agentId, text);
     } finally { mcp.close(); }
   }
 

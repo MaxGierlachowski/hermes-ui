@@ -22,6 +22,8 @@ const NOTICE_PREFIXES = [
   [/^\[ASYNC DELEGATION (?:BATCH )?COMPLETE/, 'delegation'],
   [/^\[CONTEXT COMPACTION/, 'compaction'],
   [/^\[IMPORTANT: You are running as a scheduled cron job/, 'scheduled'],
+  // Hermes UI continues a chat whose usage limit is over (server.mjs continueWork, src/agent-limit.mjs).
+  [/^\[Hermes UI: usage limit over/, 'limit'],
 ];
 
 const FILE_MARKERS = [

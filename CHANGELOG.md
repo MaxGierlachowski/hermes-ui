@@ -5,6 +5,28 @@ All notable changes. The backend + web UI and the app share one repository; app 
 
 ## Unreleased – universal spike
 
+### Usage limits: one "Limit reached" indicator that goes away by itself, and the work goes on
+- **One general indicator, "Limit reached",** whether a Paseo agent of the chat or Hermes itself (the chat's
+  model credentials) is blocked. It adds "free from HH:MM" when the reset is known. It no longer names a
+  target account ("switching to …"); that was a guess from the account list.
+- **Shows only while the work is blocked.** It goes away by itself when one of these happens:
+  - a successor or a later agent takes over;
+  - the agent runs again;
+  - Hermes starts a turn or finishes one without a limit.
+
+  The card stays in Doing the whole time (no more 15-minute switch window and fall back to an error).
+- **Continues the work once the account is free again,** exactly once per limit, also across restarts
+  (`<dataDir>/limits.json`):
+  - a Paseo agent gets `paseo_send_message` and keeps its context;
+  - Hermes' own limit, or an archived agent, gets a marked turn in its chat.
+
+  "Free" is the pool's active account (paseo-multi-account) or Hermes' credential pool
+  (`~/.hermes/auth.json`, status fields only). Without pool data, the reset time is used.
+  `HERMES_UI_LIMIT_RESUME=off` keeps only the indicator.
+- **Hermes' in-turn rate-limit wait** ("rate limited — resets in …, retrying") shows the indicator too.
+- `HERMES_UI_LIMIT_SWITCH_MINUTES` is gone; `HERMES_UI_LIMIT_GRACE_MINUTES` now means minutes after a
+  reset (default 2). Why: [ADR 0021](docs/decisions/0021-limit-blocks-until-work-goes-on.md).
+
 ### Agents of other profiles' one-shot chats are on the card of the chat that ran them
 - An agent with `hermes_parent_session_id` belongs to that chat (a `SESSION_LABELS` entry). hermes-paseo-bridge
   0.3 sets it on agents a one-shot chat of another profile (`hermes -p <name> chat -q`) starts, and sends the

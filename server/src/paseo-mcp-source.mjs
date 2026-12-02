@@ -121,6 +121,12 @@ export class McpSource extends EventEmitter {
     return jsonOf(textOf(res));
   }
 
+  async sendMessage(agentId, text) {
+    const res = await this.client.callTool({ name: 'paseo_send_message', arguments: { agent_id: agentId, text } });
+    if (res.isError) throw new Error(textOf(res).replace(/^Error:\s*/, ''));
+    return jsonOf(textOf(res));
+  }
+
   async close() { try { await this.client?.close(); } catch { /* gone */ } }
 }
 
