@@ -22,10 +22,14 @@ export const ownedAgents = (agents) => (agents || []).filter((a) => a.rel !== 'w
  * `limit` (src/agent-limit.mjs cardLimit): an agent hit a usage limit and is being switched or waits for
  * the next free account; the chat is not done and needs nobody, so it stays in Doing too (an open
  * permission or question still wins: Waiting).
- * @param {{ autoColumn: string, column: string, overridden: boolean, pending: number, system: boolean, agents: object[], limit?: object|null, t: (key: string, vars?: object) => string }} o
+ * `wake` (src/wake-state.mjs): a helper of the chat finished and its follow-up turn is on its way (the
+ * notice waits to be injected, or was injected and the turn has not started): Doing, with no note of
+ * its own, also over an agent that waits for a permission (Hermes answers that first). The chat's own
+ * open permission or question still wins: Waiting.
+ * @param {{ autoColumn: string, column: string, overridden: boolean, pending: number, system: boolean, agents: object[], limit?: object|null, wake?: boolean, t: (key: string, vars?: object) => string }} o
  * @returns {{ column: string, note: string }}
  */
-export function agentColumn({ autoColumn, column, overridden, pending, system, agents, limit = null, t }) {
+export function agentColumn({ autoColumn, column, overridden, pending, system, agents, limit = null, wake = false, t }) {
   const owned = ownedAgents(agents);
   const blocked = owned.filter((a) => a.state === 'needs-attention');
   const busy = owned.filter((a) => BUSY.has(a.state));
@@ -40,7 +44,7 @@ export function agentColumn({ autoColumn, column, overridden, pending, system, a
   const n = tasks || busy.length;
   if (blocked.length) {
     note = t('paseoBlocked', { title: blocked[0].title });
-    if (autoColumn === 'waiting' && !overridden) column = 'waiting';
+    if (autoColumn === 'waiting' && !overridden) column = wake ? 'doing' : 'waiting';
   } else if (busy.length && autoColumn === 'waiting') {
     note = t(`${k}RunningList`, { n, titles: busy.map((a) => a.title).join(', ') });
     if (!overridden) column = 'doing';
@@ -49,6 +53,8 @@ export function agentColumn({ autoColumn, column, overridden, pending, system, a
   } else if (limit) {
     note = limit.state === 'waiting' ? t('limitWaitingNote', { title: limit.agentTitle }) : t('limitSwitchingNote', { title: limit.agentTitle });
     if (autoColumn === 'waiting' && !overridden) column = 'doing';
+  } else if (wake && autoColumn === 'waiting' && !overridden) {
+    column = 'doing';
   }
   return { column, note };
 }

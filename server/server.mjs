@@ -38,6 +38,7 @@ import { agentColumn, agentsBusy, isBusyState, sortAgents } from './src/agent-co
 import { cardLimit, hermesCardLimit, hermesLimit, isLimitText, limitSentence } from './src/agent-limit.mjs';
 import { Accounts } from './src/accounts.mjs';
 import { extraLinks, mergeCardLinks } from './src/agent-links.mjs';
+import { WakeState, wakePending } from './src/wake-state.mjs';
 import { Library } from './src/library/index.mjs';
 import { handleLibrary } from './src/library/routes.mjs';
 import { createPluginHost } from './src/plugins/host.mjs';
@@ -302,6 +303,24 @@ function paseoFor(sessionId) {
   }
   return sortAgents(list);
 }
+// Follow-up turns on their way (src/wake-state.mjs): a helper finished, Hermes has not started the turn
+// with its result yet. Re-read every 2 s; cards whose answer changed are pushed.
+const wakeState = new WakeState({ hermesHome: HERMES_HOME });
+let wakeByRoot = new Map();
+let wakeSig = '';
+function refreshWake() {
+  try {
+    const next = wakeState.byRoot(rootOf);
+    const sig = JSON.stringify([...next].sort());
+    if (sig === wakeSig) return [];
+    const changed = new Set([...wakeByRoot.keys(), ...next.keys()]);
+    wakeByRoot = next;
+    wakeSig = sig;
+    return [...changed];
+  } catch (err) { console.error('wake state', err.message); return []; }
+}
+refreshWake();
+const wakeFor = (row, lv) => wakePending(wakeByRoot.get(row.id), Math.max(row.last_activity_at || 0, (lv?.at || 0) / 1000));
 // All agents of a chat: Paseo agents and Hermes' own children.
 const agentsFor = (sessionId) => sortAgents([...paseoFor(sessionId), ...hermesAgents.agentsFor(sessionId)]);
 // Chats with a running Hermes child: re-checked on a timer (a process can end without a state.db write,
@@ -395,7 +414,8 @@ function toCard(row) {
   else childWatch.delete(row.id);
   // Usage limit (src/agent-limit.mjs): a Paseo agent of the chat, or Hermes' own last turn, hit a limit.
   const limit = SYSTEM_SOURCES.has(row.source) ? null : limitFor(row.id, agents, lv);
-  const ac = agentColumn({ autoColumn, column, overridden: !!overridden, pending: pending.length, system: SYSTEM_SOURCES.has(row.source), agents, limit, t });
+  const wake = !SYSTEM_SOURCES.has(row.source) && wakeFor(row, lv);
+  const ac = agentColumn({ autoColumn, column, overridden: !!overridden, pending: pending.length, system: SYSTEM_SOURCES.has(row.source), agents, limit, wake, t });
   column = ac.column;
   const paseoNote = ac.note;
   let activity = '';
@@ -416,7 +436,7 @@ function toCard(row) {
     column,
     autoColumn,
     override: !!overridden,
-    running: autoColumn === 'doing' || (!!paseoNote && column === 'doing'),
+    running: autoColumn === 'doing' || ((!!paseoNote || wake) && column === 'doing'),
     paseoNote,
     ...(limit ? { limit } : {}),
     paseo: agents.map(({ id, title, state, status, rel, account, kind, archived, pendingPermissions, createdAt, updatedAt, provider, match, via, successorOf, predecessorTitle, backgroundTasks }) => ({ id, title, state, status, rel, account, kind, archived, pendingCount: pendingPermissions?.length || 0, createdAt, updatedAt, ...(provider === 'hermes' ? { provider, match } : {}), ...(via && via !== 'transcript' ? { via } : {}), ...(successorOf ? { successorOf, predecessorTitle } : {}), ...(backgroundTasks ? { backgroundTasks } : {}) })),
@@ -600,6 +620,10 @@ function poll() {
   } catch (err) { console.error('poll', err.message); }
 }
 setInterval(poll, 1500);
+setInterval(() => {
+  // Pushed again once the wake answer flips (a notice injected, a turn that started, a stale file).
+  for (const id of refreshWake()) pushCard(id);
+}, 2000);
 setInterval(() => {
   for (const [id, sig] of childWatch) {
     const kids = hermesAgents.agentsFor(id);

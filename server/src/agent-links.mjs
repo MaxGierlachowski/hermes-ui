@@ -5,6 +5,9 @@
 //   successor  the agent carries `predecessor=<id or unique prefix>` (a restart after a usage limit, often
 //              from another Hermes run): it inherits every chat link of its predecessor, recursively, with
 //              the predecessor's rel. Archived predecessors count too.
+//   parent     the agent carries `parent_agent=<id>` (paseo-mcp sets it on agents an agent starts) or
+//              Paseo's own `paseo.parent-agent-id`: it is part of whatever its parent is linked to (label,
+//              manual, transcript, successor, its own parent), recursively, with the parent's rel.
 //   manual     attached by hand on the card (board.json `attached`). rel 'created'.
 // Session ids are mapped to the root of their lineage (parent_session_id) by the caller's rootOf(), so a
 // link to a continued or child session counts for the card the board shows. Pure: no I/O here.
@@ -12,7 +15,8 @@
 
 export const SESSION_LABELS = ['origin_ref', 'hermes_chat_id', 'hermes_session_id'];
 export const PREDECESSOR_LABEL = 'predecessor';
-export const VIA_RANK = { manual: 4, label: 3, transcript: 2, successor: 1 };
+export const PARENT_LABELS = ['parent_agent', 'paseo.parent-agent-id'];
+export const VIA_RANK = { manual: 4, label: 3, transcript: 2, successor: 1, parent: 1 };
 const RANK = { created: 3, steers: 2, watches: 1 };
 
 // A full agent id or a prefix of at least 6 hex characters (like `paseo ls` prints).
@@ -33,6 +37,15 @@ export function labelSessions(labels, isSession = () => true) {
 export function predecessorRef(labels) {
   const v = String(labels?.[PREDECESSOR_LABEL] ?? '').trim().toLowerCase();
   return AGENT_REF.test(v) ? v : null;
+}
+
+/** The parent ref of an agent (full id or prefix), lower-cased, or null. */
+export function parentRef(labels) {
+  for (const k of PARENT_LABELS) {
+    const v = String(labels?.[k] ?? '').trim().toLowerCase();
+    if (AGENT_REF.test(v)) return v;
+  }
+  return null;
 }
 
 /** The one id among `ids` that is `ref` or starts with it; null when none or ambiguous. */
@@ -59,8 +72,8 @@ const better = (a, b) => !b || RANK[a.rel] > RANK[b.rel] || (RANK[a.rel] === RAN
  * @param {(id: string) => boolean} [o.isSession]
  * @param {(id: string) => string} [o.rootOf]
  * @param {Iterable<string>} [o.knownIds]  more full agent ids for resolving predecessor prefixes
- * @returns {{ bySession: Map<string, Map<string, { rel: string, via: string, successorOf: string|null }>>, predecessors: Map<string, string>, missing: Set<string> }}
- *   predecessors: agent id -> resolved predecessor id; missing: predecessor ids not loaded yet (load them, then rebuild)
+ * @returns {{ bySession: Map<string, Map<string, { rel: string, via: string, successorOf: string|null }>>, predecessors: Map<string, string>, parents: Map<string, string>, missing: Set<string> }}
+ *   predecessors / parents: agent id -> resolved predecessor / parent id; missing: predecessor and parent ids not loaded yet (load them, then rebuild)
  */
 export function extraLinks({ agents, direct, manual = {}, isSession = () => true, rootOf = (id) => id, knownIds = [], maxDepth = 20 }) {
   const ids = new Set([...agents.keys(), ...knownIds]);
@@ -88,8 +101,35 @@ export function extraLinks({ agents, direct, manual = {}, isSession = () => true
     if (withTranscript) for (const l of direct(id)) out.push({ sessionId: rootOf(l.sessionId), rel: l.rel, via: 'transcript' });
     return out;
   };
-  // Everything an agent is linked to, with what it inherits from its chain of predecessors.
+  const parents = new Map();
+  const parentOf = (id) => {
+    if (parents.has(id)) return parents.get(id);
+    const ref = parentRef(agents.get(id)?.labels);
+    const p = ref ? resolveRef(ref, ids) : null;
+    const parent = p && p !== id ? p : null;
+    parents.set(id, parent);
+    if (parent && !agents.has(parent)) missing.add(parent);
+    return parent;
+  };
+  // Everything an agent is linked to, with what it inherits from its chain of predecessors and from its
+  // parent (whose own links include its predecessors and parent: recursive, cycle-guarded).
+  const memo = new Map();
+  const visiting = new Set();
   const all = (id) => {
+    if (memo.has(id)) return memo.get(id);
+    if (visiting.has(id)) return [];
+    visiting.add(id);
+    const out = chain(id);
+    const parent = parentOf(id);
+    if (parent) {
+      for (const l of own(parent, true)) out.push({ ...l, via: 'parent' });
+      for (const l of all(parent)) out.push({ ...l, via: 'parent', successorOf: null });
+    }
+    visiting.delete(id);
+    memo.set(id, out);
+    return out;
+  };
+  const chain = (id) => {
     const out = own(id, false);
     const seen = new Set([id]);
     let cur = id;
@@ -111,7 +151,7 @@ export function extraLinks({ agents, direct, manual = {}, isSession = () => true
       if (better(entry, m.get(id))) m.set(id, entry);
     }
   }
-  return { bySession, predecessors, missing };
+  return { bySession, predecessors, parents, missing };
 }
 
 /**
