@@ -24,8 +24,20 @@ MAX_THREADS = 100
 MAX_MESSAGES = 30
 MAX_TEXT = 8000
 
-# The operations Hermes UI needs. ``send`` is optional: without it the Mails tab offers drafts only.
-OPERATIONS = ("list_threads", "get_thread", "create_draft", "send")
+# The operations Hermes UI needs: the first three always; the rest only when the server has a tool for them.
+# Without ``send`` the Mails tab offers drafts only; without ``archive`` / ``unlabel`` "Archive" works on the
+# board only; without the label tools no labels are set. ``thread_state`` falls back to ``get_thread``.
+REQUIRED = ("list_threads", "get_thread", "create_draft")
+OPTIONAL = ("send", "archive", "unarchive", "list_labels", "label", "unlabel", "create_label", "thread_state")
+OPERATIONS = REQUIRED + OPTIONAL
+# Optional operations that only read: a preset may assume its first tool name when Hermes knows none.
+# Writing ones (send, archive, labels) are never guessed.
+READ_ONLY = ("thread_state",)
+
+# Labels the companion never sets or removes (Hermes UI archives by removing INBOX and puts it back; it never
+# deletes, trashes, marks as spam or as read).
+INBOX = "INBOX"
+SYSTEM_LABELS = {"INBOX", "SPAM", "TRASH", "UNREAD", "STARRED", "IMPORTANT", "SENT", "DRAFT", "CHAT"}
 
 PRESETS: dict[str, dict[str, Any]] = {
     # search_threads / get_thread / create_draft (+ send_message): a thread-based API.
@@ -39,6 +51,16 @@ PRESETS: dict[str, dict[str, Any]] = {
                                                               "reply_to_message_id": "{reply_to_message_id}"}},
         "send": {"tools": ["send_message", "send_email", "send"], "args": {"to": "{to_list}", "cc": "{cc_list}", "subject": "{subject}", "body": "{body}", "thread_id": "{thread_id}",
                                                                           "reply_to_message_id": "{reply_to_message_id}"}},
+        # Archive = remove INBOX with unlabel (a dedicated archive tool wins); unarchive = add INBOX again.
+        "archive": {"tools": ["archive_thread"], "args": {"thread_id": "{thread_id}"}},
+        "unarchive": {"tools": ["unarchive_thread"], "args": {"thread_id": "{thread_id}"}},
+        "list_labels": {"tools": ["list_labels", "get_labels"], "args": {}, "items": ["labels", "items", "data", "results"]},
+        "label": {"tools": ["label_thread", "add_thread_labels"], "args": {"thread_id": "{thread_id}", "label_ids": "{label_ids}"}},
+        "unlabel": {"tools": ["unlabel_thread", "remove_thread_labels"], "args": {"thread_id": "{thread_id}", "label_ids": "{label_ids}"}},
+        "create_label": {"tools": ["create_label"], "args": {"name": "{name}"}},
+        # As small as the server allows: {message_format} is its "minimal"/"metadata" choice when the schema has one.
+        "thread_state": {"tools": ["get_thread", "read_thread"], "args": {"thread_id": "{thread_id}", "message_format": "{message_format}"},
+                         "messages": ["messages", "thread.messages", "items"]},
     },
     # list_messages / get_message / save_draft (+ send_message): a message-based API (IMAP-like);
     # threads are formed from the messages' thread ids, else from their subjects.
@@ -50,6 +72,10 @@ PRESETS: dict[str, dict[str, Any]] = {
                        "messages": ["message", "email", ""]},
         "create_draft": {"tools": ["save_draft", "create_draft"], "args": {"to": "{to}", "cc": "{cc}", "subject": "{subject}", "body": "{body}", "in_reply_to": "{reply_to_message_id}"}},
         "send": {"tools": ["send_message", "send_email"], "args": {"to": "{to}", "cc": "{cc}", "subject": "{subject}", "body": "{body}", "in_reply_to": "{reply_to_message_id}"}},
+        # Per message of the thread; only servers with a dedicated archive tool (moving to a folder needs a custom mapping).
+        "archive": {"tools": ["archive_email", "archive_message"], "args": {"message_id": "{message_id}"}},
+        "thread_state": {"tools": ["get_message", "read_message", "get_email", "read_email"], "args": {"message_id": "{message_id}"},
+                         "messages": ["message", "email", ""]},
     },
 }
 
@@ -99,6 +125,9 @@ ARG_ALIASES: list[set[str]] = [
     {"query", "q", "search", "filter"},
     {"folder", "mailbox", "label"},
     {"page_token", "cursor", "next_page_token", "page_cursor"},
+    {"label_ids", "labels", "label_id_list", "add_label_ids", "remove_label_ids"},
+    {"message_format", "format"},
+    {"name", "label_name", "display_name"},
 ]
 
 # Where a list result says there is another page.
@@ -138,6 +167,25 @@ def fit_args(args: dict, schema: Optional[dict]) -> dict:
         if target is not None and target not in out:
             out[target] = value
     return out
+
+
+def choose_format(schema: Optional[dict], prefer: tuple[str, ...] = ("minimal", "metadata")) -> Optional[str]:
+    """The smallest answer format a tool offers (``messageFormat`` / ``format`` with an enum in its schema):
+    the first enum value that contains a preferred word. None when the schema has no such choice."""
+    props = (schema or {}).get("properties") if isinstance(schema, dict) else None
+    if not isinstance(props, dict):
+        return None
+    for name, prop in props.items():
+        if _snake(name) not in ("message_format", "format") or not isinstance(prop, dict):
+            continue
+        enum = prop.get("enum")
+        if not isinstance(enum, list):
+            continue
+        for word in prefer:
+            hit = next((str(v) for v in enum if isinstance(v, str) and word in v.lower()), None)
+            if hit:
+                return hit
+    return None
 
 
 def at_path(data: Any, path: str) -> Any:
@@ -432,10 +480,15 @@ def resolve(adapter: Optional[dict], tools: Optional[list[str]] = None) -> dict:
     base = PRESETS[preset]
     spec: dict[str, Any] = {"kind": base["kind"], "preset": preset}
     for op in OPERATIONS:
-        o = base[op]
-        tool = next((t for t in o["tools"] if t in tools), None) if tools else (None if op == "send" else o["tools"][0])
+        o = base.get(op)
+        if o is None:
+            continue
+        if tools:
+            tool = next((t for t in o["tools"] if t in tools), None)
+        else:
+            tool = o["tools"][0] if op in REQUIRED or op in READ_ONLY else None
         if tool is None:
-            if op == "send":
+            if op in OPTIONAL:
                 continue
             raise AdapterError("tool_missing", f"the server has no tool for {op} ({' / '.join(o['tools'])})")
         spec[op] = {k: v for k, v in o.items() if k != "tools"} | {"tool": tool}
@@ -446,7 +499,7 @@ def match(tools: list[str]) -> Optional[str]:
     """The preset whose list, get and draft tools the server has."""
     names = set(tools)
     for name, p in PRESETS.items():
-        if all(any(t in names for t in p[op]["tools"]) for op in ("list_threads", "get_thread", "create_draft")):
+        if all(any(t in names for t in p[op]["tools"]) for op in REQUIRED):
             return name
     return None
 
@@ -456,7 +509,9 @@ _TOOL_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 
 def custom(mapping: Any) -> dict:
     """A manual mapping: {kind: threads|messages, list_threads: {tool, args, items, fields}, get_thread: {tool,
-    args, messages, fields}, create_draft: {tool, args}, send?: {tool, args}}."""
+    args, messages, fields}, create_draft: {tool, args}, and optional send, archive, unarchive, list_labels
+    ({tool, args, items, fields: {id, name, type}}), label, unlabel, create_label, thread_state ({tool, args,
+    messages, fields: {labels, folder}})}."""
     if isinstance(mapping, str):
         try:
             mapping = json.loads(mapping or "{}")
@@ -471,7 +526,7 @@ def custom(mapping: Any) -> dict:
     for op in OPERATIONS:
         o = mapping.get(op)
         if o is None:
-            if op == "send":
+            if op in OPTIONAL:
                 continue
             raise AdapterError("bad_mapping", f"the mapping has no {op}")
         if not isinstance(o, dict) or not isinstance(o.get("tool"), str) or not _TOOL_RE.match(o["tool"]):
@@ -484,7 +539,8 @@ def custom(mapping: Any) -> dict:
             if key in o:
                 entry[key] = [o[key]] if isinstance(o[key], str) else list(o[key])
         if isinstance(o.get("fields"), dict):
-            entry["fields"] = {k: str(v) for k, v in o["fields"].items() if k in FIELDS}
+            known = LABEL_FIELDS if op == "list_labels" else STATE_FIELDS if op == "thread_state" else FIELDS
+            entry["fields"] = {k: str(v) for k, v in o["fields"].items() if k in known}
         spec[op] = entry
     return spec
 
@@ -496,10 +552,91 @@ def values(**kw: Any) -> dict[str, Any]:
         raw = kw.get(key) or ""
         out[f"{key}_list"] = [a.strip() for a in re.split(r"[,;]", raw) if a.strip()] if isinstance(raw, str) else list(raw)
         out[key] = ", ".join(out[f"{key}_list"])
+    ids = kw.get("label_ids")
+    if ids is not None:
+        out["label_ids"] = [str(x) for x in ids]
+        out["label_id"] = out["label_ids"][0] if out["label_ids"] else None
     days = kw.get("days")
     if days:
         out["after_date"] = time.strftime("%Y/%m/%d", time.gmtime(time.time() - float(days) * 86400))
     return out
+
+
+# ---------- labels and mailbox state ----------
+
+LABEL_FIELDS = {"id": ["id", "labelId", "label_id"], "name": ["name", "displayName", "display_name", "title"], "type": ["type", "labelType", "label_type", "kind"]}
+STATE_FIELDS = {"labels": ["labelIds", "label_ids", "labels"], "folder": ["folder", "mailbox", "folder_name", "folderName"]}
+
+
+def is_system_label(label_id: str, kind: Any = None) -> bool:
+    """Gmail-style system labels (INBOX, UNREAD, CATEGORY_*, …) and whatever the server marks as system."""
+    if isinstance(kind, str) and kind.lower() == "system":
+        return True
+    return label_id.upper() in SYSTEM_LABELS or label_id.upper().startswith("CATEGORY_")
+
+
+def labels_list(data: Any, op: dict) -> list[dict]:
+    """A list_labels result as [{id, name, system}]; entries without an id or a name are dropped."""
+    fields = op.get("fields") or {}
+    out, seen = [], set()
+    for x in first_list(data, op.get("items", [])):
+        if isinstance(x, str):
+            x = {"id": x, "name": x}
+        if not isinstance(x, dict):
+            continue
+        get = lambda key: at_path(x, fields[key]) if key in fields else _pick(x, LABEL_FIELDS[key])  # noqa: E731
+        lid, name = get("id"), get("name")
+        lid = str(lid) if lid not in (None, "") else (str(name) if name else "")
+        name = str(name) if name not in (None, "") else lid
+        if not lid or lid in seen:
+            continue
+        seen.add(lid)
+        out.append({"id": lid[:200], "name": name[:200], "system": is_system_label(lid, get("type"))})
+    return out[:500]
+
+
+_LABEL_ARRAY = re.compile(r'"(?:labelIds|label_ids|labels)"\s*:\s*\[([^\]]*)\]')
+
+
+def state_labels(data: Any, op: dict) -> tuple[Optional[list[str]], Optional[str]]:
+    """Labels and folder of a thread (or message) as ``thread_state`` sees them: the labels of the thread and of
+    every message in it, and an explicit folder field. (None, None) when the answer has neither: then the
+    state is unknown (IMAP flags such as \\Seen are not labels and are ignored)."""
+    fields = op.get("fields") or {}
+    found: list[str] = []
+    any_labels = False
+    folder: Optional[str] = None
+
+    def take(obj: Any) -> None:
+        nonlocal any_labels, folder
+        if not isinstance(obj, dict):
+            return
+        v = at_path(obj, fields["labels"]) if "labels" in fields else next((obj[k] for k in STATE_FIELDS["labels"] if isinstance(obj.get(k), list)), None)
+        if isinstance(v, list):
+            any_labels = True
+            found.extend(str((x.get("id") or x.get("name")) if isinstance(x, dict) else x) for x in v if isinstance(x, (str, int, dict)))
+        f = at_path(obj, fields["folder"]) if "folder" in fields else next((obj[k] for k in STATE_FIELDS["folder"] if isinstance(obj.get(k), str) and obj.get(k)), None)
+        if isinstance(f, str) and f and folder is None:
+            folder = f
+
+    take(data)
+    if isinstance(data, dict):
+        for key in ("thread", "message", "email"):
+            take(data.get(key))
+    for m in first_list(data, op.get("messages", [])):
+        take(m)
+    return (found if any_labels else None), folder
+
+
+def labels_in_text(text: str) -> Optional[list[str]]:
+    """Label ids in a result Hermes had to cut (not valid JSON any more): every label array in the text."""
+    hits = _LABEL_ARRAY.findall(text or "")
+    if not hits:
+        return None
+    return [x.strip().strip('"') for h in hits for x in h.split(",") if x.strip().strip('"')]
+
+
+NOT_FOUND = re.compile(r"not.?found|\b404\b|no such (thread|message|email)|does ?n[o']t exist|has been deleted|was deleted", re.I)
 
 
 CallMcp = Callable[[str, str, dict, float], Any]
