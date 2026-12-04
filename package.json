@@ -1,42 +1,32 @@
 {
-  "name": "hermes-ui",
-  "version": "0.3.1",
-  "description": "Kanban board for Hermes Agent sessions: headless backend + standalone UI, remote access over iroh.",
+  "name": "hermes-ui-monorepo",
+  "version": "0.4.0",
+  "private": true,
+  "description": "Hermes UI: a Kanban board for Hermes Agent sessions. Backend (server/), the app for web, iOS, Android and desktop (app/, desktop-app/), shared TypeScript (shared/).",
   "type": "module",
-  "engines": {
-    "node": ">=24"
-  },
+  "license": "MIT",
+  "engines": { "node": ">=24" },
+  "workspaces": ["shared", "server"],
   "scripts": {
-    "postinstall": "npm --prefix web install --no-audit --no-fund",
-    "build": "npm --prefix web run build",
+    "prebuild": "node scripts/app-deps.mjs",
+    "build": "npm --prefix app run web:export",
     "prestart": "npm run build",
     "start": "node bin/hermes-ui.mjs serve",
     "serve": "node bin/hermes-ui.mjs serve",
-    "dev": "npm --prefix web run dev",
-    "check": "node --check server.mjs && node --check src/store.mjs && node --check src/board.mjs && node --check src/hermes-ws.mjs && node --check src/devices.mjs && node --check src/config.mjs && node --check src/page.mjs && node --check src/iroh.mjs && node --check src/paseo.mjs && node --check src/paseo-mcp-source.mjs && node --check src/local-files.mjs && node --check src/media-tags.mjs && node --check src/inbox.mjs && node --check src/push.mjs && node --check src/push-fcm.mjs && node --check src/user-markers.mjs && node --check src/outbox.mjs && node --check src/paseo-calls.mjs && node --check src/live.mjs && node --check src/models.mjs && node --check bin/hermes-ui.mjs && node --check scripts/systemd-unit.mjs && node --check scripts/release-tarball.mjs",
     "pair": "node bin/hermes-ui.mjs pair",
-    "test": "node --test \"test/*.test.mjs\"",
-    "test:ui": "npm run build && npm --prefix web run test:ui",
+    "dev": "npm --prefix app run web",
+    "check": "npm -w server run check",
+    "test": "npm -w server test",
+    "test:companion": "python3 -m unittest discover -s hermes-plugins/hermes-ui-mail/tests",
+    "typecheck": "npm --prefix app run typecheck",
+    "test:app": "npm --prefix app test",
+    "test:ui": "npm run build && npm --prefix app run test:ui",
+    "app:install": "npm --prefix app ci",
+    "app:start": "npm --prefix app start",
+    "app:iroh:android": "npm --prefix app run iroh:android",
+    "app:iroh:ios": "npm --prefix app run iroh:ios",
+    "app:release:android": "npm --prefix app run release:android",
+    "verify": "npm run check && npm test && npm run typecheck && npm run test:app && npm run build",
     "release:tarball": "node scripts/release-tarball.mjs"
-  },
-  "dependencies": {
-    "@getpaseo/client": "0.17.3",
-    "@modelcontextprotocol/sdk": "1.32.2",
-    "qrcode": "^1.5.4",
-    "web-push": "4.0.0"
-  },
-  "license": "MIT",
-  "bin": {
-    "hermes-ui": "bin/hermes-ui.mjs",
-    "hermes-kanban": "bin/hermes-ui.mjs"
-  },
-  "files": [
-    "bin/",
-    "src/",
-    "shared/",
-    "server.mjs",
-    "web/dist/",
-    "README.md",
-    "LICENSE"
-  ]
+  }
 }

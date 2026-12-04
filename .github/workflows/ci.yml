@@ -1,0 +1,99 @@
+# Checks and tests for the backend and the app (web, iOS, Android, desktop). Needs no secrets.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+
+  # The Hermes companion of the Mails plugin (Python, fake ctx: no Hermes, no network).
+  companion:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s hermes-plugins/hermes-ui-mail/tests -v
+
+  app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+        working-directory: app
+      - run: npm run typecheck
+        working-directory: app
+      - run: npm test
+        working-directory: app
+      - name: Expo config resolves (identity from the environment, no secrets)
+        run: npx expo config --type public --json > /dev/null
+        working-directory: app
+
+  # The web app (the app's web export: browsers, PWA, desktop app) in WebKit and Chromium, statically
+  # served and behind the real backend (sign-in, base path / proxy mode, service worker). What differs
+  # between engines (e.g. the PDF preview). Pixel checks, no baselines, so Linux is fine.
+  app-ui-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            app/package-lock.json
+      - run: npm ci   # the backend, for the specs that run against it
+      - run: npm ci
+        working-directory: app
+      - run: npx playwright install --with-deps chromium webkit
+        working-directory: app
+      - run: npm run web:export
+        working-directory: app
+      - run: npm run test:ui
+        working-directory: app
+      # The release tarball (backend + web app) unpacks and serves / and /hermes/ offline.
+      - run: npm run release:tarball -- --skip-build
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-playwright-results
+          path: app/test-results/
+          retention-days: 7
+
+  rust:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app/modules/expo-iroh/rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/modules/expo-iroh/rust
+      - run: rustup show active-toolchain   # installs the pinned toolchain from rust-toolchain.toml
+      - run: cargo check --release --lib --locked

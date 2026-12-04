@@ -1,10 +1,19 @@
+# Local state and secrets: never committed (docs/secrets-and-state.md)
 .env
 data/
+.secrets/
+hermes-ui-secrets-*
+*.age
+
+# Dependencies and build output
 node_modules/
+.tools/
+
+# OS / editor
 .DS_Store
 *.log
-web/dist/
-web/node_modules/
-.tools/
-_site/
+
+# Release tarballs (npm run release:tarball)
 dist/
+__pycache__/
+_site/
