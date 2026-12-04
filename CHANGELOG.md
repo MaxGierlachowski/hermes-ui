@@ -5,6 +5,25 @@ tagged `vX.Y.Z` (backend tarball, web app zip, desktop DMG; [docs/releasing.md](
 store builds of the phone app `app-vX.Y.Z` (version and build number in `app/version.json`; up to 0.3.0:
 `mobile-app-vX.Y.Z`). Desktop pre-releases before 0.4.0 were tagged `desktop-spike-N`.
 
+## App 0.6.0 (build 9) – 2026-12-04
+
+Phone app (Android/iOS) build from `main` after the one-codebase merge (0.4.0). Everything the app
+gained since `app-v0.5.3-beta`:
+- **Chat tab:** quick questions without a card, one session per message, Slack-like threads (ADR 0022).
+- **New chat:** per-chat model picker (signed-in providers, rate-limited models marked).
+- **Threads:** long chats open at the newest message and load older pages on scroll-up; search hits
+  in older messages open at the message.
+- **Live updates:** heartbeat watchdog, jittered reconnect, one resync after a backend restart.
+- **Usage limits:** one "Limit reached" indicator on the card, above the composer and in the header;
+  the work continues by itself.
+- **Inbox:** automations (cron, webhooks, `hermes-ui notify`) with source filter, groups and chat jump.
+- **Plugins** (tabs, Settings → Plugins, Mails), **Skills & MCPs** tab, redesigned **Settings**.
+- **Files:** file chips, file cards, in-app preview with download (PDF, images, video, code, CSV).
+- **Agents:** agent cards stay attached to the right chat (labels, successors); background agents keep
+  a chat in Doing.
+- **Pairing** with a Hermes UI behind an agentbox (`base=` in pairing links).
+- Needs backend 0.4.0 or later for the model picker, paging and live resync.
+
 ## 0.4.0 – 2026-12-04
 
 ### One codebase: the app's web export is the web app; `web/` removed
