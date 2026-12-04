@@ -27,6 +27,7 @@ supersedes it and says so.
 | [0019](0019-doing-until-nothing-is-pending.md) | A chat stays in Doing until nothing of its work is pending | Accepted |
 | [0020](0020-other-profiles-on-the-board.md) | Other Hermes profiles show on the card of the chat that started their work | Accepted |
 | [0021](0021-limit-blocks-until-work-goes-on.md) | A usage limit blocks a chat until its work goes on; Hermes UI continues it once | Accepted |
+| [0022](0022-chat-tab-apart-from-the-board.md) | The Chat tab: one session per message, apart from the board | Accepted |
 
 ## Adding a record
 

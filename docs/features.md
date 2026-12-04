@@ -45,6 +45,25 @@ What the board, the thread panel, the inbox and the Skills & MCPs library do, in
   - Images (thread, attachments, Paseo transcripts) open full screen: pinch or double-tap to zoom the image only (the app itself never zooms), drag to pan, swipe down to close.
 - **Image viewer in the app (phone, web, desktop):** the image is shown at its own size (at most the window) on a dark backdrop, with a spinner while it loads; pinch or double-tap zooms, the X, Esc / back or a click beside the image closes it. An image that does not load shows "The image could not be loaded" with its file path (never the access token) and, for plain web URLs, a link to open it.
 
+## Chat tab (quick questions)
+
+For a question that needs one answer, not a card ([ADR 0022](decisions/0022-chat-tab-apart-from-the-board.md)).
+
+- **One session per message.** Type in the Chat tab (⌘J; on the phone in the bottom bar) and send: Hermes
+  starts a session for just that message. Under it, like in Slack, a thread line: the number of replies,
+  when the last one came and who wrote (Hermes' "H", you). While Hermes works it says "Hermes antwortet …",
+  a question to you shows as "Hermes wartet auf dich".
+- **The thread** opens on the right (desktop) or full screen (phone): the message on top, a line with the
+  number of replies, the replies, the composer. Everything of a normal chat works there (streaming, images,
+  voice, files, approvals, stop, agents).
+- **Apart from the board.** These chats never become board cards and board chats never show in the tab; a
+  Chat-tab thread shows in the pane only while the Chat tab is open. Inbox entries of these chats (done,
+  error, questions) open the thread in the Chat tab; search finds them too.
+- **Profile:** the toolbar shows the Hermes profile the backend runs in ("Default" for the main home).
+- API: `GET /api/quick?limit=&before=` (newest first, keyset cursor; `profile`, `items` with `message`,
+  `replies`, `lastReplyAt`, `participants`), `POST /api/quick` (text, images, audio like a chat message),
+  SSE event `quick`. Marks live in `<data-dir>/quick-chat.json`.
+
 ## Linking agents to chats
 
 A card counts every Paseo agent that belongs to its chat's work: while one runs, the card stays in Doing; while one waits for a permission, the card waits. An agent belongs to a chat in five ways, all at once:

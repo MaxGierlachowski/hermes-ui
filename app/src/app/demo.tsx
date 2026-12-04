@@ -8,7 +8,7 @@ import { parsePluginTab } from '@shared/plugins'
 
 /**
  * <scheme>://demo starts the demo mode without the pairing screen (for reviewers and screenshots).
- * Optional: ?tab=inbox|library|plugin:<id>, ?open=<plugin item> (with a plugin tab), ?plugins=off (no plugins), ?enable=<plugin,…> (switch on plugins the demo leaves off), ?thread=<demo chat id>, ?item=<inbox entry id> (the inbox at that entry, like a notification's tap), ?long=<n> (adds a chat with n messages, id demo-long), ?board=<n> (n chats in Done), ?limits=1 (chats blocked by a usage limit: a Paseo agent and Hermes itself, and one being continued), ?settings=<section>[/<plugin>] (Settings at a section or a plugin's settings, e.g. plugins/example),
+ * Optional: ?tab=chat|inbox|library|plugin:<id>, ?quick=0 (an empty Chat tab), ?open=<plugin item> (with a plugin tab), ?plugins=off (no plugins), ?enable=<plugin,…> (switch on plugins the demo leaves off), ?thread=<demo chat id>, ?item=<inbox entry id> (the inbox at that entry, like a notification's tap), ?long=<n> (adds a chat with n messages, id demo-long), ?board=<n> (n chats in Done), ?limits=1 (chats blocked by a usage limit: a Paseo agent and Hermes itself, and one being continued), ?settings=<section>[/<plugin>] (Settings at a section or a plugin's settings, e.g. plugins/example),
  * ?selftest=microphone|camera (asks for the device at once; checks a build's permission setup). Ignored while the app is paired with a backend.
  */
 async function selfTest(kind: 'microphone' | 'camera') {
@@ -19,15 +19,15 @@ async function selfTest(kind: 'microphone' | 'camera') {
 }
 
 export default function DemoRoute() {
-  const { tab, thread, item, long, board, limits, selftest, plugins, open, enable, settings } = useLocalSearchParams<{ tab?: string; thread?: string; item?: string; long?: string; board?: string; limits?: string; selftest?: string; plugins?: string; open?: string; enable?: string; settings?: string }>()
+  const { tab, thread, item, long, board, limits, selftest, plugins, open, enable, settings, quick } = useLocalSearchParams<{ tab?: string; thread?: string; item?: string; long?: string; board?: string; limits?: string; selftest?: string; plugins?: string; open?: string; enable?: string; settings?: string; quick?: string }>()
   const auth = useStore((s) => s.auth)
   const demo = useStore((s) => s.demo)
   useEffect(() => {
     if (auth === 'unknown') return
     ;(async () => {
-      if (!demo && auth !== 'ok') await startDemo({ longThread: Number(long) || undefined, board: Number(board) || undefined, limits: limits === '1', plugins: plugins !== 'off', enable: enable ? String(enable).split(',') : undefined })
+      if (!demo && auth !== 'ok') await startDemo({ longThread: Number(long) || undefined, board: Number(board) || undefined, limits: limits === '1', plugins: plugins !== 'off', enable: enable ? String(enable).split(',') : undefined, quick: quick !== '0' })
       const pluginTab = parsePluginTab(tab)
-      setTab(tab === 'inbox' || tab === 'library' ? tab : pluginTab ? (tab as `plugin:${string}`) : 'board')
+      setTab(tab === 'chat' || tab === 'inbox' || tab === 'library' ? tab : pluginTab ? (tab as `plugin:${string}`) : 'board')
       router.replace('/')
       if (pluginTab && open) showPluginItem(pluginTab.plugin, open)
       if (thread) showThread(thread)

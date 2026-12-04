@@ -6,6 +6,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+// The thread line under a message ("3 replies · last reply …"), shared with the app's demo backend.
+export { threadSummary } from '../../shared/quick-chat.ts';
+
 export class QuickChats {
   constructor(dir) {
     this.file = path.join(dir, 'quick-chat.json');
@@ -61,30 +64,6 @@ export function parseFeedCursor(raw) {
   const ts = Number(raw.slice(0, i));
   const id = raw.slice(i + 1);
   return i > 0 && Number.isFinite(ts) && id ? { ts, id } : null;
-}
-
-/**
- * The thread line under a message, from the chat's transcript as the thread shows it
- * (server.mjs threadMessages): the first user message is the message itself, every later user or
- * assistant message a reply. Tools, Paseo items and events are not replies.
- * @param {{ role: string, text?: string, ts?: number, attachments?: unknown[] }[]} messages
- */
-export function threadSummary(messages) {
-  const first = messages.findIndex((m) => m.role === 'user');
-  const isReply = (m) => (m.role === 'user' || m.role === 'assistant') && (String(m.text || '').trim() !== '' || m.attachments?.length > 0);
-  const replies = first < 0 ? [] : messages.slice(first + 1).filter(isReply);
-  const who = [];
-  for (let i = replies.length - 1; i >= 0 && who.length < 2; i--) {
-    const w = replies[i].role === 'assistant' ? 'hermes' : 'user';
-    if (!who.includes(w)) who.push(w);
-  }
-  const last = replies.at(-1);
-  return {
-    message: first < 0 ? null : messages[first],
-    replies: replies.length,
-    lastReplyAt: last?.ts ?? null,
-    participants: who,
-  };
 }
 
 /** The Hermes profile this backend runs in (HERMES_HOME): "default", or the name under profiles/. */

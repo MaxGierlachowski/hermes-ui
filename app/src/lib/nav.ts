@@ -5,7 +5,7 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { Dimensions } from 'react-native'
 import { router } from 'expo-router'
-import { focusInboxItem, openThread, setTab } from './store'
+import { focusInboxItem, getState, isQuick, openThread, setTab } from './store'
 import { parseTarget, type NotifyTarget } from './notify-target'
 
 export type Layout = 'phone' | 'tablet' | 'desktop'
@@ -48,8 +48,12 @@ export function useLayer(open: boolean) {
 
 const threadHref = (id: string) => `/thread/${encodeURIComponent(id)}` as const
 
-/** Opens a chat: in the split pane (wide) or as a screen (phone). `replace` swaps the current screen. */
+/**
+ * Opens a chat: in the split pane (wide) or as a screen (phone). `replace` swaps the current screen.
+ * A Chat-tab session (ADR 0022) opens in the Chat tab, whoever asks (inbox, toast, search, a push).
+ */
 export function showThread(id: string, opts: { replace?: boolean } = {}) {
+  if (isQuick(id) && getState().tab !== 'chat') showTab('chat')
   openThread(id)
   if (isWide()) {
     set({ pane: { kind: 'thread' }, overlay: null, settings: null })
@@ -156,6 +160,7 @@ export function openTarget(target: NotifyTarget | string | null | undefined) {
     return true
   }
   if (to.tab === 'inbox') showTab('inbox')
+  if (to.tab === 'chat') showTab('chat')
   if (to.sessionId) showThread(to.sessionId)
   else if (to.tab === 'board') showTab('board')
   return true

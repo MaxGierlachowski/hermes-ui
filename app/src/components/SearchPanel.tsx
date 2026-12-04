@@ -22,6 +22,7 @@ export type Command = { id: string; label: string; icon: LucideIcon; hint?: stri
 export const PALETTE_COMMANDS: Command[] = [
   { id: 'new-chat', label: 'Neuer Chat', icon: Plus, hint: '⌘N' },
   { id: 'board', label: 'Board', icon: LayoutGrid, hint: '⌘B' },
+  { id: 'chat', label: 'Chat', icon: MessagesSquare, hint: '⌘J' },
   { id: 'inbox', label: 'Inbox', icon: Inbox, hint: '⌘I' },
   { id: 'library', label: 'Skills & MCPs', icon: Blocks, hint: '⌘L' },
   { id: 'settings', label: 'Einstellungen', icon: Settings, hint: '⌘,' },

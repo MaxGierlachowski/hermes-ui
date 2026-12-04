@@ -91,7 +91,7 @@ function PaseoInline({ m, chips, sessionId }: { m: ThreadMessage; chips: PaseoCh
   )
 }
 
-function Attachments({ atts, onImage }: { atts: Attachment[]; onImage: (uri: string, source: string) => void }) {
+export function Attachments({ atts, onImage }: { atts: Attachment[]; onImage: (uri: string, source: string) => void }) {
   if (!atts.length) return null
   return (
     <View className="mt-2 items-start gap-2">

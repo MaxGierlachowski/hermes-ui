@@ -53,3 +53,13 @@ test('plugin routes: a plugin tab and one of its items', () => {
   assert.equal(targetUrl({ id: 'plugin:mails:1', kind: 'automation', sessionId: null, source: 'plugin', plugin: 'mails', pluginItem: 't/1' }), '#/plugin:mails/t%2F1')
   assert.equal(targetUrl({ id: 'plugin:mails:1', kind: 'automation', sessionId: null, source: 'plugin', plugin: 'mails' }), '#/inbox/item/plugin%3Amails%3A1')
 })
+
+test('Chat-tab chats (ADR 0022) open in the Chat tab, not on the board', () => {
+  assert.deepEqual(parseTarget('#/chat/20261204_090000_cd34'), { tab: 'chat', sessionId: '20261204_090000_cd34', itemId: null })
+  assert.deepEqual(parseTarget('#/chat'), { tab: 'chat', sessionId: null, itemId: null })
+  const done = { id: 'done:q1:7', kind: 'done' as const, sessionId: 'q1', quick: true }
+  assert.equal(targetUrl(done), '#/chat/q1')
+  assert.deepEqual(parseTarget(targetUrl(done)), { tab: 'chat', sessionId: 'q1', itemId: null })
+  // A question of a Chat-tab chat still goes through the inbox; the app then opens the thread in the Chat tab.
+  assert.equal(targetUrl({ id: 'req:p2', kind: 'clarify', sessionId: 'q1', quick: true }), '#/inbox/q1')
+})
