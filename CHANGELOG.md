@@ -5,7 +5,7 @@ tagged `vX.Y.Z` (backend tarball, web app zip, desktop DMG; [docs/releasing.md](
 store builds of the phone app `app-vX.Y.Z` (version and build number in `app/version.json`; up to 0.3.0:
 `mobile-app-vX.Y.Z`). Desktop pre-releases before 0.4.0 were tagged `desktop-spike-N`.
 
-## 0.4.0 – 2026-12-04 (pre-release)
+## 0.4.0 – 2026-12-04
 
 ### One codebase: the app's web export is the web app; `web/` removed
 - **The Expo app is the only UI** on iOS, Android, the web and the desktop. The Vite / shadcn web UI

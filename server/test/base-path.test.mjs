@@ -106,10 +106,17 @@ test('API and event stream answer below the prefix', async () => {
   const ac = new AbortController();
   const res = await fetch(`${srv.base}/hermes/api/events`, { headers: auth, signal: ac.signal });
   assert.equal(res.status, 200);
+  // The stream opens with the retry hint and the hello (boot id), then the initial gateway state.
   const reader = res.body.getReader();
-  const { value } = await reader.read();
-  assert.match(Buffer.from(value).toString(), /^event: gateway\ndata: \{"connected":false\}/);
+  let text = '';
+  while (!text.includes('event: gateway\n')) text += Buffer.from((await reader.read()).value).toString();
+  assert.match(text, /^retry: \d+\nevent: hello\ndata: \{"bootId":"[0-9a-f-]{36}"/);
+  assert.match(text, /\n\nevent: gateway\ndata: \{"connected":false\}/);
   ac.abort();
+  // Health names the same backend process (and the served UI build, none in this fixture).
+  const health = await (await fetch(`${srv.base}/hermes/api/health`, { headers: auth })).json();
+  assert.equal(health.bootId, text.match(/"bootId":"([0-9a-f-]{36})"/)[1]);
+  assert.equal(health.build, null);
 });
 
 test('standalone (no base path): served at / with <base href="/">', async () => {
@@ -132,7 +139,7 @@ test('the real build: placeholder base, relative PWA files (if built)', { skip: 
   // Absolute URLs only below the placeholder (replaced when served); the rest relative to <base>.
   assert.doesNotMatch(html, new RegExp(`(src|href)="/(?!${BASE_PLACEHOLDER.slice(1)}/)`));
   assert.match(html, new RegExp(`<base href="${BASE_PLACEHOLDER}/"`));
-  assert.match(html, /<link rel="manifest" href="manifest.webmanifest"/);
+  assert.match(html, /<link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials"/);
   const manifest = JSON.parse(fs.readFileSync(path.join(realDist, 'manifest.webmanifest'), 'utf8'));
   assert.equal(manifest.start_url, './');
   assert.equal(manifest.scope, './');

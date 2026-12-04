@@ -19,6 +19,7 @@ import { CameraCapture } from './CameraCapture'
 import { PermissionNotice } from './PermissionNotice'
 import type { PermissionKind } from '@/lib/permissions'
 import { shadow } from '@/lib/shadow'
+import { composerId, draftText, dropComposer, reportComposer, setDraft } from '@/lib/unsent'
 
 export type Picked = { uri: string; upload: Upload }
 
@@ -39,9 +40,6 @@ const BTN = isWebDesktop ? 'h-7 w-7' : 'h-12 w-12'
 // RN-web gives a multiline field two rows; one row, growing with the text (field-sizing in PlatformShell.web.tsx).
 const WEB_ROWS = Platform.OS === 'web' ? ({ rows: 1 } as object) : {}
 
-// Unsent text per chat survives closing and reopening it (like the web UI).
-const drafts = new Map<string, string>()
-
 /**
  * Text, images (gallery / camera), voice message, send — or stop while Hermes works and the field is
  * empty. Sits above the keyboard (the screen uses KeyboardAvoidingView); touch targets are 48 dp.
@@ -56,8 +54,9 @@ export function Composer({ onSend, running, onStop, initial, placeholder, autoFo
   /** Keeps unsent text under this key (the chat id). */
   draftKey?: string
 }) {
-  const [text, setTextState] = useState(initial?.text || (draftKey ? drafts.get(draftKey) : '') || '')
-  const setText = (v: string) => { setTextState(v); if (draftKey) { if (v) drafts.set(draftKey, v); else drafts.delete(draftKey) } }
+  // Unsent text per chat survives closing and reopening it, and a reload for a new UI build (lib/unsent).
+  const [text, setTextState] = useState(initial?.text || (draftKey ? draftText(draftKey) : '') || '')
+  const setText = (v: string) => { setTextState(v); if (draftKey) setDraft(draftKey, v) }
   const box = useRef<ComponentRef<typeof View>>(null)
   // A refused microphone / camera: a notice with the way to the settings instead of a silent failure.
   const [blocked, setBlocked] = useState<PermissionKind | null>(null)
@@ -71,6 +70,11 @@ export function Composer({ onSend, running, onStop, initial, placeholder, autoFo
   const { colorScheme } = useColorScheme()
   const c = THEME[colorScheme === 'dark' ? 'dark' : 'light']
   useEffect(() => { if (initial?.text) setText(initial.text); if (initial?.images?.length) setImages(initial.images) }, [initial])
+  // What a reload would lose: a new UI build does not reload by itself while this holds anything else
+  // than keyed text, and asks first (lib/unsent).
+  const [unsentId] = useState(composerId)
+  useEffect(() => { reportComposer(unsentId, { text, keyed: !!draftKey, other: images.length > 0 || !!voice || rec.recording }) }, [unsentId, text, draftKey, images.length, voice, rec.recording])
+  useEffect(() => () => dropComposer(unsentId), [unsentId])
 
   const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
   // onSend resolves to false when the message was not delivered (the caller already said why).

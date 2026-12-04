@@ -75,7 +75,7 @@ function HitRow({ hit: { session: s, hit }, query, selected, palette }: { hit: S
   )
 }
 
-export function SearchPanel({ palette = false, onClose, onPick, onCommand }: { palette?: boolean; onClose: () => void; onPick: (id: string) => void; onCommand?: (id: string) => void }) {
+export function SearchPanel({ palette = false, onClose, onPick, onCommand }: { palette?: boolean; onClose: () => void; onPick: (id: string, msgId?: number) => void; onCommand?: (id: string) => void }) {
   const insets = useSafeAreaInsets()
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<(SearchHit & { group: 'title' | 'content' })[]>([])
@@ -126,7 +126,7 @@ export function SearchPanel({ palette = false, onClose, onPick, onCommand }: { p
   const selIndex = selectable[Math.min(sel, selectable.length - 1)] ?? -1
   const choose = (it: Item | undefined) => {
     if (!it || it.kind === 'group') return
-    if (it.kind === 'hit') onPick(it.hit.session.id)
+    if (it.kind === 'hit') onPick(it.hit.session.id, it.hit.hit?.msgId || undefined)
     else onCommand?.(it.cmd.id)
   }
   const list = useRef<FlatList<Item>>(null)

@@ -1,6 +1,6 @@
 {
   "name": "hermes-ui-monorepo",
-  "version": "0.4.0-rc.1",
+  "version": "0.4.0",
   "private": true,
   "description": "Hermes UI: a Kanban board for Hermes Agent sessions. Backend (server/), the app for web, iOS, Android and desktop (app/, desktop-app/), shared TypeScript (shared/).",
   "type": "module",
@@ -8,6 +8,7 @@
   "engines": { "node": ">=24" },
   "workspaces": ["shared", "server"],
   "scripts": {
+    "prebuild": "node scripts/app-deps.mjs",
     "build": "npm --prefix app run web:export",
     "prestart": "npm run build",
     "start": "node bin/hermes-ui.mjs serve",

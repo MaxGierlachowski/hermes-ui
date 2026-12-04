@@ -12,7 +12,7 @@
 //
 // Where the choice is kept: the macOS Keychain in the desktop app (desktop.web.ts), localStorage in a
 // browser. Native: transport.ts.
-import { SseParser } from '@shared/sse'
+import { followEvents } from '@shared/live-stream'
 import type { Backend, ConnectionPath } from './connection'
 import { invoke, isDesktop, localBackend } from './desktop.web'
 import { parsePageConfig, type PageConfig } from './page-config'
@@ -132,35 +132,20 @@ class HttpBackend implements Backend {
     }
   }
 
-  /** Server-Sent Events over fetch (headers work, unlike EventSource); reconnects 1 s → 15 s. */
+  /**
+   * Server-Sent Events over fetch (headers work, unlike EventSource). Heartbeat watchdog, reconnects with
+   * jittered backoff: shared/live-stream.ts.
+   */
   events(path: string, onEvent: (event: string, data: string) => void, onState?: (open: boolean) => void) {
-    let stopped = false
-    let ctrl: AbortController | null = null
-    let delay = 1000
-    const run = async () => {
-      while (!stopped) {
-        ctrl = new AbortController()
-        try {
-          const res = await this.doFetch(this.base + path, { headers: this.headers(false, { accept: 'text/event-stream' }), signal: ctrl.signal })
-          if (!res.ok || !res.body) throw new TransportError(`HTTP ${res.status}`)
-          delay = 1000
-          onState?.(true)
-          const parser = new SseParser((e) => onEvent(e.event, e.data))
-          const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
-          for (;;) {
-            const { value, done } = await reader.read()
-            if (done || stopped) break
-            parser.push(value)
-          }
-        } catch { /* reconnect below */ }
-        if (stopped) break
-        onState?.(false)
-        await new Promise((r) => setTimeout(r, delay))
-        delay = Math.min(delay * 2, 15_000)
+    return followEvents(async (signal) => {
+      const res = await this.doFetch(this.base + path, { headers: this.headers(false, { accept: 'text/event-stream' }), signal })
+      if (!res.ok || !res.body) { res.body?.cancel().catch(() => {}); throw new TransportError(`HTTP ${res.status}`) }
+      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
+      return {
+        read: async () => { const { value, done } = await reader.read(); return done ? null : value ?? '' },
+        cancel: () => { reader.cancel().catch(() => {}) },
       }
-    }
-    run()
-    return () => { stopped = true; ctrl?.abort() }
+    }, onEvent, onState)
   }
 
   mediaUrl(path: string) {

@@ -24,10 +24,10 @@ import { TransitionReady } from '@/components/Media'
 import { Sheet } from '@/components/Sheet'
 import { SyncBar } from '@/components/SyncBar'
 import { COLUMN_COLOR, StatusDot, agentBusy, sourceIcon } from '@/components/status'
-import { ThreadList, type Row } from './ThreadList'
+import { ThreadList, type OlderPages, type Row } from './ThreadList'
 import { LimitBanner, LimitHeaderChip } from '@/components/LimitIndicator'
 import { SUMMARY_PILL_SPACE, SummaryPill, useSummaryPill } from './SummaryPill'
-import { getState, interrupt, isQuick, openThread, sendMessage, sessionOf, setColumn, useStore } from '@/lib/store'
+import { clearHighlight, getState, interrupt, isQuick, loadOlderMessages, openThread, sendMessage, sessionOf, setColumn, useStore } from '@/lib/store'
 import { closeThread, showPaseo, showThread } from '@/lib/nav'
 import { openMenu } from '@/lib/menu'
 import { cn } from '@/lib/utils'
@@ -88,6 +88,9 @@ export function ThreadPane({ sessionId, embedded = false }: { sessionId: string;
   const openId = useStore((s) => s.openId)
   const messages = useStore((s) => s.messages)
   const loading = useStore((s) => s.loadingThread)
+  const hasMoreOlder = useStore((s) => s.hasMoreOlder)
+  const loadingOlder = useStore((s) => s.loadingOlder)
+  const highlight = useStore((s) => (s.highlight?.id === sessionId ? s.highlight.msgId : null))
   const streaming = useStore((s) => (s.streaming && s.streaming.id === sessionId ? s.streaming.text : ''))
   const insets = useSafeAreaInsets()
   const [lightbox, setLightbox] = useState<{ uri: string; source: string } | null>(null)
@@ -107,14 +110,26 @@ export function ThreadPane({ sessionId, embedded = false }: { sessionId: string;
     if (session?.pending?.length) out.push({ key: 'prompts', kind: 'prompts' })
     if (streaming) out.push({ key: 'stream', kind: 'stream', text: streaming })
     // Chat tab: the message, then a line with the number of replies, then the replies (like Slack's thread).
-    const first = quick ? messages.findIndex((m) => m.role === 'user') : -1
+    // Only once the thread is loaded back to its message (older pages pending: not the first one yet).
+    const first = quick && !hasMoreOlder ? messages.findIndex((m) => m.role === 'user') : -1
     const replies = first >= 0 ? threadSummary(messages).replies : 0
     for (let i = messages.length - 1; i >= 0; i--) {
       if (i === first && replies) out.push({ key: 'replies', kind: 'replies', n: replies })
       out.push({ key: rowKey(messages[i]), kind: 'msg', m: messages[i] })
     }
     return out
-  }, [messages, streaming, session?.pending, quick])
+  }, [messages, streaming, session?.pending, quick, hasMoreOlder])
+
+  // Paging back through a long thread (lib/thread-window.ts).
+  const older = useMemo<OlderPages>(() => ({ more: hasMoreOlder, loading: loadingOlder, load: (beforePrepend) => loadOlderMessages(sessionId, beforePrepend) }), [hasMoreOlder, loadingOlder, sessionId])
+  // A search hit: its row is scrolled into view and marked for a few seconds.
+  const hit = highlight == null ? undefined : messages.find((m) => m.id === highlight && !m.key) ?? messages.find((m) => m.id === highlight)
+  const focusKey = hit ? rowKey(hit) : null
+  useEffect(() => {
+    if (!focusKey) return
+    const timer = setTimeout(clearHighlight, 6000)
+    return () => clearTimeout(timer)
+  }, [focusKey])
 
   const pickColumn = (c: Column | 'auto') => { haptic('select'); setSheet(false); setColumn(sessionId, c) }
   const columnMenu = () => {
@@ -204,7 +219,9 @@ export function ThreadPane({ sessionId, embedded = false }: { sessionId: string;
                 <ThreadList
                   rows={rows}
                   renderRow={(item) => item.kind === 'msg'
-                    ? <MessageView m={item.m} sessionId={sessionId} chips={chips} onImage={openImage} />
+                    ? item.key === focusKey
+                      ? <View testID="thread-highlight" className="-m-1.5 rounded-lg border border-warning/60 bg-warning/10 p-1.5"><MessageView m={item.m} sessionId={sessionId} chips={chips} onImage={openImage} /></View>
+                      : <MessageView m={item.m} sessionId={sessionId} chips={chips} onImage={openImage} />
                     : item.kind === 'stream'
                       ? <View className="opacity-90"><Markdown text={stripMediaTags(item.text)} /></View>
                       : item.kind === 'replies'
@@ -212,6 +229,8 @@ export function ThreadPane({ sessionId, embedded = false }: { sessionId: string;
                       : <View className="gap-3">{session?.pending.map((p) => <PendingPrompt key={p.promptId} sessionId={sessionId} prompt={p} />)}</View>}
                   footer={session?.initialPrompt && !messages.length ? <Text className="text-center text-sm text-muted-foreground">„{session.initialPrompt}“</Text> : undefined}
                   bottomInset={summary.state === 'hidden' ? 0 : SUMMARY_PILL_SPACE}
+                  older={older}
+                  focusKey={focusKey}
                 />
               </FileOpenContext.Provider>
             </TransitionReady.Provider>

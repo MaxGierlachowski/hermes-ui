@@ -16,13 +16,15 @@ Related: [app.md](app.md) (build, signing, pairing, push) ·
 
 One version for everything in the repository (semver; pre-releases `X.Y.Z-rc.N`). From `main`:
 
-1. **Version** everywhere (the release tarball refuses a mismatch between the first two):
-   - `package.json` and `server/package.json` (`version`), and `shared/package.json`;
-   - `app/version.json`: `version`, and `build` + 1 if the phone app goes to a store too;
+1. **Version** (the release tarball refuses a mismatch between the first two):
+   - `package.json` and `server/package.json` (`version`);
    - `desktop-app/src-tauri/tauri.conf.json`, `desktop-app/src-tauri/Cargo.toml` and
      `desktop-app/package.json`.
 
-   Then `npm install --package-lock-only` (and in `desktop-app/`) so the lockfiles agree.
+   Then `npm install --package-lock-only` (root and `desktop-app/`) and `cargo update -p hermes-ui-desktop`
+   (or a build) so `package-lock.json` and `Cargo.lock` agree. `app/version.json` is the phone app's
+   store line (version + build, shown in Settings → About); raise it only when a phone build ships
+   ([Version and build number](#3-version-and-build-number)).
 2. **`CHANGELOG.md`:** turn the top section into `## X.Y.Z – YYYY-MM-DD` (add "(pre-release)" for an
    rc); mark changes that need a backend update ("**Backend changed.**").
 3. **Check:** `npm run verify`, `npm run test:ui`, `npm run release:tarball` (its smoke test serves the

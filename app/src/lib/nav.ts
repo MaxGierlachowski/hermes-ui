@@ -51,10 +51,11 @@ const threadHref = (id: string) => `/thread/${encodeURIComponent(id)}` as const
 /**
  * Opens a chat: in the split pane (wide) or as a screen (phone). `replace` swaps the current screen.
  * A Chat-tab session (ADR 0022) opens in the Chat tab, whoever asks (inbox, toast, search, a push).
+ * `highlight`: a search hit's message id, scrolled into view and marked.
  */
-export function showThread(id: string, opts: { replace?: boolean } = {}) {
+export function showThread(id: string, opts: { replace?: boolean; highlight?: number } = {}) {
   if (isQuick(id) && getState().tab !== 'chat') showTab('chat')
-  openThread(id)
+  openThread(id, { highlight: opts.highlight })
   if (isWide()) {
     set({ pane: { kind: 'thread' }, overlay: null, settings: null })
     if (router.canGoBack()) router.dismissTo('/')

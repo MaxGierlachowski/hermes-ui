@@ -145,7 +145,7 @@ function Overlay() {
           <SearchPanel
             palette
             onClose={() => setOverlay(null)}
-            onPick={(id) => showThread(id)}
+            onPick={(id, msgId) => showThread(id, { highlight: msgId })}
             onCommand={(id) => {
               setOverlay(null)
               if (id === 'new-chat') showNewChat()

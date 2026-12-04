@@ -159,7 +159,7 @@ open "src-tauri/target/release/bundle/dmg/"
 
 The bundle version and the DMG's name come from `src-tauri/tauri.conf.json` (keep `Cargo.toml` and
 `package.json` in step); Settings → About shows the app's version from `app/version.json`.
-[releasing.md](releasing.md#release-vxyz) bumps both with every release.
+[releasing.md](releasing.md#release-vxyz) bumps the desktop version with every release.
 
 ## Security notes
 

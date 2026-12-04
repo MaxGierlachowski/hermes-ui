@@ -777,4 +777,9 @@ export const EN: Record<string, string> = {
   'In Safari: Teilen → Zum Home-Bildschirm (iPhone, iPad) oder Ablage → Zum Dock hinzufügen (Mac).': 'In Safari: Share → Add to Home Screen (iPhone, iPad) or File → Add to Dock (Mac).',
   'Token falsch': 'Wrong token',
   'Oder dieses Gerät mit einem anderen Hermes-UI-Backend über iroh koppeln: den Kopplungslink (#iroh=…) hier einfügen.': 'Or pair this device with another Hermes UI backend over iroh: paste the pairing link (#iroh=…) here.',
+  'Neue Version verfügbar': 'New version available',
+  'Das Backend liefert eine neuere Oberfläche. Ungesendeter Text bleibt beim Neuladen erhalten.': 'The backend serves a newer interface. Unsent text is kept when you reload.',
+  'Später': 'Later',
+  'Jetzt neu laden?': 'Reload now?',
+  'Anhänge, Sprachnachrichten und Aufnahmen, die noch nicht gesendet sind, gehen dabei verloren.': 'Attachments, voice messages and recordings that are not sent yet will be lost.',
 }
