@@ -220,6 +220,7 @@ launchctl load ~/Library/LaunchAgents/io.github.hermes-ui.plist
 - **Thread panel:**
   - Full transcript with tool calls (collapsible) and images, live streaming, stop button.
   - Composer with text, images (paste or drag & drop) and voice messages. Voice is recorded with MediaRecorder and transcribed by Hermes' own STT.
+- **New chat:** title, text, images or voice, "only create" (lands in New Task without starting), and a **model picker** that pins the model for that one chat. It lists the providers and models Hermes itself offers (`model.options`, providers you are signed in to only) and is hidden when the gateway cannot list them (`/api/models` answers 503 while the gateway is offline; the list is cached for 45 s). Rate-limited models are marked with the time they free up and cannot be picked; a pair Hermes rejects comes back as a 400 with its message. Closing the dialog resets the choice; a draft card shows the model it will start with. Leave it on "Default" and the chat uses the gateway's configured model, as before.
 - **Approvals and questions:** shown on the card and inline in the thread.
   - Approval: approve with the options Hermes offers (once / session / always) or deny.
   - Clarify: answer with buttons, multi-select or free text, or skip. A countdown shows when Hermes gives a time limit.
@@ -235,6 +236,7 @@ launchctl load ~/Library/LaunchAgents/io.github.hermes-ui.plist
   - *Needs you:* every open Hermes approval and clarify question of every followed session, answerable in place with the same controls and countdown as in the thread, and every Paseo agent with a pending permission (agent, tool, command or description), answerable with Allow / Deny via paseo-mcp's `paseo_respond_permission`. Each entry names its chat and links to the thread.
   - *History:* requests and how they were answered (here, elsewhere, expired), finished chats, errors, Paseo agents that finished, failed or hit a usage limit. Read/unread, "mark all read", filters by kind and source, grouped by day. Stored in `<data-dir>/inbox.json` (30 days / 1000 entries by default).
   - A Hermes chat counts as *done* only when Hermes' turn is over **and** none of the Paseo agents it started or steers is still running or waiting for a permission (the same rule as the columns). A Paseo agent finishing is its own entry.
+- **Live updates that cannot go stale:** one Server-Sent Events stream (`/api/events`, locally and over iroh). It starts with a `hello` (the backend's boot id and the UI build it serves) and carries a `ping` every 15 s. The UI replaces a stream that stays silent for three heartbeats, reopens one the browser gave up on (with backoff), and refetches the board, inbox and open thread after every reconnect, after a backend restart, and whenever the app comes back (visible, restored from the back-forward cache, online). Reconnects back off with jitter. When the backend serves a newer UI build, the UI offers a reload and reloads by itself while hidden, unless something is unsent (text, attachments, a voice note or a running recording).
 - **In-app notifications:** toasts for new requests and finished chats while the app is visible (a click opens the thread or the inbox), a badge on the Inbox tab and on the app icon (Badging API where available).
 - **Push notifications (Web Push, see below).**
 - **Search (⌘K, `/` or the search field):** full text over the titles and content of all chats, using Hermes' own FTS5 index (`messages_fts`, read-only; user and Hermes messages, no tool output). Results show title, source, column, last activity, message and Paseo-agent counts and a snippet with the hit marked; Enter opens the thread at the matching message. Archived chats on request. Also: new chat (N), theme, language, cron/system filter, remote access.
@@ -258,7 +260,7 @@ Standard Web Push with VAPID. The backend generates its key pair on first start 
 ## How it talks to Hermes
 
 - **Read:** `$HERMES_HOME/state.db`, opened read-only (`node:sqlite`) and polled every 1.5 s, plus the Hermes gateway's event stream.
-- **Write:** like the Hermes desktop app does it. The backend gets a single-use ticket from `gateway.sock`, then uses the gateway WebSocket with JSON-RPC `session.create`, `prompt.submit`, `session.resume`, `session.interrupt`, `approval.respond` and `clarify.respond`. Images go through `/api/chat/image-upload`, voice through `/api/audio/transcribe`.
+- **Write:** like the Hermes desktop app does it. The backend gets a single-use ticket from `gateway.sock`, then uses the gateway WebSocket with JSON-RPC `session.create` (with `model` + `provider` when a new chat pins a model), `model.options` (the new-chat model list), `prompt.submit`, `session.resume`, `session.interrupt`, `approval.respond` and `clarify.respond`. Images go through `/api/chat/image-upload`, voice through `/api/audio/transcribe`.
 - **Never:** it writes nothing under `$HERMES_HOME`, never restarts the Hermes gateway, and sends no commands to the Paseo daemon. The one write to Paseo is your own answer to a permission request from the inbox, through paseo-mcp.
 
 ## Development
@@ -284,7 +286,7 @@ Once per machine: `npx playwright install chromium` in `web/`.
 Layout:
 
 - `server.mjs`: HTTP API and SSE.
-- `src/`: Hermes gateway client, state.db reader, Paseo adapter (`paseo.mjs`, `paseo-mcp-source.mjs`), inbox history (`inbox.mjs`), Web Push (`push.mjs`), iroh, devices, config, `index.html` rendering for the base path (`page.mjs`).
+- `src/`: Hermes gateway client, state.db reader, live event stream (`live.mjs`), Paseo adapter (`paseo.mjs`, `paseo-mcp-source.mjs`), inbox history (`inbox.mjs`), Web Push (`push.mjs`), iroh, devices, config, `index.html` rendering for the base path (`page.mjs`).
 - `scripts/`: launchd and systemd service files, the release tarball, the GitHub Pages build.
 - `bin/`: CLI.
 - `web/`: React + Vite + Tailwind + shadcn/ui.

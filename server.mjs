@@ -26,6 +26,8 @@ import { Push } from './src/push.mjs';
 import { parseUserMessage, previewOf } from './src/user-markers.mjs';
 import { Outbox, queuedRow } from './src/outbox.mjs';
 import { callsOf, paseoItem, paseoTool } from './src/paseo-calls.mjs';
+import { modelChoice, pickerOptions } from './src/models.mjs';
+import { LiveStream, buildReader } from './src/live.mjs';
 import QRCode from 'qrcode';
 
 const cfg = loadConfig(process.argv.slice(2));
@@ -294,6 +296,7 @@ function draftCard(d) {
     updatedAt: d.createdAt,
     messageCount: 0,
     test: !!d.test,
+    ...(d.model ? { model: d.model } : {}),
     pending: [],
     paseo: [],
     paseoNote: '',
@@ -307,11 +310,9 @@ function cardById(id) {
 }
 
 // ---------- SSE ----------
-const clients = new Set();
-function broadcast(event, data) {
-  const frame = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-  for (const res of clients) res.write(frame);
-}
+// hello (bootId, build) on connect and a ping every 15 s: clients detect dead streams and resync.
+const sse = new LiveStream({ build: cfg.ui ? buildReader(WEB_DIST) : () => null });
+function broadcast(event, data) { sse.broadcast(event, data); }
 const pushTimers = new Map();
 // Cards whose column only changes with time (cron shells that never ran, idle -> done) get re-checked.
 const timeWatch = new Map(); // id -> last pushed column
@@ -331,7 +332,6 @@ function pushCard(id, now = false) {
   if (now) { clearTimeout(pushTimers.get(id)); send(); return; }
   if (!pushTimers.has(id)) pushTimers.set(id, setTimeout(send, 350));
 }
-setInterval(() => { for (const res of clients) res.write(': ping\n\n'); }, 20000);
 
 gateway.on('status', (ok) => { console.log(`gateway ${ok ? 'connected' : 'disconnected'}`); broadcast('gateway', { connected: ok }); });
 gateway.on('log', (m) => console.log(m));
@@ -640,11 +640,26 @@ setInterval(() => {
   }
 }, 5000);
 
-async function startSession({ title, text, images = [], audio = null, test = false }) {
+// model.options probes providers and can take seconds: one answer serves every picker for MODELS_TTL_MS,
+// and concurrent requests share one gateway call.
+const MODELS_TTL_MS = 45000;
+let modelsCache = null; // { at, value } | { at, pending }
+async function modelOptionsCached() {
+  if (modelsCache && (modelsCache.pending || Date.now() - modelsCache.at < MODELS_TTL_MS)) return modelsCache.pending || modelsCache.value;
+  const pending = gateway.modelOptions().then((result) => pickerOptions(result));
+  modelsCache = { at: Date.now(), pending };
+  try {
+    const value = await pending;
+    modelsCache = { at: Date.now(), value };
+    return value;
+  } catch (err) { modelsCache = null; throw err; }
+}
+
+async function startSession({ title, text, images = [], audio = null, test = false, model, provider }) {
   const stamp = new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   const base = clip(String(title || text || t('voiceTitle')).replace(/^TEST\b\s*[·:]?\s*/i, ''), 40);
   const finalTitle = test ? `TEST · ${base} · ${stamp}` : title || undefined;
-  const { id } = await gateway.createSession({ title: finalTitle });
+  const { id } = await gateway.createSession({ title: finalTitle, ...modelChoice({ model, provider }) });
   board.data.created[id] = Date.now();
   if (test) board.data.test[id] = true;
   board.save();
@@ -662,7 +677,7 @@ async function startDraft(draftId) {
   const d = board.data.drafts[draftId];
   if (!d) throw new Error('draft not found');
   const loadMedia = (m) => m && { type: m.type, name: m.name, data: fs.readFileSync(board.mediaPath(...m.url.split('/').slice(-2).map(decodeURIComponent))).toString('base64') };
-  const id = await startSession({ title: d.title, text: d.text, test: d.test, images: (d.images || []).map(loadMedia), audio: loadMedia(d.audio) });
+  const id = await startSession({ title: d.title, text: d.text, test: d.test, ...modelChoice(d), images: (d.images || []).map(loadMedia), audio: loadMedia(d.audio) });
   delete board.data.drafts[draftId];
   board.save();
   broadcast('removed', { id: draftId });
@@ -1068,16 +1083,14 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p === '/api/events') {
-      // X-Accel-Buffering: tunnels must not buffer the stream.
-      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
-      res.write(`event: gateway\ndata: ${JSON.stringify({ connected: gateway.connected })}\n\n`);
-      res.write(`event: remote\ndata: ${JSON.stringify(remoteView())}\n\n`);
-      res.write(`event: inbox\ndata: ${JSON.stringify({ open: openItems(), unread: inbox.unread() })}\n\n`);
-      clients.add(res);
-      req.on('close', () => clients.delete(res));
+      sse.attach(req, res, [
+        ['gateway', { connected: gateway.connected }],
+        ['remote', remoteView()],
+        ['inbox', { open: openItems(), unread: inbox.unread() }],
+      ]);
       return;
     }
-    if (p === '/api/health') return send(res, 200, { ok: true, gateway: gateway.connected, origin: gateway.origin });
+    if (p === '/api/health') return send(res, 200, { ok: true, gateway: gateway.connected, origin: gateway.origin, bootId: sse.bootId, build: sse.build() });
 
     let m;
     if ((m = p.match(/^\/api\/media\/([^/]+)\/([^/]+)$/))) {
@@ -1124,11 +1137,16 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { sessions: [...drafts, ...cards], gateway: gateway.connected });
     }
 
+    if (p === '/api/models' && req.method === 'GET') {
+      if (!gateway.connected) return send(res, 503, { error: 'Hermes gateway not connected' });
+      try { return send(res, 200, await modelOptionsCached()); } catch (err) { return send(res, 502, { error: err.message }); }
+    }
+
     if (p === '/api/sessions' && req.method === 'POST') {
       const body = await readJson(req);
       if (body.draft) {
         const id = `draft:${crypto.randomUUID()}`;
-        const d = { id, title: body.title || '', text: body.text || '', test: !!body.test, createdAt: Date.now() / 1000, images: [], audio: null };
+        const d = { id, title: body.title || '', text: body.text || '', test: !!body.test, ...modelChoice(body), createdAt: Date.now() / 1000, images: [], audio: null };
         for (const img of body.images || []) d.images.push({ type: img.type, name: img.name, url: board.saveMedia(id, img) });
         if (body.audio) d.audio = { type: body.audio.type, name: 'voice', url: board.saveMedia(id, { ...body.audio, name: 'voice' }) };
         board.data.drafts[id] = d;
