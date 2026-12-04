@@ -98,11 +98,11 @@ test('model options are read from the gateway with a long timeout', async () => 
   assert.deepEqual(gateway.calls, [{ method: 'model.options', params: {}, timeoutMs: 60000 }]);
 });
 
-test('model options are asked for this backend\'s Hermes profile', async () => {
+test('model options send no profile_id (the ticketed socket is bound to the profile; the gateway rejects unknown params)', async () => {
   const gateway = recordingGateway();
   gateway.profileId = '/home/u/.hermes/profiles/work';
   await gateway.modelOptions();
-  assert.deepEqual(gateway.calls, [{ method: 'model.options', params: { profile_id: '/home/u/.hermes/profiles/work' }, timeoutMs: 60000 }]);
+  assert.deepEqual(gateway.calls, [{ method: 'model.options', params: {}, timeoutMs: 60000 }]);
 });
 
 test('one model.options answer serves every picker for 45 s, concurrent calls share it', async () => {
