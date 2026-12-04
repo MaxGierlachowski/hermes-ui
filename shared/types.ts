@@ -100,7 +100,24 @@ export type Session = {
   paseo: PaseoChip[]
   paseoNote: string
   limit?: SessionLimit
+  /** A Chat-tab session (ADR 0022): never a board card, shown in the Chat tab's feed. */
+  quick?: boolean
 }
+
+/**
+ * One entry of the Chat tab's feed (GET /api/quick, SSE `quick`; ADR 0022): a message that started its
+ * own Hermes session, and the thread line under it like in Slack (replies, last reply, who wrote).
+ */
+export type QuickChat = Session & {
+  quick: true
+  message: { text: string; ts: number; attachments: Attachment[]; outbox?: OutboxState }
+  replies: number
+  lastReplyAt: number | null
+  /** Who wrote in the thread, the latest first (the avatars of the thread line). */
+  participants: ('hermes' | 'user')[]
+}
+/** The Hermes profile the feed belongs to (this backend's HERMES_HOME): "default" → label "Default". */
+export type QuickProfile = { id: string; label: string }
 
 // A local file the backend confirmed for this chat (exists, allowed, not on the denylist; see
 // docs/security.md "Files in chats"). `key` is the path as the message wrote it (shared/file-refs.ts),
@@ -159,8 +176,8 @@ export type Device = { id: string; name: string; via: string; remote: boolean; i
 export type Upload = { name?: string; type: string; data: string }
 export type OutgoingMessage = { text: string; title?: string; test?: boolean; draft?: boolean; images: Upload[]; audio: Upload | null }
 
-/** A home tab: board, inbox, the Skills & MCPs library or a plugin's tab (`plugin:<id>`, shared/plugins.ts). */
-export type Tab = 'board' | 'inbox' | 'library' | `plugin:${string}`
+/** A home tab: board, the Chat tab (ADR 0022), inbox, the Skills & MCPs library or a plugin's tab (`plugin:<id>`, shared/plugins.ts). */
+export type Tab = 'board' | 'chat' | 'inbox' | 'library' | `plugin:${string}`
 
 export type PaseoPermission = {
   id: string
@@ -174,12 +191,13 @@ export type PaseoPermission = {
 
 /** Something that needs the user now (derived live by the backend). */
 export type OpenItem =
-  | { key: string; source: 'hermes'; kind: 'approval' | 'clarify'; sessionId: string; title: string; at: number; prompt: PendingPrompt }
+  | { key: string; source: 'hermes'; kind: 'approval' | 'clarify'; sessionId: string; title: string; at: number; prompt: PendingPrompt; quick?: boolean }
   | {
       key: string; source: 'paseo'; kind: 'permission'; sessionId: string | null; title: string | null; at: number
       agent: { id: string; title: string | null; account: string | null; cwd: string | null; deepLink: string | null }
       permission: PaseoPermission
       canRespond: boolean
+      quick?: boolean
     }
 
 export type InboxKind = 'approval' | 'clarify' | 'permission' | 'done' | 'error' | 'paseo-done' | 'paseo-error' | 'paseo-limit' | 'automation'
@@ -200,6 +218,8 @@ export type InboxItem = {
   read: boolean
   agentId?: string
   agentTitle?: string
+  /** The entry is about a Chat-tab session (ADR 0022): opening it goes to the Chat tab, not the board. */
+  quick?: boolean
   resolution?: { at: number; by: 'ui' | 'elsewhere' | 'cancelled' | 'expired'; choice?: string; answer?: string; decision?: string; device?: string }
   // Automations (kind 'automation', source cron | webhook | notify):
   /** Job name (cron), route name (webhook) or the caller's group (notify); the inbox groups by it. */

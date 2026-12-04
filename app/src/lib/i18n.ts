@@ -27,6 +27,16 @@ const CLOCK = new Intl.DateTimeFormat(LOCALE, { dateStyle: 'short', timeStyle: '
 export const clock = (ts?: number) => (ts ? CLOCK.format(ts * 1000) : '')
 const HM = new Intl.DateTimeFormat(LOCALE, { hour: '2-digit', minute: '2-digit' })
 const WEEKDAY_HM = new Intl.DateTimeFormat(LOCALE, { weekday: 'short', hour: '2-digit', minute: '2-digit' })
+/** The time of day, "14:05" (the Chat tab's messages). */
+export const hm = (ts?: number) => (ts ? HM.format(ts * 1000) : '')
+const DAY = new Intl.DateTimeFormat(LOCALE, { weekday: 'long', day: 'numeric', month: 'long' })
+/** A day divider: "Heute", "Gestern", else "Mittwoch, 2. Dezember". */
+export function dayLabel(ts: number, nowMs = Date.now()) {
+  const d = new Date(ts * 1000)
+  const today = new Date(nowMs)
+  const days = Math.round((new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 86400000)
+  return days === 0 ? t('Heute') : days === 1 ? t('Gestern') : DAY.format(d)
+}
 /** A time ahead: "15:00" today, "morgen 09:00", later "Mi., 09:00". */
 export function atTime(ts: number, nowMs = Date.now()) {
   const d = new Date(ts * 1000)

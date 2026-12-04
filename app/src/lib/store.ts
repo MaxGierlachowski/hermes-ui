@@ -3,7 +3,7 @@
 import { useSyncExternalStore } from 'react'
 import { AppState } from 'react-native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import type { Column, InboxItem, OpenItem, OutgoingMessage, PaseoAgent, PaseoItem, Session, Tab as TabId, ThreadMessage } from '@shared/types'
+import type { Column, InboxItem, OpenItem, OutgoingMessage, PaseoAgent, PaseoItem, QuickChat, QuickProfile, Session, Tab as TabId, ThreadMessage } from '@shared/types'
 import type { PluginInfo, PluginList } from '@shared/plugins'
 import { parsePairingLink } from '@shared/pairing'
 import { activeTarget, api, ApiError, clearMedia, connect, deviceName, forgetGateway, getBackend, isNetworkError, pruneMedia, rememberGateway, setDemoBackend, Unauthorized, type Target } from './connection'
@@ -55,7 +55,15 @@ type State = {
   plugins: PluginInfo[]
   /** Bumped by the SSE event `plugin`: mounted plugin views refetch. */
   pluginRev: Record<string, number>
+  /**
+   * The Chat tab (ADR 0022), kept apart from `sessions` so its chats never reach the board: the feed
+   * (GET /api/quick, SSE `quick`), and cards of Chat-tab sessions opened from elsewhere (search, inbox)
+   * that the loaded feed does not hold.
+   */
+  quick: QuickState
 }
+type QuickState = { items: Record<string, QuickChat>; cards: Record<string, Session>; nextCursor: string | null; loaded: boolean; loadingMore: boolean; profile: QuickProfile | null }
+const NO_QUICK: QuickState = { items: {}, cards: {}, nextCursor: null, loaded: false, loadingMore: false, profile: null }
 
 let state: State = {
   auth: 'unknown',
@@ -83,6 +91,7 @@ let state: State = {
   demo: false,
   plugins: [],
   pluginRev: {},
+  quick: NO_QUICK,
 }
 const listeners = new Set<() => void>()
 const set = (patch: Partial<State> | ((s: State) => Partial<State>)) => {
@@ -122,6 +131,7 @@ const track = makeTrack((d) => set((s) => ({ syncing: Math.max(0, s.syncing + d)
 
 // ---------- cache ----------
 type BoardCache = { sessions: Session[]; gateway: boolean }
+type QuickCache = { items: QuickChat[]; profile: QuickProfile | null }
 type InboxCache = Omit<State['inbox'], 'loaded'>
 
 /** Startup: the last board and inbox from the cache, before the connection is even up. */
@@ -129,6 +139,8 @@ function hydrate() {
   const board = readCache<BoardCache>('board')
   const inbox = readCache<InboxCache>('inbox')
   const plugins = readCache<PluginInfo[]>('plugins')
+  const quick = readCache<QuickCache>('quick')
+  if (quick) set({ quick: { ...NO_QUICK, items: Object.fromEntries(quick.data.items.map((x) => [x.id, x])), profile: quick.data.profile, loaded: true } })
   if (inbox) set({ inbox: { ...inbox.data, loaded: true } })
   if (plugins) set({ plugins: plugins.data })
   if (!board) return
@@ -136,6 +148,7 @@ function hydrate() {
   pickColumn(board.data.sessions)
 }
 const persistBoard = () => writeCache<BoardCache>('board', { sessions: Object.values(state.sessions), gateway: state.gateway }, 1000)
+const persistQuick = () => writeCache<QuickCache>('quick', { items: Object.values(state.quick.items).filter((x) => !x.id.startsWith('local:')), profile: state.quick.profile }, 1000)
 const persistInbox = () => { const { loaded: _, ...rest } = state.inbox; writeCache<InboxCache>('inbox', rest, 1000) }
 const threadKey = (id: string) => `thread:${id}`
 const persistThread = (id: string, messages: ThreadMessage[]) => writeCache(threadKey(id), trimMessages(messages.filter((m) => !m.live)))
@@ -216,13 +229,13 @@ export async function connectLocal(baseUrl: string, token: string) {
 }
 
 /** Demo mode: the app with sample data and no backend, e.g. for a first look or an app review. */
-export async function startDemo(opts: { longThread?: number; board?: number; limits?: boolean; plugins?: boolean; enable?: string[] } = {}) {
+export async function startDemo(opts: { longThread?: number; board?: number; limits?: boolean; plugins?: boolean; enable?: string[]; quick?: boolean } = {}) {
   clearTimeout(retryTimer)
   stopEvents()
   clearCache()
   setDemoBackend(new DemoBackend(opts))
   emitLibraryEvent({ rev: -1, reason: 'reset' })
-  set({ demo: true, auth: 'connecting', error: null, sessions: {}, openId: null, messages: [], hydrated: false, boardAt: null, plugins: [], tab: 'board' })
+  set({ demo: true, auth: 'connecting', error: null, sessions: {}, openId: null, messages: [], hydrated: false, boardAt: null, plugins: [], tab: 'board', quick: NO_QUICK })
   await start()
 }
 
@@ -232,7 +245,7 @@ export async function exitDemo() {
   emitLibraryEvent({ rev: -1, reason: 'reset' })
   clearCache()
   clearMedia()
-  set({ demo: false, auth: 'unpaired', sessions: {}, openId: null, messages: [], streaming: null, hydrated: false, boardAt: null, inbox: { ...state.inbox, open: [], items: [], unread: 0, loaded: false }, plugins: [], tab: 'board' })
+  set({ demo: false, auth: 'unpaired', sessions: {}, openId: null, messages: [], streaming: null, hydrated: false, boardAt: null, inbox: { ...state.inbox, open: [], items: [], unread: 0, loaded: false }, plugins: [], tab: 'board', quick: NO_QUICK })
 }
 
 export async function unpair() {
@@ -242,12 +255,13 @@ export async function unpair() {
   emitLibraryEvent({ rev: -1, reason: 'reset' })
   clearCache()
   clearMedia()
-  set({ auth: 'unpaired', sessions: {}, openId: null, messages: [], hydrated: false, boardAt: null, inbox: { ...state.inbox, open: [], items: [], unread: 0, loaded: false }, plugins: [], tab: 'board' })
+  set({ auth: 'unpaired', sessions: {}, openId: null, messages: [], hydrated: false, boardAt: null, inbox: { ...state.inbox, open: [], items: [], unread: 0, loaded: false }, plugins: [], tab: 'board', quick: NO_QUICK })
 }
 
 async function start() {
   const t0 = Date.now()
-  await loadSessions(true)
+  // The Chat tab's feed with the board: a push or link to one of its chats must know it is one (ADR 0022).
+  await Promise.all([loadSessions(true), loadQuick(true)])
   mark('sessions')
   console.log(`[hermes-ui] board loaded in ${Date.now() - t0} ms (${Object.keys(state.sessions).length} sessions)`)
   set({ auth: 'ok' })
@@ -319,7 +333,7 @@ export async function setPrefs(patch: Partial<Pick<State, 'days' | 'system' | 'c
   await AsyncStorage.setItem('hk_prefs', JSON.stringify({ window: state.days, system: state.system, column: state.column }))
   if ('days' in patch || 'system' in patch) { set({ sessions: {}, nextCursor: null, loadingMore: false }); loadSessions(false, true) }
 }
-export const setTab = (tab: Tab) => { set({ tab }); if (tab === 'inbox') loadInbox() }
+export const setTab = (tab: Tab) => { set({ tab }); if (tab === 'inbox') loadInbox(); if (tab === 'chat') loadQuick(true) }
 
 // ---------- plugins ----------
 /** The plugin catalog; an older backend without plugins answers 404, which means: none. */
@@ -343,14 +357,107 @@ const bumpPlugin = (id: string) => set((st) => ({ pluginRev: { ...st.pluginRev, 
 /** Opens the inbox at one entry (expanded, scrolled to); the inbox clears the focus once it is shown. */
 export const focusInboxItem = (id: string | null) => { set({ inboxFocus: id }); if (id) setTab('inbox') }
 
-function upsert(s: Session) { set((st) => ({ sessions: { ...st.sessions, [s.id]: s } })); persistBoard() }
+// A Chat-tab session never lands in `sessions` (the board): its card goes to the feed entry, or to `quick.cards`.
+function upsert(s: Session) {
+  if (s.quick) { putQuick(s); return }
+  set((st) => ({ sessions: { ...st.sessions, [s.id]: s } }))
+  persistBoard()
+}
 function remove(id: string) {
   set((st) => {
     const sessions = { ...st.sessions }
     delete sessions[id]
-    return { sessions }
+    const items = { ...st.quick.items }
+    delete items[id]
+    return { sessions, quick: { ...st.quick, items } }
   })
   persistBoard()
+}
+
+// ---------- Chat tab (ADR 0022) ----------
+// Ids known to be Chat-tab sessions (feed, SSE, inbox entries, search hits): they open in the Chat tab.
+const quickIds = new Set<string>()
+export const markQuick = (id: string | null | undefined) => { if (id) quickIds.add(id) }
+export const isQuick = (id: string | null | undefined) => !!id && (quickIds.has(id) || !!state.quick.items[id] || !!state.quick.cards[id])
+/** The card of a chat, board or Chat tab (the thread pane shows both). */
+export const sessionOf = (st: State, id: string): Session | undefined => st.sessions[id] ?? st.quick.items[id] ?? st.quick.cards[id]
+
+/** A full feed entry replaces its own; a bare card (thread refresh, answer) updates the entry or `cards`. */
+function putQuick(s: Session | QuickChat) {
+  markQuick(s.id)
+  set((st) => {
+    const prev = st.quick.items[s.id]
+    if ('message' in s) return { quick: { ...st.quick, items: { ...st.quick.items, [s.id]: s } } }
+    if (prev) return { quick: { ...st.quick, items: { ...st.quick.items, [s.id]: { ...prev, ...s, quick: true } } } }
+    return { quick: { ...st.quick, cards: { ...st.quick.cards, [s.id]: s } } }
+  })
+  persistQuick()
+}
+
+type QuickPage = { items: QuickChat[]; nextCursor: string | null; profile: QuickProfile; gateway: boolean }
+const QUICK_PAGE = 50
+let quickPaged = false // an older page of the feed was loaded
+/** The feed's newest page; merges into what is loaded (older pages scrolled in stay). An older backend: 404, empty feed. */
+export async function loadQuick(quiet = false) {
+  try {
+    const r = await track(api<QuickPage>(`/api/quick?limit=${QUICK_PAGE}`), quiet)
+    r.items.forEach((x) => markQuick(x.id))
+    // Like the board: once older pages were scrolled in, the newest page merges in and the cursor stays.
+    set((st) => {
+      const fresh = Object.fromEntries(r.items.map((x) => [x.id, x]))
+      const keep = Object.fromEntries(Object.entries(st.quick.items).filter(([id]) => quickPaged || id.startsWith('local:')))
+      return { quick: { ...st.quick, items: { ...keep, ...fresh }, nextCursor: quickPaged ? st.quick.nextCursor : r.nextCursor, profile: r.profile, loaded: true } }
+    })
+    persistQuick()
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) { set((st) => ({ quick: { ...st.quick, loaded: true } })); return }
+    set((st) => ({ quick: { ...st.quick, loaded: true } }))
+    handle(err, true)
+  }
+}
+
+/** Older messages of the feed (scrolled to its top). */
+export async function loadMoreQuick() {
+  const cursor = state.quick.nextCursor
+  if (!cursor || state.quick.loadingMore) return
+  set((st) => ({ quick: { ...st.quick, loadingMore: true } }))
+  try {
+    const r = await track(api<QuickPage>(`/api/quick?limit=${QUICK_PAGE}&before=${encodeURIComponent(cursor)}`))
+    r.items.forEach((x) => markQuick(x.id))
+    quickPaged = true
+    set((st) => ({ quick: { ...st.quick, items: { ...Object.fromEntries(r.items.map((x) => [x.id, x])), ...st.quick.items }, nextCursor: r.nextCursor } }))
+    persistQuick()
+  } catch (err) { handle(err, true) } finally { set((st) => ({ quick: { ...st.quick, loadingMore: false } })) }
+}
+
+let localId = 0
+/**
+ * A message in the Chat tab: its own Hermes session (POST /api/quick). It shows at once as "sending";
+ * the backend's entry replaces it. Returns the entry, or null when it was not delivered (the composer
+ * keeps the text).
+ */
+export async function sendQuick(msg: OutgoingMessage): Promise<QuickChat | null> {
+  const id = `local:${++localId}`
+  const ts = Date.now() / 1000
+  const text = msg.text || (msg.audio ? t('🎙 Sprachnachricht …') : '')
+  const placeholder: QuickChat = {
+    id, title: text.slice(0, 70), source: 'chat', system: false, column: 'doing', autoColumn: 'doing', override: false, running: true,
+    activity: '', initialPrompt: text, createdAt: ts, updatedAt: ts, messageCount: 0, test: false, pending: [], paseo: [], paseoNote: '',
+    quick: true, message: { text, ts, attachments: [], outbox: { id: null, status: 'sending' } }, replies: 0, lastReplyAt: null, participants: [],
+  }
+  set((st) => ({ quick: { ...st.quick, items: { ...st.quick.items, [id]: placeholder } } }))
+  const drop = () => set((st) => { const items = { ...st.quick.items }; delete items[id]; return { quick: { ...st.quick, items } } })
+  try {
+    const { item } = await api<{ item: QuickChat }>('/api/quick', { method: 'POST', json: e2eTest ? { ...msg, test: true } : msg, timeoutMs: msg.audio ? 300_000 : 120_000 })
+    drop()
+    putQuick(item)
+    return item
+  } catch (err) {
+    drop()
+    if (err instanceof Unauthorized) { handle(err); return null }
+    toast(`${t('Nachricht nicht zugestellt')}: ${err instanceof Error ? err.message : String(err)}`, 'error')
+    return null
+  }
 }
 
 // ---------- thread ----------
@@ -454,7 +561,11 @@ export async function retryOutbox(sessionId: string, outboxId: string, retry = t
 }
 
 export type SearchHit = { session: Session & { archived?: boolean }; hit?: { msgId: number; role: string; ts: number; snippet: string; hits: number } }
-export const searchChats = (q: string) => api<{ q: string; title: SearchHit[]; content: SearchHit[] }>(`/api/search?q=${encodeURIComponent(q)}`)
+export async function searchChats(q: string) {
+  const r = await api<{ q: string; title: SearchHit[]; content: SearchHit[] }>(`/api/search?q=${encodeURIComponent(q)}`)
+  for (const h of [...r.title, ...r.content]) if (h.session.quick) markQuick(h.session.id)
+  return r
+}
 
 // Paseo: agents per chat and their transcripts, cached like threads (screen state, not the store).
 export const cachedPaseoAgents = (sessionId: string) => readCache<PaseoAgent[]>(`paseo:agents ${sessionId}`)?.data ?? null
@@ -477,6 +588,7 @@ export async function paseoTimeline(agentId: string, quiet = false) {
 export async function loadInbox(quiet = false) {
   try {
     const r = await track(api<{ open: OpenItem[]; items: InboxItem[]; unread: number; paseo: { connected: boolean; canRespond: boolean } }>('/api/inbox'), quiet)
+    for (const x of [...r.open, ...r.items]) if (x.quick) markQuick(x.sessionId)
     set({ inbox: { ...r, loaded: true } })
     persistInbox()
   } catch (err) { handle(err, true) }
@@ -534,12 +646,17 @@ export function connectEvents() {
         upsert(d)
         break
       case 'removed': remove(d.id); break
+      // A Chat-tab session changed (ADR 0022): its feed entry, never a board card.
+      case 'quick': putQuick(d as QuickChat); break
       case 'gateway': set({ gateway: d.connected }); break
       // Skills or MCP servers changed (an edit here, an agent, a hand edit): the library tab refetches.
       case 'library': emitLibraryEvent(d); break
-      case 'inbox': set((st) => ({ inbox: { ...st.inbox, open: d.open, unread: d.unread } })); persistInbox(); break
+      case 'inbox':
+        for (const x of d.open as OpenItem[]) if (x.quick) markQuick(x.sessionId)
+        set((st) => ({ inbox: { ...st.inbox, open: d.open, unread: d.unread } })); persistInbox(); break
       case 'inbox-item': {
         const item = d as InboxItem
+        if (item.quick) markQuick(item.sessionId)
         const known = state.inbox.items.some((x) => x.id === item.id)
         set((st) => ({ inbox: { ...st.inbox, items: known ? st.inbox.items.map((x) => (x.id === item.id ? item : x)) : [item, ...st.inbox.items] } }))
         if (!known) onNewInboxItem(item)
@@ -583,7 +700,7 @@ export function connectEvents() {
   }, (open) => {
     set({ live: open })
     // After a reconnect: catch up on what the stream missed.
-    if (open && opened) { loadSessions(false, false, true); loadInbox(true); loadPlugins(); for (const p of state.plugins) bumpPlugin(p.id); if (state.openId) refreshThread(state.openId, true) }
+    if (open && opened) { loadSessions(false, false, true); loadInbox(true); loadQuick(true); loadPlugins(); for (const p of state.plugins) bumpPlugin(p.id); if (state.openId) refreshThread(state.openId, true) }
     if (open) opened = true
   })
 }
@@ -605,6 +722,7 @@ AppState.addEventListener('change', (s) => {
   if (!state.live) connectEvents()
   loadSessions(false, false, true)
   loadInbox(true)
+  if (state.tab === 'chat') loadQuick(true)
 })
 
 export { ApiError }

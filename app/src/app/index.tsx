@@ -19,6 +19,7 @@ import { OfflineBanner, SyncBar } from '@/components/SyncBar'
 import { badgeCount, bootstrap, exitDemo, loadSessions, prefetchThread, setPrefs, setTab, useStore, type Tab } from '@/lib/store'
 import { useTabs, type TabDef } from '@/lib/tabs'
 import { PluginTab } from '@/components/plugins/PluginTab'
+import { QuickChat } from '@/components/chat/QuickChat'
 import { groupSessions } from '@/lib/board'
 import { layoutFor, showNewChat, showSearch, showSettings, showThread } from '@/lib/nav'
 import { DesktopHome } from '@/components/desktop/DesktopHome'
@@ -192,7 +193,8 @@ export default function Home() {
   const insets = useSafeAreaInsets()
   const layout = layoutFor(useWindowDimensions().width)
   const [librarySeen, setLibrarySeen] = useState(tab === 'library')
-  useEffect(() => { if (tab === 'library') setLibrarySeen(true) }, [tab])
+  const [chatSeen, setChatSeen] = useState(tab === 'chat')
+  useEffect(() => { if (tab === 'library') setLibrarySeen(true); if (tab === 'chat') setChatSeen(true) }, [tab])
   if (auth === 'unknown') return <View className="flex-1 bg-background" />
   if (auth === 'unpaired') return <Redirect href="/pair" />
   // With a cached board the app shows it at once, also while connecting or offline.
@@ -218,6 +220,8 @@ export default function Home() {
         // mounts on its first visit (it loads its own data then).
         <TabArea>
           <TabPage hidden={tab !== 'board'}>{layout === 'tablet' ? <TwoColumnBoard /> : <Board />}</TabPage>
+          {/* The Chat tab (ADR 0022): its threads open as screens (/thread/<id>), full screen like any chat. */}
+          {chatSeen && <TabPage hidden={tab !== 'chat'}><QuickChat /></TabPage>}
           <TabPage hidden={tab !== 'inbox'}><Inbox /></TabPage>
           {librarySeen && <TabPage hidden={tab !== 'library'}><Library /></TabPage>}
           {seen.map((id) => <TabPage key={id} hidden={tab !== id}><PluginTab tabId={id} layout={layout} /></TabPage>)}

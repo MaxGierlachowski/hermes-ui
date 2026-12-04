@@ -1,7 +1,7 @@
-// The home tabs: board, inbox and the Skills & MCPs library, then one tab per tab of every switched-on plugin (in catalog order).
+// The home tabs: board, the Chat tab (ADR 0022), inbox and the Skills & MCPs library, then one tab per tab of every switched-on plugin (in catalog order).
 // One list for the phone's bottom bar, the desktop header, the ⌘ shortcuts and the command palette.
 import { useMemo } from 'react'
-import { Blocks, Inbox, LayoutGrid, type LucideIcon } from 'lucide-react-native'
+import { Blocks, Inbox, LayoutGrid, MessagesSquare, type LucideIcon } from 'lucide-react-native'
 import { parsePluginTab, type PluginInfo } from '@shared/plugins'
 import type { Tab } from './store'
 import { useStore } from './store'
@@ -11,6 +11,7 @@ export type TabDef = { id: Tab; label: string; icon: LucideIcon; plugin?: string
 
 const BUILTIN: TabDef[] = [
   { id: 'board', label: 'Board', icon: LayoutGrid },
+  { id: 'chat', label: 'Chat', icon: MessagesSquare },
   { id: 'inbox', label: 'Inbox', icon: Inbox },
   { id: 'library', label: 'Skills & MCPs', icon: Blocks },
 ]

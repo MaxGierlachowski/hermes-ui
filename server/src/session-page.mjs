@@ -26,9 +26,10 @@ export function parseCursor(raw) {
 
 /**
  * @param {URLSearchParams} q  limit, before, system=1, days (optional time window, 0 = none)
- * @param {object} ctx  store, systemSources, pinnedIds, drafts (already as cards), toCard, isEmptyShell
+ * @param {object} ctx  store, systemSources, pinnedIds, excludeIds (never board cards: Chat-tab sessions, ADR 0022),
+ *   drafts (already as cards), toCard, isEmptyShell
  */
-export function sessionPage(q, { store, systemSources, pinnedIds = [], drafts = [], toCard, isEmptyShell = () => false, now = Date.now() / 1000 }) {
+export function sessionPage(q, { store, systemSources, pinnedIds = [], excludeIds = [], drafts = [], toCard, isEmptyShell = () => false, now = Date.now() / 1000 }) {
   const system = q.get('system') === '1';
   const rawLimit = Number(q.get('limit'));
   const limit = q.has('limit') && rawLimit > 0 ? Math.min(Math.floor(rawLimit), MAX_LIMIT) : (q.has('limit') ? DEFAULT_LIMIT : LEGACY_LIMIT);
@@ -40,12 +41,16 @@ export function sessionPage(q, { store, systemSources, pinnedIds = [], drafts = 
   const keep = (c) => system || !c.system;
   const key = (r) => ({ ts: r.effective_at, id: r.id });
   const newer = (a, b) => a.ts > b.ts || (a.ts === b.ts && a.id > b.id);
+  if (excludeIds.length) {
+    const out = new Set(excludeIds);
+    pinnedIds = pinnedIds.filter((id) => !out.has(id));
+  }
   const pinned = store.sessionsByIds(pinnedIds).filter((r) => !isEmptyShell(r)).map((row) => ({ row, card: toCard(row) })).filter((p) => keep(p.card));
   const open = pinned.filter((p) => p.card.column !== 'done').map((p) => p.card);
   const done = pinned.filter((p) => p.card.column === 'done'
     && (sinceTs == null || p.row.effective_at >= sinceTs) && (!before || newer(before, key(p.row))));
 
-  const rows = store.listSessions({ limit, before, sinceTs, system, systemSources: [...systemSources], excludeIds: pinnedIds, now });
+  const rows = store.listSessions({ limit, before, sinceTs, system, systemSources: [...systemSources], excludeIds: [...pinnedIds, ...excludeIds], now });
   // Merge both streams newest first (both already sorted) and keep `limit` of them.
   const merged = [];
   for (let i = 0, j = 0; merged.length < limit && (i < rows.length || j < done.length);) {

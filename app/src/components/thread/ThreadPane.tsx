@@ -1,12 +1,15 @@
 // One chat: header, messages, open approvals / questions and the composer. A screen on the phone
-// (app/thread/[id].tsx), the right half of the split view on the desktop (embedded).
+// (app/thread/[id].tsx), the right half of the split view on the desktop (embedded). A Chat-tab chat
+// (ADR 0022) is the same pane as a thread: header "Thread", the message on top, a line with the number
+// of replies under it, no board column.
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react'
 import { ActivityIndicator, KeyboardAvoidingView, Pressable, View } from 'react-native'
 import { useNavigation } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { ArrowLeft, Bot, Check, Columns3, X } from 'lucide-react-native'
+import { ArrowLeft, Bot, Check, Columns3, MessagesSquare, X } from 'lucide-react-native'
 import { COLUMNS, type Column, type FileInfo, type OutgoingMessage, type PaseoChip, type ThreadMessage } from '@shared/types'
 import { stripMediaTags } from '@shared/media-tags'
+import { threadSummary } from '@shared/quick-chat'
 import { Text } from '@/components/ui/text'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
@@ -24,7 +27,7 @@ import { COLUMN_COLOR, StatusDot, agentBusy, sourceIcon } from '@/components/sta
 import { ThreadList, type Row } from './ThreadList'
 import { LimitBanner, LimitHeaderChip } from '@/components/LimitIndicator'
 import { SUMMARY_PILL_SPACE, SummaryPill, useSummaryPill } from './SummaryPill'
-import { getState, interrupt, openThread, sendMessage, setColumn, useStore } from '@/lib/store'
+import { getState, interrupt, isQuick, openThread, sendMessage, sessionOf, setColumn, useStore } from '@/lib/store'
 import { closeThread, showPaseo, showThread } from '@/lib/nav'
 import { openMenu } from '@/lib/menu'
 import { cn } from '@/lib/utils'
@@ -50,6 +53,16 @@ function ColumnSheet({ open, onClose, current, onPick }: { open: boolean; onClos
   )
 }
 
+/** Chat tab: the line between the message and its replies. */
+function RepliesLine({ n }: { n: number }) {
+  return (
+    <View className="flex-row items-center gap-3" testID="thread-replies">
+      <Text className="text-xs font-medium text-muted-foreground">{n === 1 ? t('1 Antwort') : t('{n} Antworten', { n })}</Text>
+      <View className="h-px flex-1 bg-border" />
+    </View>
+  )
+}
+
 const NO_CHIPS: PaseoChip[] = []
 // Stable keys also for messages without a database id (the cache keeps only the newest ones, so an
 // index would shift when the full history arrives).
@@ -69,7 +82,9 @@ function useTransitionDone(embedded: boolean) {
 }
 
 export function ThreadPane({ sessionId, embedded = false }: { sessionId: string; embedded?: boolean }) {
-  const session = useStore((s) => s.sessions[sessionId])
+  const session = useStore((s) => sessionOf(s, sessionId))
+  const quick = !!session?.quick || isQuick(sessionId)
+  const profile = useStore((s) => s.quick.profile)
   const openId = useStore((s) => s.openId)
   const messages = useStore((s) => s.messages)
   const loading = useStore((s) => s.loadingThread)
@@ -91,9 +106,15 @@ export function ThreadPane({ sessionId, embedded = false }: { sessionId: string;
     const out: Row[] = []
     if (session?.pending?.length) out.push({ key: 'prompts', kind: 'prompts' })
     if (streaming) out.push({ key: 'stream', kind: 'stream', text: streaming })
-    for (let i = messages.length - 1; i >= 0; i--) out.push({ key: rowKey(messages[i]), kind: 'msg', m: messages[i] })
+    // Chat tab: the message, then a line with the number of replies, then the replies (like Slack's thread).
+    const first = quick ? messages.findIndex((m) => m.role === 'user') : -1
+    const replies = first >= 0 ? threadSummary(messages).replies : 0
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (i === first && replies) out.push({ key: 'replies', kind: 'replies', n: replies })
+      out.push({ key: rowKey(messages[i]), kind: 'msg', m: messages[i] })
+    }
     return out
-  }, [messages, streaming, session?.pending])
+  }, [messages, streaming, session?.pending, quick])
 
   const pickColumn = (c: Column | 'auto') => { haptic('select'); setSheet(false); setColumn(sessionId, c) }
   const columnMenu = () => {
@@ -123,7 +144,18 @@ export function ThreadPane({ sessionId, embedded = false }: { sessionId: string;
     <View className="flex-1 bg-background">
       <View className={cn('flex-row gap-1 border-b border-border', embedded ? 'items-start px-2 py-2' : 'items-center px-1 pb-1')} style={embedded ? undefined : { paddingTop: insets.top + 2 }}>
         {!embedded && <Button variant="ghost" size="icon" onPress={closeThread} accessibilityLabel={t('Zurück')}><Icon as={ArrowLeft} /></Button>}
-        {embedded ? (
+        {quick ? (
+          // Chat tab: "Thread" and where it belongs (Chat · profile), Hermes' title of the session below.
+          <View className={cn('min-w-0 flex-1 gap-0.5', embedded ? 'pl-2 pt-1' : 'pl-1')}>
+            <View className="flex-row items-center gap-2">
+              {session && <StatusDot column={session.column} running={session.running} pending={!!session.pending?.length} />}
+              <Text className={cn('font-semibold', embedded ? 'text-touch leading-5' : 'text-title')}>{t('Thread')}</Text>
+              <Icon as={MessagesSquare} size={12} tone="muted-foreground" />
+              <Text className="text-xs text-muted-foreground">{t('Chat')}{profile ? ` · ${profile.label}` : ''}</Text>
+            </View>
+            {!!session?.title && <Text className={cn('text-xs text-muted-foreground', embedded && 'pl-4')} numberOfLines={1} selectable>{session.title}</Text>}
+          </View>
+        ) : embedded ? (
           // Desktop split: the web UI's thread header (title on up to two lines, source · created · id below).
           <View className="min-w-0 flex-1 gap-0.5 pl-2 pt-1">
             <View className="flex-row items-start gap-2">
@@ -151,9 +183,11 @@ export function ThreadPane({ sessionId, embedded = false }: { sessionId: string;
             {agentsRunning > 0 && <View className="h-1.5 w-1.5 rounded-full bg-info web:animate-pulse" />}
           </Button>
         )}
-        <View ref={columnButton} collapsable={false}>
-          <Button variant="ghost" size={embedded ? 'icon-sm' : 'icon'} onPress={columnMenu} accessibilityLabel={t('Spalte')}><Icon as={Columns3} size={embedded ? 16 : 20} /></Button>
-        </View>
+        {!quick && (
+          <View ref={columnButton} collapsable={false}>
+            <Button variant="ghost" size={embedded ? 'icon-sm' : 'icon'} onPress={columnMenu} accessibilityLabel={t('Spalte')}><Icon as={Columns3} size={embedded ? 16 : 20} /></Button>
+          </View>
+        )}
         {embedded && <Button variant="ghost" size="icon-sm" onPress={closeThread} accessibilityLabel={`${t('Schließen')}`} {...({ dataSet: { tip: `${t('Schließen')}  Esc` } } as object)}><Icon as={X} size={16} /></Button>}
       </View>
       <SyncBar />
@@ -173,6 +207,8 @@ export function ThreadPane({ sessionId, embedded = false }: { sessionId: string;
                     ? <MessageView m={item.m} sessionId={sessionId} chips={chips} onImage={openImage} />
                     : item.kind === 'stream'
                       ? <View className="opacity-90"><Markdown text={stripMediaTags(item.text)} /></View>
+                      : item.kind === 'replies'
+                      ? <RepliesLine n={item.n} />
                       : <View className="gap-3">{session?.pending.map((p) => <PendingPrompt key={p.promptId} sessionId={sessionId} prompt={p} />)}</View>}
                   footer={session?.initialPrompt && !messages.length ? <Text className="text-center text-sm text-muted-foreground">„{session.initialPrompt}“</Text> : undefined}
                   bottomInset={summary.state === 'hidden' ? 0 : SUMMARY_PILL_SPACE}

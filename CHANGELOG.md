@@ -5,6 +5,15 @@ All notable changes. The backend + web UI and the app share one repository; app 
 
 ## Unreleased – universal spike
 
+### Chat tab: quick questions without a card
+- **New tab "Chat"** next to Board (⌘J, phone: bottom bar). Every message starts its own Hermes session;
+  under it a thread line like in Slack (replies, last reply, who wrote). A click opens the thread on the
+  right (phone: full screen): the message on top, the replies under it, the composer below.
+- **Apart from the board:** these sessions are marked when created (`data/quick-chat.json`) and are never
+  board cards; board chats never show in the tab. New endpoint `GET/POST /api/quick`, SSE event `quick`.
+- Inbox entries of these chats open the thread in the Chat tab (push URL `#/chat/<id>`).
+- Why: [ADR 0022](docs/decisions/0022-chat-tab-apart-from-the-board.md).
+
 ### Usage limits: continue only when the agent's own account is free, with backoff
 - **Fixed:** desktop-spike-25 sent "Your usage limit is over …" to agents every 3–5 minutes while their
   account was still limited. It measured the active account instead of the agent's own, ignored the reset

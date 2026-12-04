@@ -4,7 +4,8 @@
 //
 // It exists so that anyone, app reviewers included, can try the app without running a backend.
 import { File } from 'expo-file-system'
-import type { InboxItem, OpenItem, PaseoAgent, PaseoChip, PaseoItem, PendingPrompt, Session, ThreadMessage } from '@shared/types'
+import type { InboxItem, OpenItem, PaseoAgent, PaseoChip, PaseoItem, PendingPrompt, QuickChat, Session, ThreadMessage } from '@shared/types'
+import { threadSummary } from '@shared/quick-chat'
 import type { Backend } from './connection'
 import { lang } from './i18n'
 import { DEMO_IMAGE_URI } from './demo-image'
@@ -207,6 +208,52 @@ const reply = (status: number, body: unknown) => {
   return { status, ok: status >= 200 && status < 300, text: async () => text, cancel() {} }
 }
 
+// ---------- Chat tab (ADR 0022): short questions, each its own session, never on the board ----------
+function addQuick(d: Data) {
+  const T = now()
+  const today = new Date()
+  const at = (daysAgo: number, h: number, m: number) => Math.floor(new Date(today.getFullYear(), today.getMonth(), today.getDate() - daysAgo, h, m).getTime() / 1000)
+  // Fixed clock times (yesterday evening, this morning), but never in the future on an early morning.
+  const past = (ts: number, fallback: number) => (ts < T - 120 ? ts : fallback)
+  const q = (id: string, title: string, ts: number, msgs: [ThreadMessage['role'], string, number][], p: Partial<Session> = {}) => {
+    const last = msgs.at(-1)![2]
+    d.sessions.set(id, {
+      id, title, source: 'chat', system: false, column: 'waiting', autoColumn: 'waiting', override: false, running: false, activity: '',
+      initialPrompt: msgs[0][1], createdAt: ts, updatedAt: last, messageCount: msgs.length, test: false, pending: [], paseo: [], paseoNote: '', quick: true, ...p,
+    })
+    d.messages.set(id, msgs.map(([role, text, t], i) => ({ id: 9000 + i, role, text, ts: t, attachments: [] })))
+  }
+  const y = past(at(1, 18, 12), T - 86400)
+  q('demo-q-tokio', L('Time in Tokyo and Sydney', 'Uhrzeit in Tokio und Sydney'), y, [
+    ['user', L('What time is it in Tokyo right now?', 'Wie spät ist es gerade in Tokio?'), y],
+    ['assistant', L('It is **02:12** in Tokyo (JST, UTC+9), tomorrow already.', 'In Tokio ist es **02:12** (JST, UTC+9), dort ist schon morgen.'), y + 6],
+    ['user', L('And in Sydney?', 'Und in Sydney?'), y + 40],
+    ['assistant', L('**04:12** in Sydney (AEDT, UTC+11).', 'In Sydney ist es **04:12** (AEDT, UTC+11).'), y + 44],
+  ])
+  const a = past(at(0, 8, 47), T - 7200)
+  q('demo-q-regex', L('Regex for a German postcode', 'Regex für eine deutsche PLZ'), a, [
+    ['user', L('Regex for a German postcode?', 'Regex für eine deutsche Postleitzahl?'), a],
+    ['assistant', L('Five digits:\n\n```\n^\\d{5}$\n```\n\nIf you also want to rule out 00xxx: `^(?!00)\\d{5}$`.', 'Fünf Ziffern:\n\n```\n^\\d{5}$\n```\n\nWenn 00xxx ausgeschlossen sein soll: `^(?!00)\\d{5}$`.'), a + 5],
+  ])
+  const b = past(at(0, 9, 31), T - 2400)
+  q('demo-q-branch', L('Rename a Git branch', 'Git-Branch umbenennen'), b, [
+    ['user', L('How do I rename a git branch locally and on the remote?', 'Wie benenne ich einen Git-Branch lokal und auf dem Remote um?'), b],
+    ['assistant', L('```bash\ngit branch -m old new\ngit push origin -u new\ngit push origin --delete old\n```', '```bash\ngit branch -m alt neu\ngit push origin -u neu\ngit push origin --delete alt\n```'), b + 8],
+    ['user', L('Do open pull requests move along?', 'Ziehen offene Pull Requests mit um?'), b + 90],
+    ['assistant', L('On GitHub, yes: when you rename the branch there (Settings → Branches), open PRs are retargeted. A push of a new name does not do that.', 'Auf GitHub ja, wenn du den Branch dort umbenennst (Settings → Branches); offene PRs werden umgehängt. Ein Push unter neuem Namen macht das nicht.'), b + 97],
+    ['user', L('Thanks!', 'Danke!'), b + 120],
+  ])
+  const c = T - 25
+  q('demo-q-summary', L('Summarise the release notes', 'Release Notes zusammenfassen'), c, [
+    ['user', L('Summarise the release notes of Node 24 in three bullet points.', 'Fasse die Release Notes von Node 24 in drei Stichpunkten zusammen.'), c],
+  ], { column: 'doing', autoColumn: 'doing', running: true, activity: L('Reading the release notes …', 'Liest die Release Notes …') })
+}
+
+const quickItem = (s: Session, messages: ThreadMessage[]): QuickChat => {
+  const sum = threadSummary(messages)
+  return { ...s, quick: true, message: { text: sum.message?.text ?? s.initialPrompt, ts: sum.message?.ts ?? s.createdAt, attachments: sum.message?.attachments ?? [] }, replies: sum.replies, lastReplyAt: sum.lastReplyAt, participants: sum.participants }
+}
+
 const REPLIES = [
   L('Sure. I am on it: first I look at what is there, then I make the change and check it.\n\n- Read the relevant files\n- Make the change\n- Run the tests\n\nThis is the **demo mode**: with your own backend, Hermes Agent answers here.',
     'Klar, ich kümmere mich darum: Erst schaue ich mir an, was da ist, dann ändere ich es und prüfe es.\n\n- Relevante Dateien lesen\n- Änderung machen\n- Tests laufen lassen\n\nDas ist der **Demo-Modus**: Mit deinem eigenen Backend antwortet hier Hermes Agent.'),
@@ -308,8 +355,9 @@ export class DemoBackend implements Backend {
    * `plugins: false`: no plugins (/demo?plugins=off), the home screen as without the plugin host; `enable`: plugins to
    * switch on that the demo leaves off (/demo?enable=example).
    */
-  constructor(opts: { longThread?: number; board?: number; limits?: boolean; plugins?: boolean; enable?: string[] } = {}) {
+  constructor(opts: { longThread?: number; board?: number; limits?: boolean; plugins?: boolean; enable?: string[]; quick?: boolean } = {}) {
     this.data = build()
+    if (opts.quick !== false) addQuick(this.data)
     if (opts.limits) addLimits(this.data)
     if (opts.longThread) addLongThread(this.data, opts.longThread)
     if (opts.board) addBoard(this.data, opts.board)
@@ -386,7 +434,24 @@ export class DemoBackend implements Backend {
     }
     const fileText = demoFileText(path)
     if (fileText) return reply(fileText.status, fileText.body)
-    if (p === '/api/sessions' && method === 'GET') return reply(200, { sessions: [...d.sessions.values()], gateway: true })
+    if (p === '/api/sessions' && method === 'GET') return reply(200, { sessions: [...d.sessions.values()].filter((s) => !s.quick), gateway: true })
+    // The Chat tab's feed: only its own sessions (ADR 0022).
+    if (p === '/api/quick' && method === 'GET') {
+      const items = [...d.sessions.values()].filter((s) => s.quick).map((s) => quickItem(s, d.messages.get(s.id) ?? [])).sort((a, b) => b.createdAt - a.createdAt)
+      return reply(200, { items, nextCursor: null, profile: { id: 'default', label: 'Default' }, gateway: true })
+    }
+    if (p === '/api/quick' && method === 'POST') {
+      const id = `demo-q-${this.nextId++}`
+      const text = String(body.text || '') || L('(voice message)', '(Sprachnachricht)')
+      const session: Session = {
+        id, title: text.slice(0, 60), source: 'chat', system: false, column: 'doing', autoColumn: 'doing', override: false, running: true, activity: '',
+        initialPrompt: text, createdAt: now(), updatedAt: now(), messageCount: 1, test: false, pending: [], paseo: [], paseoNote: '', quick: true,
+      }
+      d.sessions.set(id, session)
+      d.messages.set(id, [{ id: this.nextId++, role: 'user', ts: now(), text, attachments: [] }])
+      this.play(id)
+      return reply(200, { item: quickItem(d.sessions.get(id)!, d.messages.get(id)!) })
+    }
     if (p === '/api/sessions' && method === 'POST') {
       const id = `demo-new-${this.nextId++}`
       const text = String(body.text || '') || L('(voice message)', '(Sprachnachricht)')
@@ -485,7 +550,8 @@ export class DemoBackend implements Backend {
     if (!s) return null
     const next = { ...s, ...patch, updatedAt: now() }
     this.data.sessions.set(id, next)
-    this.emit('session', next)
+    if (next.quick) this.emit('quick', quickItem(next, this.data.messages.get(id) ?? []))
+    else this.emit('session', next)
     return next
   }
   private placeholder(s: Session): ThreadMessage[] {
@@ -522,7 +588,7 @@ export class DemoBackend implements Backend {
     if (!this.playing.delete(id)) return
     this.emit('reload', { id, final: true })
     const s = this.update(id, { running: false, column: 'waiting', autoColumn: 'waiting', activity: stopped ? L('Stopped', 'Gestoppt') : L('💬 Done', '💬 Fertig') })
-    const item: InboxItem = { id: `demo-done-${this.nextId++}`, kind: 'done', source: 'hermes', sessionId: id, title: s?.title ?? null, text: stopped ? L('Stopped', 'Gestoppt') : L('Reply ready', 'Antwort ist da'), at: now(), read: false }
+    const item: InboxItem = { id: `demo-done-${this.nextId++}`, kind: 'done', source: 'hermes', sessionId: id, title: s?.title ?? null, text: stopped ? L('Stopped', 'Gestoppt') : L('Reply ready', 'Antwort ist da'), at: now(), read: false, ...(s?.quick ? { quick: true } : {}) }
     this.data.items.unshift(item)
     this.emit('inbox-item', item)
     this.emitInbox()

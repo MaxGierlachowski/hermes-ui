@@ -2,6 +2,7 @@
 // the board as four columns, the chat in a resizable split pane next to it, search as the ⌘K palette
 // and "new chat" as a dialog. Keyboard: ⌘K / ⌘N / ⌘1–4 / ⌘5–9 / ↑↓←→ / Enter / Esc / ⌘, (see KEYS below).
 // Skills & MCPs (⌘L) and plugin tabs (ADR 0015) sit next to Board and Inbox; a plugin item opens in the same pane as a chat.
+// The Chat tab (⌘J, ADR 0022) opens its threads in the same pane; a Chat-tab thread shows only there, a board chat never there.
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react'
 import { Pressable, View, useWindowDimensions } from 'react-native'
 import { router } from 'expo-router'
@@ -25,8 +26,9 @@ import { MenuHost } from '@/components/MenuHost'
 import { ThreadPane } from '@/components/thread/ThreadPane'
 import { PaseoPane } from '@/components/paseo/PaseoPane'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
+import { QuickChat } from '@/components/chat/QuickChat'
 import { BoardColumns, cardMenu } from './BoardColumns'
-import { badgeCount, createChat, exitDemo, setTab, toast, useStore, type Tab as TabId } from '@/lib/store'
+import { badgeCount, createChat, exitDemo, isQuick, toast, useStore, type Tab as TabId } from '@/lib/store'
 import { useTabs, type TabDef } from '@/lib/tabs'
 import { PluginTab } from '@/components/plugins/PluginTab'
 import { PluginDetail } from '@/components/plugins/PluginDetail'
@@ -135,7 +137,7 @@ function Overlay() {
             onCommand={(id) => {
               setOverlay(null)
               if (id === 'new-chat') showNewChat()
-              else if (id === 'board' || id === 'inbox' || id === 'library' || id.startsWith('plugin:')) showTab(id as TabId)
+              else if (id === 'board' || id === 'chat' || id === 'inbox' || id === 'library' || id.startsWith('plugin:')) showTab(id as TabId)
               else if (id === 'settings') showSettings()
             }}
           />
@@ -171,13 +173,18 @@ export function DesktopHome() {
   const [sel, setSel] = useState<{ col: number; idx: number } | null>(null)
   const [inboxSeen, setInboxSeen] = useState(tab === 'inbox')
   const [librarySeen, setLibrarySeen] = useState(tab === 'library')
-  useEffect(() => { if (tab === 'inbox') setInboxSeen(true); if (tab === 'library') setLibrarySeen(true) }, [tab])
+  const [chatSeen, setChatSeen] = useState(tab === 'chat')
+  useEffect(() => { if (tab === 'inbox') setInboxSeen(true); if (tab === 'library') setLibrarySeen(true); if (tab === 'chat') setChatSeen(true) }, [tab])
   // Plugin tabs mount on their first visit and stay mounted, like the inbox.
   const tabs = useTabs()
   const [seen, setSeen] = useState<TabId[]>([])
   useEffect(() => { if (tab.startsWith('plugin:') && !seen.includes(tab)) setSeen((s) => [...s, tab]) }, [tab])
   const pluginTabIds = tabs.filter((x) => x.plugin).map((x) => x.id)
-  const pluginPane = pane.kind === 'plugin' ? pane : null
+  // The Chat tab and the other tabs keep their threads apart (ADR 0022): a Chat-tab thread shows in the pane
+  // only on the Chat tab, a board chat or plugin item only on the other tabs.
+  const onChat = tab === 'chat'
+  const pluginPane = pane.kind === 'plugin' && !onChat ? pane : null
+  const threadId = openId && isQuick(openId) === onChat ? openId : null
 
   // Split view: thread width in px, remembered; the board keeps at least 520 px.
   const [split, setSplit] = useState(Math.round(width * 0.42))
@@ -192,30 +199,30 @@ export function DesktopHome() {
   const act = (id: string) => {
     if (id === 'search') showSearch()
     else if (id === 'new-chat') showNewChat()
-    else if (id === 'board' || id === 'inbox' || id === 'library' || id.startsWith('plugin:')) showTab(id as TabId)
+    else if (id === 'board' || id === 'chat' || id === 'inbox' || id === 'library' || id.startsWith('plugin:')) showTab(id as TabId)
     else if (id === 'settings') { if (settings) closeSettings(); else showSettings() }
-    else if (id === 'close') { if (overlay) setOverlay(null); else if (settings) closeSettings(); else if (pluginPane) closePluginItem(); else if (openId) closeThread() }
+    else if (id === 'close') { if (overlay) setOverlay(null); else if (settings) closeSettings(); else if (pluginPane) closePluginItem(); else if (threadId) closeThread() }
     else if (id.startsWith('column-')) { showTab('board'); move(Number(id.slice(7)) - 1, 0) }
   }
-  useEffect(() => onShellAction(act), [overlay, openId, lists, pluginPane, settings])
+  useEffect(() => onShellAction(act), [overlay, threadId, lists, pluginPane, settings])
 
-  // KEYS: ⌘K or / search (in the library: its own search) · ⌘N or n new chat · ⌘B / ⌘I / ⌘L board / inbox / library · ⌘1–4 a column · ⌘5–9 the plugin tabs · ↑ ↓ ← → move
+  // KEYS: ⌘K or / search (in the library: its own search) · ⌘N or n new chat · ⌘B / ⌘J / ⌘I / ⌘L board / chat / inbox / library · ⌘1–4 a column · ⌘5–9 the plugin tabs · ↑ ↓ ← → move
   // in the board · Enter open · Esc close the dialog, then the chat · ⌘, settings.
   useKeydown((e) => {
     if (hasLayer() || e.prevented) return // a lightbox, sheet, menu or dialog is open (or just closed on this key): the keys are its own
     if (e.meta && e.key.toLowerCase() === 'k') { e.preventDefault(); setOverlay(overlay === 'search' ? null : 'search'); return }
     if (e.meta && e.key.toLowerCase() === 'n') { e.preventDefault(); act('new-chat'); return }
     if (e.meta && e.key === ',') { e.preventDefault(); act('settings'); return }
-    if (e.meta && (e.key === 'b' || e.key === 'i' || e.key === 'l')) { e.preventDefault(); showTab(e.key === 'b' ? 'board' : e.key === 'i' ? 'inbox' : 'library'); return }
+    if (e.meta && (e.key === 'b' || e.key === 'j' || e.key === 'i' || e.key === 'l')) { e.preventDefault(); showTab(e.key === 'b' ? 'board' : e.key === 'j' ? 'chat' : e.key === 'i' ? 'inbox' : 'library'); return }
     if (e.meta && /^[1-4]$/.test(e.key)) { e.preventDefault(); act(`column-${e.key}`); return }
     if (e.meta && /^[5-9]$/.test(e.key) && pluginTabIds[Number(e.key) - 5]) { e.preventDefault(); showTab(pluginTabIds[Number(e.key) - 5]); return }
     if (e.key === 'Escape') {
-      if (overlay) { e.preventDefault(); setOverlay(null) } else if (settings && !e.typing) { e.preventDefault(); closeSettings() } else if (pluginPane && !e.typing) { e.preventDefault(); closePluginItem() } else if (openId && !e.typing) { e.preventDefault(); closeThread() } else if (sel && !e.typing) setSel(null)
+      if (overlay) { e.preventDefault(); setOverlay(null) } else if (settings && !e.typing) { e.preventDefault(); closeSettings() } else if (pluginPane && !e.typing) { e.preventDefault(); closePluginItem() } else if (threadId && !e.typing) { e.preventDefault(); closeThread() } else if (sel && !e.typing) setSel(null)
       return
     }
     if (e.typing || overlay || e.meta || settings) return
     if (e.key === '/') { e.preventDefault(); if (tab === 'library') focusLibrarySearch(); else showSearch(); return }
-    if (e.key === 'n') { e.preventDefault(); showNewChat(); return }
+    if (e.key === 'n' && tab !== 'chat') { e.preventDefault(); showNewChat(); return }
     if (tab !== 'board') return
     if (!sel && ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'j', 'k'].includes(e.key)) { e.preventDefault(); move(Math.max(0, COLUMNS.findIndex((c) => lists[c.id].length)), 0); return }
     if (!sel) return
@@ -239,21 +246,22 @@ export function DesktopHome() {
           {/* The inbox stays mounted after its first visit: switching back is instant and keeps its scroll position.
               Every tab lays itself out for the width the tab area has (the chat pane takes some). */}
           <TabPage hidden={tab !== 'board'}><BoardColumns lists={lists} visible={4} selection={sel} openId={openId} /></TabPage>
+          {chatSeen && <TabPage hidden={tab !== 'chat'}><QuickChat /></TabPage>}
           {inboxSeen && <TabPage hidden={tab !== 'inbox'}><Inbox /></TabPage>}
           {librarySeen && <TabPage hidden={tab !== 'library'}><Library /></TabPage>}
           {seen.map((id) => <TabPage key={id} hidden={tab !== id}><PluginTab tabId={id} layout="desktop" /></TabPage>)}
         </TabArea>
-        {(openId || pluginPane) && (
+        {(threadId || pluginPane) && (
           <>
             <SplitHandle onResize={(dx) => setSplit((w) => Math.max(380, Math.min(w, width - 520)) - dx)} onEnd={() => setSplit((w) => { AsyncStorage.setItem(SPLIT_KEY, String(Math.round(w))); return w })} />
             <View style={{ width: threadWidth }} className="min-w-0">
               {/* A render error in the pane stays in the pane: the board stays usable (it used to take the whole window down). */}
-              <ErrorBoundary resetKey={pluginPane ? `plugin:${pluginPane.plugin}:${pluginPane.item}` : `${pane.kind}:${openId}:${pane.kind === 'paseo' ? pane.agent ?? '' : ''}`} onClose={() => (pluginPane ? closePluginItem() : closeThread())}>
+              <ErrorBoundary resetKey={pluginPane ? `plugin:${pluginPane.plugin}:${pluginPane.item}` : `${pane.kind}:${threadId}:${pane.kind === 'paseo' ? pane.agent ?? '' : ''}`} onClose={() => (pluginPane ? closePluginItem() : closeThread())}>
                 {pluginPane
                   ? <PluginDetail key={`${pluginPane.plugin}:${pluginPane.item}`} plugin={pluginPane.plugin} item={pluginPane.item} embedded />
-                  : pane.kind === 'paseo' && openId
-                  ? <PaseoPane key={`${openId}:${pane.agent ?? ''}`} id={openId} agent={pane.agent} embedded onBack={() => setPane({ kind: 'thread' })} />
-                  : openId ? <ThreadPane key={openId} sessionId={openId} embedded /> : null}
+                  : pane.kind === 'paseo' && threadId
+                  ? <PaseoPane key={`${threadId}:${pane.agent ?? ''}`} id={threadId} agent={pane.agent} embedded onBack={() => setPane({ kind: 'thread' })} />
+                  : threadId ? <ThreadPane key={threadId} sessionId={threadId} embedded /> : null}
               </ErrorBoundary>
             </View>
           </>
