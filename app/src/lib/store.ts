@@ -15,6 +15,7 @@ import { t } from './i18n'
 import { agentTimelinePath } from './agents'
 import { deadline, makeTrack } from './sync'
 import { emitLibraryEvent } from './library-events'
+import { mergeWindow, oldestId, prependPage } from './thread-window'
 import { DEFAULT_HEARTBEAT_MS, isQuiet, newerBuild, ResyncGate, type Hello } from '@shared/live-stream'
 import { handledBuild, markBuildHandled, reloadPage, runningBuild, servesThisUi } from './ui-build'
 import { unsentState } from './unsent'
@@ -40,6 +41,11 @@ type State = {
   openId: string | null
   messages: ThreadMessage[]
   loadingThread: boolean
+  /** The open thread has messages older than the oldest one loaded (lib/thread-window.ts). */
+  hasMoreOlder: boolean
+  loadingOlder: boolean
+  /** A search hit to scroll to and mark in the open thread. */
+  highlight: { id: string; msgId: number } | null
   streaming: { id: string; text: string } | null
   pendingFirst: { id: string; text: string; ts: number } | null
   inbox: { open: OpenItem[]; items: InboxItem[]; unread: number; loaded: boolean; paseo: { connected: boolean; canRespond: boolean } }
@@ -85,6 +91,9 @@ let state: State = {
   openId: null,
   messages: [],
   loadingThread: false,
+  hasMoreOlder: false,
+  loadingOlder: false,
+  highlight: null,
   streaming: null,
   pendingFirst: null,
   inbox: { open: [], items: [], unread: 0, loaded: false, paseo: { connected: false, canRespond: false } },
@@ -496,29 +505,81 @@ function withPending(id: string, messages: ThreadMessage[]) {
   return [{ role: 'user' as const, text: p.text, ts: p.ts }, ...messages]
 }
 
-/** Opens a thread with what the cache has (rendered in the first frame), then refreshes it. */
-export async function openThread(id: string | null) {
-  if (id && id === state.openId) { refreshThread(id, true); return }
+/**
+ * Opens a thread with what the cache has (rendered in the first frame), then refreshes it.
+ * `highlight`: a search hit's message id; the thread loads back to it (?around=) and the pane scrolls
+ * to it and marks it.
+ */
+export async function openThread(id: string | null, opts: { highlight?: number } = {}) {
+  const highlight = id && opts.highlight != null ? { id, msgId: opts.highlight } : null
+  if (id && id === state.openId) {
+    if (!highlight) { refreshThread(id, true); return }
+    set({ highlight })
+    // Not loaded yet: a fresh window back to the hit replaces the loaded one.
+    const loaded = state.messages.some((m) => m.id === highlight.msgId)
+    if (!loaded) loadedThread = null
+    await refreshThread(id, true, loaded ? undefined : highlight.msgId)
+    return
+  }
   const cached = id ? readCache<ThreadMessage[]>(threadKey(id))?.data : undefined
-  set({ openId: id, messages: id && cached ? withPending(id, cached) : [], loadingThread: !!id && !cached, streaming: state.streaming?.id === id ? state.streaming : null })
+  loadedThread = null
+  set({ openId: id, messages: id && cached ? withPending(id, cached) : [], loadingThread: !!id && !cached, hasMoreOlder: false, loadingOlder: false, highlight, streaming: state.streaming?.id === id ? state.streaming : null })
   // Only a thread without a cached copy shows the progress bar (and the pane's spinner) while it loads.
-  if (id) await refreshThread(id, !!cached)
+  if (id) await refreshThread(id, !!cached, highlight?.msgId)
+}
+
+export const clearHighlight = () => { if (state.highlight) set({ highlight: null }) }
+
+// The thread whose first window has landed (openThread resets it): until then a fresh window replaces
+// whatever is there (a cached copy) and its hasMore counts.
+let loadedThread: string | null = null
+
+/** A window from the backend (thread refresh, send, outbox action) into the open thread, or the cache. */
+function applyWindow(id: string, messages: ThreadMessage[], hasMore: boolean) {
+  if (state.openId !== id) { persistThread(id, messages); return }
+  const first = loadedThread !== id
+  loadedThread = id
+  const w = mergeWindow(state.messages, messages, hasMore, { first, hasMoreOlder: state.hasMoreOlder })
+  set({ messages: withPending(id, w.messages), hasMoreOlder: w.hasMoreOlder, loadingThread: false })
+  persistThread(id, state.messages)
 }
 
 /**
  * quiet: a background refresh (live reload events, catch-up, prefetch) without the progress bar.
  * The deadline bounds a hung transport: the pane's spinner (loadingThread) always ends.
+ * around: a message id the window has to reach back to (a search hit).
  */
-export async function refreshThread(id: string, quiet = false) {
+export async function refreshThread(id: string, quiet = false, around?: number) {
   try {
-    const { session, messages } = await track(deadline(api<{ session: Session; messages: ThreadMessage[] }>(`/api/sessions/${encodeURIComponent(id)}`)), quiet)
+    const q = around != null ? `?around=${around}` : ''
+    const { session, messages, hasMore } = await track(deadline(api<{ session: Session; messages: ThreadMessage[]; hasMore?: boolean }>(`/api/sessions/${encodeURIComponent(id)}${q}`)), quiet)
     upsert(session)
-    persistThread(id, messages)
-    if (state.openId !== id) return
-    set({ messages: withPending(id, messages), loadingThread: false })
+    applyWindow(id, messages, !!hasMore)
   } catch (err) {
     // Another thread opened meanwhile: its own request ends its spinner (openThread reset it if cached).
     if (state.openId === id) set({ loadingThread: false })
+    handle(err, true)
+  }
+}
+
+/**
+ * Scrolled to the top of the open thread: fetch the next older page and prepend it. The list keeps
+ * the visible messages where they are; `beforePrepend` runs right before the page lands, when what the
+ * user sees is final (they may have scrolled while it loaded).
+ */
+export async function loadOlderMessages(id: string, beforePrepend?: () => void) {
+  if (state.openId !== id || state.loadingOlder || !state.hasMoreOlder) return
+  const oldest = oldestId(state.messages)
+  if (oldest == null) return
+  set({ loadingOlder: true })
+  try {
+    const { messages, hasMore } = await deadline(api<{ messages: ThreadMessage[]; hasMore: boolean }>(`/api/sessions/${encodeURIComponent(id)}/messages?before=${oldest}`))
+    // Another thread, or a refresh replaced the window meanwhile: this page no longer joins up.
+    if (state.openId !== id || oldestId(state.messages) !== oldest) { if (state.openId === id) set({ loadingOlder: false }); return }
+    beforePrepend?.()
+    set({ messages: prependPage(state.messages, messages), hasMoreOlder: hasMore, loadingOlder: false })
+  } catch (err) {
+    if (state.openId === id) set({ loadingOlder: false })
     handle(err, true)
   }
 }
@@ -540,7 +601,7 @@ export async function createChat(msg: OutgoingMessage) {
 }
 
 export async function sendMessage(id: string, msg: OutgoingMessage) {
-  let res: { session: Session; messages?: ThreadMessage[]; voice?: { transcribed: boolean; error?: string } }
+  let res: { session: Session; messages?: ThreadMessage[]; hasMore?: boolean; voice?: { transcribed: boolean; error?: string } }
   try {
     // A voice message is transcribed before it is sent: give Hermes' speech-to-text time.
     res = await api(`/api/sessions/${encodeURIComponent(id)}/messages`, { method: 'POST', json: msg, timeoutMs: msg.audio ? 300_000 : 120_000 })
@@ -553,8 +614,7 @@ export async function sendMessage(id: string, msg: OutgoingMessage) {
   if (res.voice && !res.voice.transcribed) toast(`${t('Sprachnachricht nicht transkribiert – als Audiodatei gesendet')}${res.voice.error ? `: ${res.voice.error}` : ''}`, 'error')
   if (res.session && res.session.id !== id) { remove(id); upsert(res.session); return res.session.id }
   if (res.session) upsert(res.session)
-  if (res.messages) persistThread(id, res.messages)
-  if (res.messages && state.openId === id) set({ messages: res.messages })
+  if (res.messages) applyWindow(id, res.messages, !!res.hasMore)
   return id
 }
 
@@ -581,10 +641,9 @@ export async function setColumn(id: string, column: Column | 'auto') {
 
 export async function retryOutbox(sessionId: string, outboxId: string, retry = true) {
   try {
-    const res = await api<{ session: Session; messages: ThreadMessage[] }>(`/api/outbox/${outboxId}${retry ? '/retry' : ''}`, { method: retry ? 'POST' : 'DELETE' })
+    const res = await api<{ session: Session; messages: ThreadMessage[]; hasMore?: boolean }>(`/api/outbox/${outboxId}${retry ? '/retry' : ''}`, { method: retry ? 'POST' : 'DELETE' })
     if (res.session) upsert(res.session)
-    persistThread(sessionId, res.messages)
-    if (state.openId === sessionId) set({ messages: res.messages })
+    applyWindow(sessionId, res.messages, !!res.hasMore)
   } catch (err) { handle(err); refreshThread(sessionId, true) }
 }
 
