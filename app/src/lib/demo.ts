@@ -12,6 +12,7 @@ import { DEMO_IMAGE_URI } from './demo-image'
 import { DEMO_FILES_SESSION, demoFileBytes, demoFileMessages, demoFileText, demoFileUrl } from './demo-files'
 import { DemoLibrary } from './demo-library'
 import { createDemoPlugins, type DemoPlugins } from './demo-plugins'
+import { pageOf } from './thread-window'
 
 const L = (en: string, de: string) => (lang === 'de' ? de : en)
 const now = () => Math.floor(Date.now() / 1000)
@@ -271,7 +272,7 @@ const REPLIES = [
     'Klar, ich kümmere mich darum: Erst schaue ich mir an, was da ist, dann ändere ich es und prüfe es.\n\n- Relevante Dateien lesen\n- Änderung machen\n- Tests laufen lassen\n\nDas ist der **Demo-Modus**: Mit deinem eigenen Backend antwortet hier Hermes Agent.'),
 ]
 
-/** A long conversation for performance measurements: markdown, code, lists, tool calls. */
+/** A long conversation for performance measurements and paging: markdown, code, lists, tool calls; and a long Chat-tab thread. */
 function addLongThread(d: Data, n: number) {
   const T = now()
   const id = 'demo-long'
@@ -292,6 +293,17 @@ function addLongThread(d: Data, n: number) {
   d.sessions.set(id, {
     id, title: L(`Long thread (${n} messages)`, `Langer Thread (${n} Nachrichten)`), source: 'desktop', system: false, column: 'waiting', autoColumn: 'waiting', override: false, running: false,
     activity: '', initialPrompt: '', createdAt: T - n * 60, updatedAt: T - 5, messageCount: n, test: false, pending: [], paseo: [], paseoNote: '',
+  })
+  // The same length in the Chat tab (ADR 0022): one message, n - 1 replies in its thread.
+  const q = 'demo-q-long'
+  const question = L('Walk me through the release checklist, one point at a time.', 'Geh mit mir die Release-Checkliste durch, Punkt für Punkt.')
+  d.messages.set(q, Array.from({ length: n }, (_, i): ThreadMessage => ({
+    id: 20000 + i, role: i % 2 ? 'assistant' : 'user', ts: T - (n - i) * 60, attachments: [],
+    text: i === 0 ? question : i % 2 ? L(`Point ${(i + 1) / 2}: done, the next one is ready.`, `Punkt ${(i + 1) / 2}: erledigt, der nächste steht bereit.`) : L('Next, please.', 'Weiter, bitte.'),
+  })))
+  d.sessions.set(q, {
+    id: q, title: L('Release checklist', 'Release-Checkliste'), source: 'chat', system: false, column: 'waiting', autoColumn: 'waiting', override: false, running: false,
+    activity: '', initialPrompt: question, createdAt: T - n * 60, updatedAt: T - 60, messageCount: n, test: false, pending: [], paseo: [], paseoNote: '', quick: true,
   })
 }
 
@@ -348,6 +360,13 @@ function addBoard(d: Data, n: number) {
     })
   }
 }
+
+/**
+ * For the UI tests (e2e/), in demo mode only: every request the app made (`GET /api/…`), and `hold`, a
+ * promise older thread pages wait for (to look at the view right before a page lands).
+ */
+type DemoProbe = { requests: string[]; hold: Promise<unknown> | null }
+const probe = (): DemoProbe => ((globalThis as { __hkDemo?: DemoProbe }).__hkDemo ??= { requests: [], hold: null })
 
 export class DemoBackend implements Backend {
   readonly gateway = { endpointId: 'demo' }
@@ -440,6 +459,7 @@ export class DemoBackend implements Backend {
     const [p, query = ''] = path.split('?')
     const params = new URLSearchParams(query)
     const d = this.data
+    probe().requests.push(`${method} ${path}`)
     let m: RegExpMatchArray | null
 
     const lib = this.library.handle(p, method, body, params)
@@ -493,7 +513,16 @@ export class DemoBackend implements Backend {
       const id = decodeURIComponent(m[1])
       const session = d.sessions.get(id)
       if (!session) return reply(404, { error: 'not found' })
-      return reply(200, { session, messages: d.messages.get(id) ?? this.placeholder(session) })
+      // Paged like the server: the latest window + hasMore, ?around=<id> back to a search hit.
+      const around = params.get('around')
+      return reply(200, { session, ...pageOf(d.messages.get(id) ?? this.placeholder(session), { around: around ? Number(around) : undefined }) })
+    }
+    if ((m = p.match(/^\/api\/sessions\/([^/]+)\/messages$/)) && method === 'GET') {
+      const id = decodeURIComponent(m[1])
+      const before = Number(params.get('before'))
+      if (!Number.isInteger(before) || before < 1) return reply(400, { error: 'before must be a message id' })
+      await probe().hold
+      return reply(200, pageOf(d.messages.get(id) ?? [], { before }))
     }
     if ((m = p.match(/^\/api\/sessions\/([^/]+)\/messages$/))) {
       const id = decodeURIComponent(m[1])
@@ -501,7 +530,7 @@ export class DemoBackend implements Backend {
       list.push({ id: this.nextId++, role: 'user', ts: now(), text: String(body.text || '') || L('(voice message)', '(Sprachnachricht)') })
       d.messages.set(id, list)
       this.play(id)
-      return reply(200, { session: d.sessions.get(id), messages: list })
+      return reply(200, { session: d.sessions.get(id), ...pageOf(list) })
     }
     if ((m = p.match(/^\/api\/sessions\/([^/]+)\/respond$/))) {
       const id = decodeURIComponent(m[1])
