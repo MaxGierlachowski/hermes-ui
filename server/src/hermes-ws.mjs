@@ -170,9 +170,11 @@ export class HermesGateway extends EventEmitter {
   }
 
   // Provider/model inventory of this backend's Hermes profile (credential pool + provider probe, can take
-  // seconds on the gateway side), so the picker lists what that profile can use.
+  // seconds on the gateway side), so the picker lists what that profile can use. The socket is already
+  // bound to that profile by its session ticket (profile_id), so no params: ModelOptionsParams only knows
+  // `profile` (a profile name) and rejects unknown fields such as `profile_id` with invalid_params.
   async modelOptions() {
-    return this.call('model.options', this.profileId ? { profile_id: this.profileId } : {}, 60000);
+    return this.call('model.options', {}, 60000);
   }
 
   // Subscribes this socket to the session's live events; the snapshot carries pending prompts.
