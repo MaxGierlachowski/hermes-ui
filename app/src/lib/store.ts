@@ -3,7 +3,7 @@
 import { useSyncExternalStore } from 'react'
 import { AppState } from 'react-native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import type { Column, InboxItem, OpenItem, OutgoingMessage, PaseoAgent, PaseoItem, QuickChat, QuickProfile, Session, Tab as TabId, ThreadMessage } from '@shared/types'
+import type { Column, InboxItem, ModelOptions, OpenItem, OutgoingMessage, PaseoAgent, PaseoItem, QuickChat, QuickProfile, Session, Tab as TabId, ThreadMessage } from '@shared/types'
 import type { PluginInfo, PluginList } from '@shared/plugins'
 import { parsePairingLink } from '@shared/pairing'
 import { activeTarget, api, ApiError, clearMedia, connect, deviceName, forgetGateway, getBackend, isNetworkError, pruneMedia, rememberGateway, setDemoBackend, Unauthorized, type Target } from './connection'
@@ -235,7 +235,7 @@ export async function connectLocal(baseUrl: string, token: string) {
 }
 
 /** Demo mode: the app with sample data and no backend, e.g. for a first look or an app review. */
-export async function startDemo(opts: { longThread?: number; board?: number; limits?: boolean; plugins?: boolean; enable?: string[]; quick?: boolean } = {}) {
+export async function startDemo(opts: { longThread?: number; board?: number; limits?: boolean; plugins?: boolean; enable?: string[]; quick?: boolean; models?: boolean } = {}) {
   clearTimeout(retryTimer)
   stopEvents()
   clearCache()
@@ -566,7 +566,12 @@ export async function retryOutbox(sessionId: string, outboxId: string, retry = t
   } catch (err) { handle(err); refreshThread(sessionId, true) }
 }
 
-export type SearchHit = { session: Session & { archived?: boolean }; hit?: { msgId: number; role: string; ts: number; snippet: string; hits: number } }
+/** The "new chat" model picker's list (Hermes' model.options; 503 while the gateway is offline). */
+export async function modelOptions() {
+  return api<ModelOptions>('/api/models', { timeoutMs: 70_000 })
+}
+
+export type SearchHit = { session: Session & { archived?: boolean }; hit?:{ msgId: number; role: string; ts: number; snippet: string; hits: number } }
 export async function searchChats(q: string) {
   const r = await api<{ q: string; title: SearchHit[]; content: SearchHit[] }>(`/api/search?q=${encodeURIComponent(q)}`)
   for (const h of [...r.title, ...r.content]) if (h.session.quick) markQuick(h.session.id)

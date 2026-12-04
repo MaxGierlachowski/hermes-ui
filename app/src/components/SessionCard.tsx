@@ -1,6 +1,6 @@
 import { memo } from 'react'
 import { View } from 'react-native'
-import { CircleHelp, FlaskConical, MessageSquare, Pin, ShieldAlert } from 'lucide-react-native'
+import { CircleHelp, Cpu, FlaskConical, MessageSquare, Pin, ShieldAlert } from 'lucide-react-native'
 import type { PaseoChip, Session } from '@shared/types'
 import { Text } from '@/components/ui/text'
 import { Icon } from '@/components/ui/icon'
@@ -59,6 +59,13 @@ export const SessionCard = memo(function SessionCard({ s, onPress, onLongPress }
       )}
       {!!s.initialPrompt && s.initialPrompt !== s.title && !pending && (
         <Text className={cn('text-muted-foreground/70', D ? 'text-[11.5px]' : 'text-xs')} numberOfLines={1}>„{s.initialPrompt}“</Text>
+      )}
+      {/* A draft pinned to a model (new-chat picker): the model it will start with, on its own line (cards are narrow). */}
+      {s.draft && !!s.model && (
+        <View className="flex-row items-center gap-1" accessibilityLabel={`${t('Modell')}: ${s.model}`}>
+          <Icon as={Cpu} size={ICON} tone="muted-foreground" />
+          <Text className={cn(META, 'shrink')} numberOfLines={1} testID="draft-model">{s.model}</Text>
+        </View>
       )}
       <View className="flex-row items-center gap-2">
         <View className="flex-row items-center gap-1"><Icon as={SourceIcon} size={ICON} tone="muted-foreground" /><Text className={META}>{s.source}</Text></View>
