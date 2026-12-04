@@ -98,7 +98,7 @@ yet. Release tags are `app-vX.Y.Z` from now on; the earlier pre-releases are `mo
 | Where | What |
 |---|---|
 | GitHub repo `MaxGierlachowski/hermes-ui` | all code, docs, store texts and graphics, CI |
-| GitHub Releases | `app-v*` pre-releases with signed APKs / AAB and SHA-256 lists |
-| GitHub Pages | the static web UI plus `privacy/` and `support/` (built from `main`) |
+| GitHub Releases | `vX.Y.Z` releases (backend tarball, web app zip, desktop DMG); `app-v*` pre-releases with signed APKs / AAB and SHA-256 lists |
+| GitHub Pages | the landing page, the web app at `/app/`, `privacy/` and `support/` (built from `main`) |
 | Your encrypted backup | everything in the table above |
 | Store consoles (later) | listings, screenshots, Play App Signing key (held by Google) |

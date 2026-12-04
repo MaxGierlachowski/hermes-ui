@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Writes THIRD-PARTY-NOTICES.md: every production dependency of the backend, the web UI and the mobile
-// app (npm) and of the iroh library (Cargo), with version and license, grouped by license.
+// Writes THIRD-PARTY-NOTICES.md: every production dependency of the backend and the app (phone, web,
+// desktop; npm) and of the iroh library (Cargo), with version and license, grouped by license.
 //   node scripts/licenses.mjs            (after npm ci in the root and in app/)
 import fs from 'node:fs'
 import path from 'node:path'

@@ -1,6 +1,6 @@
-# 0012: One codebase for phone, web and desktop (spike result)
+# 0012: One codebase for phone, web and desktop
 
-- **Status:** Proposed (spike done; the switch-over is the owner's decision)
+- **Status:** Accepted (2026-12-04; proposed 2026-11-19 as the result of a spike, see [Update](#update-2026-12-04-accepted))
 - **Date:** 2026-11-19
 - **Follows:** [ADR 0004](0004-tauri-option.md) (Tauri as an option)
 
@@ -181,3 +181,19 @@ notarization in [releasing.md](../releasing.md#desktop-app-macos)).
 - **Keep two UIs**: no new risk, but every feature twice.
 - **Tauri 2 Mobile instead of Expo**: ruled out in [ADR 0003](0003-native-app-expo-with-native-iroh.md)
   (WebView UI on phones).
+
+## Update (2026-12-04): accepted
+
+The switch-over happened in 0.4.0; how it is done is in [ADR 0023](0023-web-app-is-the-expo-export.md).
+What changed since "Proposed":
+
+- **Parity gaps closed:** Web Push, a PWA served by the backend itself with a cookie sign-in (token on the
+  pairing screen, or the proxy's sign-in), URL routes for notifications (`#/board/<id>`, `#/inbox/…`,
+  `#/chat/<id>`), code highlighting (Prism), inbox filters, tooltips and dialog transitions. Still open:
+  a "Pair device" dialog in the UI (pairing is `hermes-ui pair` on the host) and the Paseo deep link.
+- **Tests:** the app's own Playwright suite (`app/e2e/`, Chromium and WebKit, demo mode and a real
+  backend) replaced `web/e2e/`.
+- **`web/` is deleted**, GitHub Pages serves the app's web export at `/app/` with the landing page at the
+  root, and the desktop app is no longer a spike but the macOS build of the same app (DMG attached to the
+  `vX.Y.Z` releases by hand, still ad-hoc signed).
+- The measurements above compare against the removed UI; `scripts/measure-ui.mjs` went with it.

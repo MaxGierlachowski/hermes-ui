@@ -1,7 +1,9 @@
-# Releasing the mobile app
+# Releasing
 
-How to get the app from this repository into Google Play and the App Store under **your own** accounts.
-Nothing here needs a service of the project: every account, key and listing is yours.
+Two kinds of release: a **Hermes UI release** `vX.Y.Z` (backend, web app and desktop app, on GitHub
+Releases; [below](#release-vxyz)), and the **phone app** in Google Play and the App Store under **your
+own** accounts (the rest of this document). Nothing here needs a service of the project: every account,
+key and listing is yours.
 
 Related: [app.md](app.md) (build, signing, pairing, push) ·
 [secrets-and-state.md](secrets-and-state.md) (what to back up) · [`store/`](../store/README.md)
@@ -9,6 +11,47 @@ Related: [app.md](app.md) (build, signing, pairing, push) ·
 
 > Facts about store rules were checked on 2026-11-19. Stores change their rules often; check the
 > linked pages again before the first upload.
+
+## Release vX.Y.Z
+
+One version for everything in the repository (semver; pre-releases `X.Y.Z-rc.N`). From `main`:
+
+1. **Version** everywhere (the release tarball refuses a mismatch between the first two):
+   - `package.json` and `server/package.json` (`version`), and `shared/package.json`;
+   - `app/version.json`: `version`, and `build` + 1 if the phone app goes to a store too;
+   - `desktop-app/src-tauri/tauri.conf.json`, `desktop-app/src-tauri/Cargo.toml` and
+     `desktop-app/package.json`.
+
+   Then `npm install --package-lock-only` (and in `desktop-app/`) so the lockfiles agree.
+2. **`CHANGELOG.md`:** turn the top section into `## X.Y.Z – YYYY-MM-DD` (add "(pre-release)" for an
+   rc); mark changes that need a backend update ("**Backend changed.**").
+3. **Check:** `npm run verify`, `npm run test:ui`, `npm run release:tarball` (its smoke test serves the
+   unpacked tarball at `/` and below `/hermes`).
+4. **Tag and push:** `git tag vX.Y.Z && git push origin vX.Y.Z`. `.github/workflows/release.yml` runs the
+   backend checks, builds and attaches to the GitHub Release of the tag (created as a draft
+   pre-release if missing):
+   - `hermes-ui-X.Y.Z.tgz` + `.sha256`: backend + the prebuilt web app (`app/dist-web`),
+     [agentbox.md](agentbox.md#release-tarball);
+   - `hermes-ui-web-X.Y.Z.zip` + `.sha256`: the static web app for any host, base path `/` (another
+     path: `node app/scripts/web-base.mjs <dir> /path`).
+5. **Desktop app** (on a Mac with Node 24, Rust and Xcode's command line tools; CI does not build it):
+
+   ```bash
+   cd desktop-app && npm ci && npm run build     # web export, sidecar, tauri build, sign-adhoc.sh → DMG
+   f="src-tauri/target/release/bundle/dmg/Hermes UI_X.Y.Z_aarch64.dmg"
+   shasum -a 256 "$f" > "$f.sha256"
+   gh release upload vX.Y.Z "$f" "$f.sha256"
+   ```
+
+   Install it once from the DMG and check pairing, the built-in backend, a voice message and a
+   notification ([desktop-app.md](desktop-app.md)).
+6. **Publish:** edit the draft (notes from `CHANGELOG.md`; keep *pre-release* for an rc) and publish.
+   GitHub Pages already serves `main`'s web app; a backend picks up the release when it is updated
+   ([self-hosting.md](self-hosting.md#updating)).
+
+The phone app keeps its own tag `app-vX.Y.Z` for store builds (below, [Version and build
+number](#3-version-and-build-number)); tag it on the same commit when the phone app is part of the
+release. Pre-releases of the desktop app up to 0.4.0 were tagged `desktop-spike-N`.
 
 ## 0. Decide first (cannot be changed later)
 
@@ -235,8 +278,8 @@ custom domain can. Then set `HERMES_UI_VERIFIED_LINK_HOST`.
 
 ## Desktop app (macOS)
 
-The desktop app ([desktop-app.md](desktop-app.md)) is a spike: its pre-releases (`desktop-spike-N`) carry
-an **unsigned** DMG for Apple silicon. To ship it to others:
+The desktop app ([desktop-app.md](desktop-app.md)) ships as an **ad-hoc signed** DMG for Apple silicon,
+attached by hand to the `vX.Y.Z` releases ([Release vX.Y.Z](#release-vxyz)). To sign and notarize it:
 
 1. **Developer ID**: the Apple Developer Program (same account as for the App Store) → certificate
    "Developer ID Application" in Xcode → Settings → Accounts. Signing identity e.g.
@@ -257,5 +300,5 @@ an **unsigned** DMG for Apple silicon. To ship it to others:
    (`lipo -create` of the arm64 and x64 builds).
 6. **Updates** (later): Tauri's updater plugin with a signed `latest.json` on GitHub Releases.
 
-Until then: right-click → Open on first launch (see [desktop-app.md](desktop-app.md#install-unsigned-beta)).
+Until then: right-click → Open on first launch (see [desktop-app.md](desktop-app.md#install)).
 

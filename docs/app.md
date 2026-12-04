@@ -3,10 +3,12 @@
 The app in [`app/`](../app). Related: [releasing.md](releasing.md) ·
 [development.md](development.md) · [architecture.md](architecture.md) · [security.md](security.md).
 
-A React Native app (Expo SDK 58, New Architecture, Expo Router) for the hermes-ui backend. It is not a
-WebView wrapper: the screens are native, and the connection to the backend is a **native iroh client**
-(`modules/expo-iroh`, Rust through UniFFI) that speaks the same protocol as the browser's `iroh-fetch`.
-The backend and its `iroh-gateway` stay unchanged.
+A React Native app (Expo SDK 58, New Architecture, Expo Router) for the hermes-ui backend, and the only
+UI of Hermes UI: the same code runs on iOS and Android, in the browser (its web export is the web app
+the backend serves) and in the desktop app. On phones it is not a WebView wrapper: the screens are
+native, and the connection to the backend is a **native iroh client** (`modules/expo-iroh`, Rust through
+UniFFI) that speaks the same protocol as the browser's `iroh-fetch`. The backend and its `iroh-gateway`
+stay unchanged.
 
 ```
  Phone (Android / iOS)                                     your machine
@@ -25,10 +27,10 @@ The backend and its `iroh-gateway` stay unchanged.
   path to the gateway and uses the relay only until then (measured on a LAN: 3–4 ms RTT direct).
 - **Stable identity.** The device's iroh secret key lives in the platform keystore (`expo-secure-store`:
   Android Keystore / iOS Keychain), so the gateway's allow-list keeps recognising the device.
-- **Same pairing links** as the web UI: scan the QR code of `hermes-ui pair`, open
+- **Same pairing links** on every platform: scan the QR code of `hermes-ui pair`, open
   `hermesui://pair?iroh=…&relay=…&pair=…`, open the `https://<ui>/#iroh=…` link, or paste it.
 - **Shared code.** Types, the SSE parser, pairing links, media-tag rules and the English texts come
-  from [`shared/`](../shared), which the web UI uses too.
+  from [`shared/`](../shared), which the backend uses too.
 
 ## What works
 
@@ -103,20 +105,56 @@ both:
 
 | Native | Web / desktop |
 |---|---|
-| `lib/transport.ts` (expo-iroh) | `lib/transport.web.ts` (HTTP to 127.0.0.1 with the token, or iroh-fetch WASM) |
+| `lib/transport.ts` (expo-iroh) | `lib/transport.web.ts` (same origin with the device cookie when a backend served the page; HTTP to 127.0.0.1 with the token in the desktop app; iroh-fetch WASM otherwise) |
 | `lib/cache.ts` (files) | `lib/cache.web.ts` (IndexedDB) |
 | `lib/media.ts`, `lib/upload.ts` | `lib/media.web.ts`, `lib/upload.web.ts` |
-| `lib/notify.ts`, `lib/haptics.ts`, `lib/keepalive.ts` | `.web.ts` (Tauri notifications / Notification API, no-ops) |
+| `lib/notify.ts`, `lib/haptics.ts`, `lib/keepalive.ts` | `.web.ts` (Tauri notifications / Notification API and Web Push, no-ops) |
+| `lib/pwa.ts` (no-ops) | `lib/pwa.web.ts` (service worker, start links, install prompt, Web Push) |
+| `lib/recorder.ts`, `components/CameraCapture.tsx` | `.web.ts(x)` (`MediaRecorder`, `getUserMedia`) |
 | `lib/desktop.ts`, `lib/web-input.ts` (no-ops) | `.web.ts` (Tauri bridge; keyboard, paste / drop, drag & drop, resize) |
 | `components/Pager.tsx`, `PlatformShell.tsx`, `thread/ThreadList.tsx` | `.web.tsx` (scroll snap; shell; a natively scrolling thread) |
 
 The layout follows the window width (`lib/nav.ts`): phone (< 700), tablet (two columns), desktop (≥ 1024:
 four columns, chat in a split pane). The web export uses one bundle (`asyncRoutes` off) and tree shaking;
-`public/vendor/` (iroh-fetch for the browser) is copied by `scripts/web-vendor.mjs`.
+`public/vendor/` (iroh-fetch, pdf.js and the font for the browser) is copied by `scripts/web-vendor.mjs`.
+
+| Desktop browser (WebKit, dark) | Phone browser (WebKit, light) | Phone browser (Chromium, dark) |
+|---|---|---|
+| <img src="images/app/webkit-dark-1440-thread.png" width="480" alt="Board with a chat and an approval open in the split pane"> | <img src="images/app/webkit-light-390-board.png" width="180" alt="The board on a phone, Waiting column"> | <img src="images/app/chromium-dark-390-thread.png" width="180" alt="A chat with an approval on a phone"> |
+
+### The web app (PWA)
+
+`npm run web:export` builds `app/dist-web` with a placeholder base path (`/__hermes_ui_base__`); the
+backend serves it at `/` or below `HERMES_UI_BASE_PATH` and replaces the placeholder, static copies get
+it from `scripts/web-base.mjs` ([ADR 0023](decisions/0023-web-app-is-the-expo-export.md)). The files of
+`public/` become the PWA:
+
+- `index.html`: the template (theme colours, apple-touch-icon, manifest link); the backend adds
+  `<base href>` and the page config (base path, auth mode), which tells the app a backend served it.
+- `manifest.webmanifest`: `start_url` and `scope` `./`, no `id` (installs of the old web UI keep their
+  identity; GitHub Pages sets one, see [site/LANDING.md](../site/LANDING.md)).
+- `sw.js`: app shell network-first with an offline fallback, build files cache-first, vendor files
+  stale-while-revalidate, never `api/`; Web Push and notification clicks (`#/board/<id>`, `#/inbox/…`,
+  `#/chat/<id>`). It sits at the old web UI's worker path, so old installs update in place.
+
+In the browser:
+
+- **Sign-in.** On a backend's own page, the pairing screen asks for `HERMES_UI_TOKEN` once (token mode)
+  and the backend sets the device cookie; behind a proxy the proxy signs you in. A pairing link
+  (`#iroh=…`) connects to any other backend over iroh-fetch, always through a relay.
+- **Install:** Settings → General → *Install app* (Chrome's prompt, or Safari's Add to Home Screen hint).
+- **Push:** Settings → Notifications → *Push (Web Push)*. On iOS only for the app installed to the home
+  screen. No keep-alive and no FCM: an open tab gets live events, a closed one Web Push.
+- **Start links:** `#iroh=…` pairs, `#/…` opens a route, `?compose=<text>` opens a new chat prefilled.
+- **New version:** a tab on the backend's origin shows "New version available" when the backend serves a
+  newer build; unsent text in the composers survives the reload.
+- Not in the browser: the QR scanner (scan with the phone's camera app instead), the share sheet,
+  haptics. The full comparison: [ADR 0023](decisions/0023-web-app-is-the-expo-export.md#what-a-browser-gets-compared-with-the-native-apps).
 
 ## Demo mode
 
-`/demo?long=450` (web) or `hermesui://demo?long=450` adds a chat with 450 messages for measurements.
+`/demo?long=450` (web) or `hermesui://demo?long=450` adds a chat with 450 messages for measurements. All
+parameters: `app/src/app/demo.tsx`.
 
 "Try the demo" on the pairing screen starts the app without a backend. `src/lib/demo.ts` stands in for
 the iroh connection: it answers the same API paths and sends the same live events, from made-up sample
@@ -178,4 +216,6 @@ Face ID. A device build, TestFlight and push (APNs) need an Apple developer acco
 - `npm run iroh:test` with `HERMES_IROH_ENDPOINT`, `HERMES_IROH_PAIR` (and optionally
   `HERMES_IROH_RELAY`, `HERMES_IROH_KEY_FILE`): pairs the Rust client with a running backend, then
   requests, latency, the SSE stream and the connection path.
-- `npm run typecheck`
+- `npm run typecheck`; `npm test` (unit tests in `test/`, `node --test`).
+- `npm run test:ui`: the web export in Chromium and WebKit (Playwright, `e2e/`;
+  [development.md](development.md#ui-tests-in-detail)).

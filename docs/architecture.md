@@ -1,12 +1,16 @@
 # Architecture
 
 Hermes UI shows every [Hermes Agent](https://hermes-agent.nousresearch.com) session as a card on a
-Kanban board. It has three clients and one backend:
+Kanban board. It has one backend and one app that runs everywhere:
 
 - **Backend** (`server/`): a headless Node 24 process on `127.0.0.1:8787`. It reads Hermes, writes
-  through the Hermes gateway, and serves an HTTP API plus a live event stream.
-- **Web UI** (`web/`): a static React PWA. The backend can serve it, or any static host can.
-- **Mobile app** (`app/`): a React Native (Expo) app with native screens and a native iroh client.
+  through the Hermes gateway, and serves an HTTP API plus a live event stream. It also serves the web
+  app (`app/dist-web`) at `/` or below `HERMES_UI_BASE_PATH`.
+- **App** (`app/`): a React Native (Expo) app. On iOS and Android it has native screens and a native iroh
+  client. Its web export (react-native-web) is the web app: an installable PWA, served by the backend or
+  any static host (GitHub Pages: `/app/`).
+- **Desktop app** (`desktop-app/`): a Tauri 2 shell around the same web export, optionally with the
+  backend built in.
 
 Related documents: [security.md](security.md), [self-hosting.md](self-hosting.md),
 [app.md](app.md), [development.md](development.md), [design.md](design.md),
@@ -30,11 +34,11 @@ flowchart LR
     backend --- data
     igw -->|HTTP /api + X-Iroh-Remote-Id| backend
   end
-  local["Local browser"] -->|http://127.0.0.1:8787<br/>token / cookie| backend
-  desk["Desktop app (Tauri)<br/>universal web build"] -->|HTTP + token<br/>CORS tauri://localhost| backend
+  local["Browser on the backend's origin<br/>web app (PWA)"] -->|http://127.0.0.1:8787<br/>device cookie| backend
+  desk["Desktop app (Tauri)<br/>app's web export"] -->|HTTP + token<br/>CORS tauri://localhost| backend
   relay(["iroh relay<br/>(public or your own)"])
-  web["Web UI (static PWA)<br/>iroh-fetch WASM"]
-  app["Mobile app<br/>expo-iroh (Rust)"]
+  web["Web app on a static host (PWA)<br/>iroh-fetch WASM"]
+  app["iOS / Android app<br/>expo-iroh (Rust)"]
   web <-->|QUIC, E2E encrypted<br/>always via relay| relay
   relay <--> igw
   app <-->|direct UDP after hole-punching| igw
@@ -158,18 +162,28 @@ With `HERMES_UI_REMOTE=iroh`, `server/src/iroh.mjs` runs
   connect, but the backend only accepts the pairing call from unknown devices. With no paired device
   and no open code, the gateway refuses every path.
 
-**Web UI.** The static PWA loads `iroh-fetch` (WASM, about 1.4 MB gzipped, loaded only in remote mode).
-It routes `fetch`, `EventSource` and uploads for the virtual origin `https://hermes-ui.iroh` over iroh.
-Browsers cannot send UDP, so this path always goes through a relay. One service worker
-(`web/public/sw.js`) imports `iroh-sw.js`, so `<img>` and `<audio>` loads also travel over iroh, and
-adds the Web Push handlers. Without a service worker, media fall back to blob URLs.
+**Web app.** Paired over iroh, the web app loads `iroh-fetch` (WASM, loaded only for an iroh
+connection). It routes requests, the event stream and uploads for the virtual origin
+`https://hermes-ui.iroh` over iroh; media become object URLs. Browsers cannot send UDP, so this path
+always goes through a relay. The service worker (`app/public/sw.js`) caches the app shell and handles
+Web Push; it never touches `api/` or event streams.
 
-How the web UI finds its backend (`web/src/lib/backend.ts`), in order:
+How the web app finds its backend (`app/src/lib/transport.web.ts`, `pwa.web.ts`), in order:
 
-1. a pairing fragment `#iroh=<endpoint>&relay=<relay>&pair=<code>`,
-2. a backend answering on its own origin (local mode),
-3. an endpoint remembered from an earlier pairing,
-4. otherwise a screen that asks for a pairing link.
+1. a pairing fragment `#iroh=<endpoint>&relay=<relay>&pair=<code>[&base=…]` in the URL it was opened with,
+2. in the desktop app: its built-in backend or a backend on this machine (URL + token),
+3. served by a backend (the page-config meta tag is present): that backend on the page's own origin,
+   with the device cookie, unless this browser was paired with another backend over iroh,
+4. a backend remembered from an earlier pairing (`localStorage`; the old web UI's `hk_remote` is taken
+   over once),
+5. otherwise the pairing screen: paste a link, or, on a backend's own page, sign in with the token.
+
+**Base path.** The web export is built with the placeholder base `/__hermes_ui_base__`, because Expo
+Router writes its base URL into the bundle at build time. The backend replaces the placeholder with
+`HERMES_UI_BASE_PATH` (empty at `/`) in `index.html` and the JS bundles while it serves them
+(`server/src/page.mjs`, cached per file), and puts `<base href>` and a page-config meta tag (base path,
+auth mode, pairing URL) into `index.html`. Static copies get the same replacement from
+`app/scripts/web-base.mjs`. [ADR 0023](decisions/0023-web-app-is-the-expo-export.md).
 
 **Mobile app.** `app/modules/expo-iroh` wraps iroh-bridge's own Rust client (`client-core`,
 the one inside `iroh-fetch`) in a small crate and exposes it through UniFFI to Kotlin and Swift, and
@@ -183,10 +197,16 @@ child process and use the token and device cookies instead of iroh identities. S
 
 ## Live updates
 
-`GET /api/events` is a Server-Sent Events stream. Events include `session` (a card changed), `delta`
+`GET /api/events` is a Server-Sent Events stream (`server/src/live.mjs`). It starts with `hello` (the
+backend process's `bootId`, the UI build it serves, the heartbeat interval) and sends `ping` every 15 s.
+Clients (`shared/live-stream.ts`, the same for every transport) replace a stream that delivered nothing
+for three heartbeats, reconnect a broken one with backoff (1 s → 15 s, ±20 % jitter), and refetch their
+state once after a reconnect or a new `bootId`. A browser tab on the backend's own origin that sees a
+newer UI build offers to reload ("New version available"); unsent composer text survives the reload.
+Other events include `session` (a card changed), `delta`
 and `message` (streaming replies), `removed`, `reload`, `inbox`, `inbox-item`, `inbox-read`,
 `gateway`, `remote`, `devices`, `plugins` (the plugin catalog changed) and `plugin` (`{ plugin, type, ids }`:
-refetch that plugin's views). Clients ignore events they do not know. A comment ping every 20 s keeps tunnels open. The response sets
+refetch that plugin's views). Clients ignore events they do not know. The pings also keep tunnels open. The response sets
 `Cache-Control: no-store, no-transform` and `X-Accel-Buffering: no` so proxies do not buffer it.
 
 Paseo agent changes push the cards of every session that references the agent. An open Paseo
@@ -241,15 +261,14 @@ flowchart LR
 - Views are JSON (`shared/plugins.ts`, `viewVersion` 1). The app has one tab list (`lib/tabs.ts`) for the
   bottom bar, the header, ⌘5–⌘9 and the palette; a plugin item opens in the split pane (desktop) or as
   `/plugin/<id>/<item>` (phone).
-- `web/` lists plugin tabs and shows "open in the app" for them.
 
 ## Caches
 
 | Where | What |
 |---|---|
 | Backend | No cache of Hermes data: it reads `state.db` on demand and keeps live state in memory. The optional Paseo goal file is re-read at most every 15 s. |
-| Web UI | Preferences only (`localStorage`). Built assets are cached as immutable files; API responses are `no-store`. |
-| Mobile app | Stale-while-revalidate cache in the app's documents directory: board, inbox, the newest 80 messages of the 40 most recent chats, 20 Paseo transcripts. Media on disk, at most 200 MB. "Forget pairing" deletes both. See [ADR 0009](decisions/0009-offline-cache-swr.md). |
+| iOS / Android app | Stale-while-revalidate cache in the app's documents directory: board, inbox, the newest 80 messages of the 40 most recent chats, 20 Paseo transcripts. Media on disk, at most 200 MB. "Forget pairing" deletes both. See [ADR 0009](decisions/0009-offline-cache-swr.md). |
+| Web app, desktop app | The same cache in IndexedDB; media in the browser's HTTP cache. The service worker keeps the app shell (offline start) and the content-hashed build files; API responses are `no-store` and never cached by it. |
 
 ## Repository layout
 
@@ -257,13 +276,12 @@ flowchart LR
 |---|---|
 | `server/` | Backend: `server.mjs` (HTTP API, SSE, column logic), `src/` (Hermes client, `state.db` reader, Paseo adapter, inbox, push, iroh, tunnels, devices, config, `plugins/` host), `plugins/` (bundled plugins), `bin/` (CLI), `scripts/` (LaunchAgent generator), `examples/`, `test/` (unit tests). |
 | `hermes-plugins/` | Companion plugins for Hermes itself (Python, installed into `~/.hermes/plugins/`): `hermes-ui-mail` for the Mails plugin. |
-| `web/` | React 19 + Vite + Tailwind 4 + shadcn/ui PWA. `e2e/` holds the Playwright tests (touch targets, mobile behaviour, desktop pixel regression). |
-| `app/` | Expo SDK 58 app (Expo Router, NativeWind) for iOS, Android and, through react-native-web, the web and the desktop app. Platform layers are `*.web.ts` files next to their native versions. `modules/expo-iroh/` is the native iroh client (Rust + UniFFI, Kotlin, Swift). |
+| `app/` | Expo SDK 58 app (Expo Router, NativeWind) for iOS, Android and, through react-native-web, the web and the desktop app. Platform layers are `*.web.ts` files next to their native versions. `modules/expo-iroh/` is the native iroh client (Rust + UniFFI, Kotlin, Swift). `public/` holds the PWA files (`index.html` template, manifest, icons, `sw.js`); `e2e/` the Playwright tests (Chromium + WebKit). |
 | `desktop-app/` | Tauri 2 shell (Rust) around the app's web build: menu, tray, Keychain, the backend as a sidecar ([desktop-app.md](desktop-app.md), [ADR 0012](decisions/0012-universal-app.md)). |
-| `shared/` | TypeScript used by web and app: types, SSE parser, pairing links, media-tag rules, English texts. |
+| `shared/` | TypeScript shared by the backend and the app: types, SSE parser, live-stream watchdog, pairing links, media-tag rules, English texts. |
 | `docs/` | This documentation and the [decision records](decisions/README.md). |
 | `store/` | App store listing texts and form drafts. |
-| `site/` | Static pages (privacy policy, support) published next to the web UI. |
+| `site/` | The GitHub Pages site around the web app: landing page, privacy policy, support ([site/README.md](../site/README.md)). |
 | `bin/` | Root wrapper for the `hermes-ui` CLI. |
-| `scripts/` | Setup helpers for a fresh machine. |
+| `scripts/` | Setup helpers for a fresh machine, the release tarball, the Pages build, screenshot scripts. |
 | `data/` | Runtime state, created on first start, never committed ([secrets-and-state.md](secrets-and-state.md)). |

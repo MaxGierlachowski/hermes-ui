@@ -11,7 +11,7 @@ of chats, transcripts and images; the device secrets that grant that access.
 
 **Trusted:** the host machine and its user account, the Hermes gateway, and devices you paired yourself.
 
-**Not trusted:** the network, iroh relays, tunnel providers, the static host that serves the web UI,
+**Not trusted:** the network, iroh relays, tunnel providers, a static host that serves the web app,
 push services, and any device that has not been paired.
 
 **Out of scope:** a compromised host, a compromised paired device, and the security of Hermes Agent
@@ -33,7 +33,10 @@ none of `X-Forwarded-For`, `X-Forwarded-Host`, `Cf-Connecting-Ip`, `Tailscale-Us
 - On first start the backend generates `HERMES_UI_TOKEN` (24 random bytes) and appends it to `.env`
   with file mode `0600`.
 - `POST /api/login` with the token issues a device cookie `hk_device`: `HttpOnly`, `SameSite=Strict`,
-  `Path=/`, `Secure` for remote requests, valid for 90 days.
+  `Path=/`, `Secure` for remote requests, valid for 90 days. The web app the backend serves signs in
+  this way on its pairing screen and then only sends same-origin requests; "Forget connection" calls
+  `POST /api/logout`, which revokes the device and clears the cookie. The app never stores the token in
+  the browser.
 - The cookie holds a device id and a 32-byte random secret. Only the SHA-256 hash of the secret is
   stored (`data/devices.json`). Comparisons are constant-time.
 - Scripts may send the token as `Authorization: Bearer …`. The backend also accepts `?token=` in the
@@ -46,7 +49,7 @@ none of `X-Forwarded-For`, `X-Forwarded-Host`, `Cf-Connecting-Ip`, `Tailscale-Us
 
 ```mermaid
 sequenceDiagram
-  participant H as Host (CLI or local UI)
+  participant H as Host (CLI)
   participant B as Backend
   participant G as iroh-gateway
   participant D as New device
@@ -64,13 +67,16 @@ sequenceDiagram
   leaked remote session cannot add devices.
 - **The code is single-use.** It is stored only as a hash and expires after 10 minutes.
 - **The code travels in the URL fragment** (`#…`). Browsers never send the fragment to a web server,
-  so the static host that serves the UI does not see it.
+  so the static host that serves the web app does not see it. The app removes it from the address bar
+  once read.
 - In tunnel modes the link is `<tunnel-url>/pair#<code>` and redeeming it sets the device cookie.
 
 ### iroh: allow-list at connection time
 
-- Every client has a stable iroh key. The browser persists it in its storage. The mobile app keeps it
-  in the Android Keystore or iOS Keychain through `expo-secure-store`.
+- Every client has a stable iroh key. In a browser iroh-fetch keeps it in `localStorage` of the web
+  app's origin (any script on that origin could read it; the web app loads no third-party scripts). The
+  phone apps keep it in the Android Keystore or iOS Keychain through `expo-secure-store`, the desktop app
+  in the macOS Keychain.
 - The gateway admits only the endpoint ids in `IROH_ALLOW_CLIENTS`. An unpaired device is refused
   during the connection handshake, even if it knows the token or guesses a pairing code.
 - With no paired device and no open pairing window, the gateway refuses every path
@@ -107,7 +113,7 @@ issues a new device record.
 |---|---|---|
 | iroh relay (public n0 relays or your own) | Endpoint ids, IP addresses, timing and size of traffic | Content: QUIC traffic is end-to-end encrypted between device and gateway |
 | Direct path (mobile app) | Your network sees UDP between the two IP addresses | Content |
-| Static host of the web UI (e.g. GitHub Pages) | Page and asset requests | The pairing fragment, API traffic, data |
+| Static host of the web app (e.g. GitHub Pages) | Page and asset requests | The pairing fragment, API traffic, data |
 | Cloudflare quick tunnel (`cloudflare` mode) | Everything: TLS ends at Cloudflare's edge | – |
 | Tailscale (`tailscale-*` modes) | Metadata; TLS or WireGuard ends on your own machine | Content |
 | Web push services (Apple, Google, Mozilla) | Delivery metadata; the payload is encrypted for the browser | – |
@@ -234,8 +240,9 @@ permissions; packages are not signed (the user decides by source).
 | `data/plugins/<id>/` | A plugin's own storage (e.g. the Mails plugin's thread cache, with retention) | `0600`, directory `0700` |
 | `data/plugin-packages/` | Installed plugins' code (`<id>/<sha256>/`), `installed.json` (source, version, time), `.staging/` (checked, not yet confirmed; wiped on start) | `0600`, directories `0700` |
 | `data/tailscale/` | State of the userspace Tailscale daemon (Tailscale modes) | Directory `0700` |
-| Browser | iroh key and remembered endpoint, preferences, the device cookie | Browser storage |
-| Mobile app | iroh key and gateway in Keystore / Keychain; cache and media in the app's documents directory | OS app sandbox |
+| Browser (web app) | iroh key and remembered endpoint (`localStorage`), the device cookie (HttpOnly), preferences, the offline cache (IndexedDB), the service worker's cache of the app shell (never API responses) | Browser storage of the web app's origin |
+| Phone app | iroh key and gateway in Keystore / Keychain; cache and media in the app's documents directory | OS app sandbox |
+| Desktop app | token or pairing in the macOS Keychain; cache in the webview's IndexedDB | App sandbox, Keychain |
 
 The backend writes to `$HERMES_HOME` (and to Claude Code's and Codex's config) only through the Skills & MCPs
 library, on your action: one MCP server entry, `skills.disabled`, skill folders; atomically with a `.bak`,

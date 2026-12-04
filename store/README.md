@@ -25,7 +25,7 @@ the link templates `{{ANDROID_PACKAGE}}`, `{{IOS_BUNDLE_ID}}`, `{{APPLE_TEAM_ID}
 | [`graphics/`](graphics) | `icon-1024.png` (App Store, 1024×1024, RGB without alpha), `icon-512.png` (Play, 512×512), `feature-graphic.png` (Play, 1024×500, RGB without alpha) |
 
 The privacy policy and support page live in [`../site/`](../site/README.md) and are published with the
-web UI on GitHub Pages.
+landing page and the web app on GitHub Pages.
 
 ## Where each text goes
 
@@ -131,7 +131,7 @@ It exits with status 1 if any field is over its limit.
 
 ## Graphics
 
-- `icon-1024.png` and `icon-512.png` are rendered from the same vector as `web/public/favicon.svg` and
+- `icon-1024.png` and `icon-512.png` are rendered from the same vector as `app/public/favicon.svg` and
   `app/assets/images/icon.png` (white "H" on `#6366f1`), **full bleed** without rounded corners:
   both stores apply their own mask. Saved as 8-bit RGB PNG, no alpha channel
   (`sips -g hasAlpha store/graphics/*.png` → `no`).
