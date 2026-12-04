@@ -116,7 +116,7 @@ four columns, chat in a split pane). The web export uses one bundle (`asyncRoute
 
 ## Demo mode
 
-`/demo?long=450` (web) or `hermesui://demo?long=450` adds a chat with 450 messages for measurements.
+`/demo?long=450` (web) or `hermesui://demo?long=450` adds a chat with 450 messages for measurements (and a Chat-tab thread as long); both are paged like the server, 60 messages per window.
 
 "Try the demo" on the pairing screen starts the app without a backend. `src/lib/demo.ts` stands in for
 the iroh connection: it answers the same API paths and sends the same live events, from made-up sample

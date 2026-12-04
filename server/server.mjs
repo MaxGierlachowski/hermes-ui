@@ -31,7 +31,7 @@ import { parseNotify, readNotifyBody } from './src/notify.mjs';
 import { Automations } from './src/automations.mjs';
 import { parseUserMessage, previewOf } from './src/user-markers.mjs';
 import { Outbox, queuedRow } from './src/outbox.mjs';
-import { callsOf, paseoItem, paseoTool } from './src/paseo-calls.mjs';
+import { PASEO_ACTIONS, callsOf, paseoItem, paseoTool } from './src/paseo-calls.mjs';
 import { linkRel, mergeLink, outputIds, paseoTerminal, REL_RANK } from './src/paseo-cli.mjs';
 import { HermesAgents } from './src/hermes-agents.mjs';
 import { agentColumn, agentsBusy, isBusyState, sortAgents } from './src/agent-column.mjs';
@@ -52,7 +52,7 @@ const TOKEN = cfg.token;
 const PORT = cfg.port;
 const HOST = cfg.host;
 const HERMES_HOME = cfg.hermesHome;
-// Real paths of files that stored assistant replies attached with MEDIA:<path>; filled by threadMessages().
+// Real paths of files that stored assistant replies attached with MEDIA:<path>; filled by mapRows().
 const mediaFiles = new Set();
 const resolveImage = createImageResolver({
   roots: [path.join(HERMES_HOME, 'cache'), cfg.paseoHome, ...cfg.imageRoots],
@@ -752,11 +752,48 @@ setInterval(() => {
 }, 15000);
 
 // ---------- thread ----------
+// Default window for a freshly opened thread: enough to feel complete without paying for a full
+// long-chat re-render. Also the page size for each "load older" fetch.
+const THREAD_PAGE_SIZE = 60;
+
+/** The whole transcript (the Chat tab's thread line, ADR 0022). The thread view loads it in pages. */
 function threadMessages(id) {
-  const rows = store.messages(id);
-  const media = [...(board.data.media[id] || [])];
+  return mapRows(id, store.messages(id));
+}
+
+// Newest-first window, for the thread view (so a long chat opens instantly) and for scrolling further
+// back. `beforeId` omitted = the live tail (also merges outbox/queued-FIFO entries not in the
+// transcript yet); given = a purely historical older page, nothing pending to merge there.
+// `aroundId` (a search hit older than the latest window): from just before it up to the newest row.
+function threadMessagesPage(id, { beforeId, limit = THREAD_PAGE_SIZE, aroundId } = {}) {
+  let page = store.messagesPage(id, { beforeId, limit });
+  if (aroundId && !beforeId && page.hasMore && page.rows.length && page.rows[0].id > aroundId) page = store.messagesAround(id, aroundId);
+  const { rows, hasMore } = page;
+  // Only the rows before the page decide which earlier user row owns older media and which tool calls
+  // the page's Paseo rows refer to.
+  const first = hasMore && rows.length ? rows[0].id : null;
+  return { messages: mapRows(id, rows, { live: !beforeId, firstId: first }), hasMore };
+}
+
+/**
+ * Transcript rows -> thread messages. `firstId` (a page that does not start at the beginning): media
+ * uploaded before the last user row ahead of the page belong to that row, not to one in the page, and
+ * Paseo tool rows whose call was made on an earlier page get it looked up.
+ */
+function mapRows(id, rows, { live = true, firstId = null } = {}) {
+  const floor = firstId ? store.lastUserIdBefore(id, firstId) ?? -Infinity : -Infinity;
+  const media = (board.data.media[id] || []).filter((m) => m.afterMsgId >= floor);
   const queued = new Map(outbox.forSession(id).filter((e) => e.rowId).map((e) => [e.rowId, e]));
   const calls = new Map(); // tool_call_id -> [{ name, args }], for Paseo items
+  if (firstId && PASEO_ON) {
+    const defined = new Set(rows.filter((r) => r.role === 'assistant' && r.tool_calls).flatMap((r) => [...callsOf(r.tool_calls).keys()]));
+    for (const r of rows) {
+      if (r.role !== 'tool' || !r.tool_call_id || defined.has(r.tool_call_id) || !PASEO_ACTIONS[paseoTool(r.tool_name)]) continue;
+      defined.add(r.tool_call_id);
+      const json = store.toolCallsFor(id, r.tool_call_id, firstId);
+      if (json) for (const [k, v] of callsOf(json)) if (k === r.tool_call_id) calls.set(k, v);
+    }
+  }
   const seenCalls = new Map();
   const out = [];
   // Hermes' own child agents, inline right after the message that started them (live state: the chips).
@@ -829,6 +866,7 @@ function threadMessages(id) {
     out.push(msg);
   }
   if (after) out.push(...after);
+  if (!live) return out;
   // Sent from the board, not in the transcript yet (see src/outbox.mjs).
   const entries = outbox.forSession(id);
   for (const e of entries) {
@@ -1675,7 +1713,24 @@ const server = http.createServer(async (req, res) => {
       openFollow = id;
       follow(id);
       reconcileOutbox(id); // a message that just landed in the transcript must not show twice
-      return send(res, 200, { session: card, messages: threadMessages(id) });
+      // Latest window + hasMore; ?around=<message id> (a search hit) widens it back to that message.
+      const around = url.searchParams.get('around');
+      if (around != null && !(Number.isInteger(Number(around)) && Number(around) > 0)) return send(res, 400, { error: 'around must be a message id' });
+      return send(res, 200, { session: card, ...threadMessagesPage(id, { aroundId: around == null ? undefined : Number(around) }) });
+    }
+
+    // Older messages, paged backwards from `before` (a message id already on the client). The newest
+    // window comes from GET /api/sessions/:id above; this is only for scrolling further back.
+    if ((m = p.match(/^\/api\/sessions\/([^/]+)\/messages$/)) && req.method === 'GET') {
+      const id = decodeURIComponent(m[1]);
+      if (id.startsWith('draft:')) return send(res, 200, { messages: [], hasMore: false });
+      if (!cardById(id)) return send(res, 404, { error: 'not found' });
+      const before = Number(url.searchParams.get('before'));
+      if (!Number.isInteger(before) || before < 1) return send(res, 400, { error: 'before must be a message id' });
+      const rawLimit = url.searchParams.get('limit');
+      const limit = rawLimit == null ? THREAD_PAGE_SIZE : Number(rawLimit);
+      if (!Number.isInteger(limit)) return send(res, 400, { error: 'limit must be an integer' });
+      return send(res, 200, threadMessagesPage(id, { beforeId: before, limit: Math.min(Math.max(limit, 1), 200) }));
     }
 
     if ((m = p.match(/^\/api\/sessions\/([^/]+)\/messages$/)) && req.method === 'POST') {
@@ -1692,10 +1747,10 @@ const server = http.createServer(async (req, res) => {
         sent = await sendPrompt(id, body);
       } catch (err) {
         // The message stays in the thread as failed, with "send again".
-        return send(res, 502, { error: err.message, session: cardById(id), messages: threadMessages(id) });
+        return send(res, 502, { error: err.message, session: cardById(id), ...threadMessagesPage(id) });
       }
       // voice: { transcribed, ms, error? } – a failed transcription is sent as an audio file and reported here.
-      return send(res, 200, { session: cardById(id), messages: threadMessages(id), voice: sent.voice });
+      return send(res, 200, { session: cardById(id), ...threadMessagesPage(id), voice: sent.voice });
     }
 
     if ((m = p.match(/^\/api\/outbox\/([0-9a-f-]{36})(\/retry)?$/)) && (req.method === 'DELETE' || (m[2] && req.method === 'POST'))) {
@@ -1710,11 +1765,11 @@ const server = http.createServer(async (req, res) => {
         }).filter(Boolean);
         const text = images.length && e.text === t('seeAttachment') ? '' : e.text;
         try { await sendPrompt(e.sessionId, { text, images }); } catch (err) {
-          return send(res, 502, { error: err.message, session: cardById(e.sessionId), messages: threadMessages(e.sessionId) });
+          return send(res, 502, { error: err.message, session: cardById(e.sessionId), ...threadMessagesPage(e.sessionId) });
         }
       }
       broadcast('reload', { id: e.sessionId, final: false });
-      return send(res, 200, { session: cardById(e.sessionId), messages: threadMessages(e.sessionId) });
+      return send(res, 200, { session: cardById(e.sessionId), ...threadMessagesPage(e.sessionId) });
     }
 
     if ((m = p.match(/^\/api\/sessions\/([^/]+)\/column$/)) && req.method === 'POST') {
