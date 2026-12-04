@@ -109,7 +109,7 @@ export class HermesGateway extends EventEmitter {
     if (msg.id != null && this.pending.has(msg.id)) {
       const { resolve, reject } = this.pending.get(msg.id);
       this.pending.delete(msg.id);
-      if (msg.error) reject(new Error(msg.error.message || JSON.stringify(msg.error)));
+      if (msg.error) reject(Object.assign(new Error(msg.error.message || JSON.stringify(msg.error)), { code: msg.error.code, data: msg.error.data }));
       else resolve(msg.result);
       return;
     }
@@ -146,17 +146,29 @@ export class HermesGateway extends EventEmitter {
 
   // ---- high-level helpers ----
 
-  async createSession({ title } = {}) {
+  // `model` + `provider` pin this one session (see models.mjs); omitted, the gateway's default applies.
+  // A pair the gateway rejects (invalid params, e.g. a model the provider does not serve) is the
+  // caller's mistake: status 400 with Hermes' message instead of a generic 500.
+  async createSession({ title, model, provider } = {}) {
     const snap = await this.call('session.create', {
       source: 'gui',
       cwd: os.homedir(),
       ...(title ? { title } : {}),
+      ...(model && provider ? { model, provider } : {}),
       request_id: randomUUID(),
       client: { name: 'hermes-ui', version: '0.1.0' },
+    }).catch((err) => {
+      if (err.code === -32602) err.status = 400;
+      throw err;
     });
     const id = snap.session_id || snap.stored_session_id;
     this.subscribed.add(id);
     return { id, snap };
+  }
+
+  // Provider/model inventory (credential pool + provider probe, can take seconds on the gateway side).
+  async modelOptions() {
+    return this.call('model.options', {}, 60000);
   }
 
   // Subscribes this socket to the session's live events; the snapshot carries pending prompts.

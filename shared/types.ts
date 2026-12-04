@@ -66,6 +66,8 @@ export type Session = {
   pending: PendingPrompt[]
   paseo: PaseoChip[]
   paseoNote: string
+  /** Drafts only: the model the chat will start with (none = the gateway's default). */
+  model?: string
 }
 
 export type Attachment = { kind: 'image'; url: string } | { kind: 'audio'; url: string } | { kind: 'video'; url: string; name: string } | { kind: 'file'; name: string }
@@ -111,7 +113,13 @@ export type RemoteState = {
 export type Device = { id: string; name: string; via: string; remote: boolean; irohId?: string | null; createdAt: number; lastSeen: number; expiresAt: number }
 
 export type Upload = { name?: string; type: string; data: string }
-export type OutgoingMessage = { text: string; title?: string; test?: boolean; draft?: boolean; images: Upload[]; audio: Upload | null }
+/** `model` + `provider` (both or neither) pin a NEW chat's model; omitted, the gateway's default applies. */
+export type OutgoingMessage = { text: string; title?: string; test?: boolean; draft?: boolean; model?: string; provider?: string; images: Upload[]; audio: Upload | null }
+
+/** GET /api/models: what the "new chat" picker offers (Hermes' `model.options`, usable providers only). */
+export type ModelChoice = { model: string; provider: string }
+/** `limited`: rate-limited models of the provider -> ISO time they free up (null = unknown). */
+export type ModelOptions = { current: { model: string; provider: string | null } | null; providers: { slug: string; name: string; models: string[]; limited?: Record<string, string | null> }[] }
 
 export type Tab = 'board' | 'inbox'
 
