@@ -108,6 +108,8 @@ export function Composer({
   return (
     <div
       className={cn('relative', className)}
+      // An attachment, a voice note or a running recording: a new UI build must not reload this away.
+      data-unsent={images.length || voice || rec ? '' : undefined}
       onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true) } }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false) }}
       onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); setDragging(false); addFiles(e.dataTransfer.files) } }}
