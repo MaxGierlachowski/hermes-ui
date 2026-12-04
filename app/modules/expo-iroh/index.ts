@@ -2,11 +2,11 @@
 //
 //   const iroh = await IrohBackend.connect({ endpointId, relayUrl }, { secretKey })
 //   const res = await iroh.fetch('/api/sessions')          // fetch-like: status, ok, json(), text()
-//   const stop = iroh.events('/api/events', (e) => …)      // Server-Sent Events, reconnects itself
+//   const stop = iroh.events('/api/events', (e) => …)      // Server-Sent Events, heartbeat watchdog, reconnects itself
 //   await iroh.download('/api/media/…', fileUri)            // bodies straight into a file (images, audio)
 //
 // The app code works as if against an HTTP base URL; only paths reach the backend.
-import { SseParser } from '../../../shared/sse'
+import { followEvents } from '../../../shared/live-stream'
 import Native, { type HeaderPairs } from './src/ExpoIrohModule'
 
 export { default as ExpoIrohNative } from './src/ExpoIrohModule'
@@ -102,37 +102,16 @@ export class IrohBackend {
   }
 
   /**
-   * Follows a Server-Sent-Events stream; reconnects with backoff (1 s → 15 s) when it breaks.
-   * Returns a stop function. `onState(true)` once the stream is open, `false` when it broke.
+   * Follows a Server-Sent-Events stream: a stream silent for three heartbeats is replaced, a broken one
+   * reopened with jittered backoff (1 s → 15 s), see shared/live-stream.ts. Returns a stop function.
+   * `onState(true)` once the stream is open, `false` when it broke.
    */
   events(path: string, onEvent: (event: string, data: string) => void, onState?: (open: boolean) => void) {
-    let stopped = false
-    let current: IrohResponse | null = null
-    let delay = 1000
-    const run = async () => {
-      while (!stopped) {
-        try {
-          const res = await this.fetch(path, { headers: { accept: 'text/event-stream' }, timeoutMs: 20_000 })
-          if (!res.ok) throw new IrohError(`HTTP ${res.status}`)
-          current = res
-          delay = 1000
-          onState?.(true)
-          const parser = new SseParser((e) => onEvent(e.event, e.data))
-          for (;;) {
-            const chunk = await res.readText()
-            if (chunk == null || stopped) break
-            parser.push(chunk)
-          }
-        } catch { /* reconnect below */ }
-        current = null
-        if (stopped) break
-        onState?.(false)
-        await new Promise((r) => setTimeout(r, delay))
-        delay = Math.min(delay * 2, 15_000)
-      }
-    }
-    run()
-    return () => { stopped = true; current?.cancel() }
+    return followEvents(async (signal) => {
+      const res = await this.fetch(path, { headers: { accept: 'text/event-stream' }, timeoutMs: 20_000, signal })
+      if (!res.ok) { res.cancel(); throw new IrohError(`HTTP ${res.status}`) }
+      return { read: () => res.readText(), cancel: () => res.cancel() }
+    }, onEvent, onState)
   }
 
   /** The path in use right now: direct (hole-punched UDP) or via the relay, with RTTs. */

@@ -8,8 +8,10 @@ export class SseParser {
   private event = ''
   private data: string[] = []
   private id: string | undefined
+  private onEvent: (e: SseEvent) => void
 
-  constructor(private onEvent: (e: SseEvent) => void) {}
+  // No parameter property: node --test strips the types of this file (app/test/live-stream.test.ts).
+  constructor(onEvent: (e: SseEvent) => void) { this.onEvent = onEvent }
 
   /** Feeds decoded text; complete events are delivered synchronously. */
   push(text: string) {
