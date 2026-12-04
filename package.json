@@ -8,6 +8,7 @@
   "engines": { "node": ">=24" },
   "workspaces": ["shared", "server"],
   "scripts": {
+    "prebuild": "node scripts/app-deps.mjs",
     "build": "npm --prefix app run web:export",
     "prestart": "npm run build",
     "start": "node bin/hermes-ui.mjs serve",

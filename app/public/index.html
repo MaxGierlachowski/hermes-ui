@@ -11,7 +11,8 @@
     <meta name="description" content="Board and chat for Hermes Agent sessions" />
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <link rel="apple-touch-icon" href="apple-touch-icon.png" />
-    <link rel="manifest" href="manifest.webmanifest" />
+    <!-- With credentials: behind a proxy that signs users in (an agentbox), the manifest needs the session cookie too. -->
+    <link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials" />
     <!-- Status bar and home-indicator areas take the page background (--background of global.css, light/dark). -->
     <meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#09090b" media="(prefers-color-scheme: dark)" />

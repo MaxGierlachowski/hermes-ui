@@ -20,7 +20,8 @@ test('prompt: summary, state and open tasks, in the chat language, no new work; 
   assert.match(SUMMARY_PROMPT, /who has to do it/);
   assert.match(SUMMARY_PROMPT, /blocked by/);
   assert.match(SUMMARY_PROMPT, /language this chat/);
-  assert.doesNotMatch(SUMMARY_PROMPT, /move2pay|benmo/i);
+  // Generic: no links, addresses or names of a particular setup.
+  assert.doesNotMatch(SUMMARY_PROMPT, /https?:\/\/|@|\.(com|de|io)\b/i);
 });
 
 test('sendSummary: sends the prompt once, sending → sent → idle', async () => {
