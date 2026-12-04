@@ -43,6 +43,7 @@ import { WakeState, wakePending } from './src/wake-state.mjs';
 import { Library } from './src/library/index.mjs';
 import { handleLibrary } from './src/library/routes.mjs';
 import { createPluginHost } from './src/plugins/host.mjs';
+import { QuickChats, parseFeedCursor, profileOf, threadSummary } from './src/quick-chat.mjs';
 import QRCode from 'qrcode';
 
 const cfg = loadConfig(process.argv.slice(2));
@@ -96,6 +97,8 @@ const syncIrohAccess = () => {
 };
 setInterval(syncIrohAccess, 30000);
 const board = new Board(cfg.dataDir);
+// The Chat tab's sessions (ADR 0022): marked when created, never board cards.
+const quick = new QuickChats(cfg.dataDir);
 // Skills and MCP servers of every target; changes reach the clients as `library` events (they refetch).
 const library = cfg.library.enabled
   ? new Library({ dataDir: cfg.dataDir, hermesHome: HERMES_HOME, paseoHome: cfg.paseoHome, env: cfg.library.env, hermesBin: cfg.library.hermesBin, intervalS: cfg.library.intervalS })
@@ -173,6 +176,7 @@ function columnFor(row, lv, src) {
 const isCronMirror = (row) => /^\[Cron delivery/.test(row.first_prompt || '');
 
 function sourceLabel(row) {
+  if (quick.has(row.id)) return 'chat';
   if (board.data.created[row.id]) return 'kanban';
   if (row.created_source === 'desktop' || row.source === 'gui' || row.source === 'local') return 'desktop';
   return row.source;
@@ -541,6 +545,7 @@ function toCard(row) {
     messageCount: row.message_count,
     test: !!board.data.test[row.id] || /^TEST\b/.test(row.title || ''),
     pending,
+    ...(quick.has(row.id) ? { quick: true } : {}),
   };
 }
 
@@ -579,6 +584,8 @@ function broadcast(event, data) {
   const frame = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
   for (const res of clients) res.write(frame);
 }
+// A board card as `session`; a Chat-tab session as `quick`, with its thread line, never on the board (ADR 0022).
+const emitCard = (card) => (card.quick ? broadcast('quick', quickItem(card)) : broadcast('session', card));
 const pushTimers = new Map();
 // Cards whose column only changes with time (cron shells that never ran, idle -> done) get re-checked.
 const timeWatch = new Map(); // id -> last pushed column
@@ -588,7 +595,8 @@ function pushCard(id, now = false) {
     const card = cardById(id);
     if (card) {
       observeCard(card);
-      broadcast('session', card);
+      // A Chat-tab session goes to the feed only, with its thread line (ADR 0022).
+      emitCard(card);
       if (card.autoColumn === 'doing' && card.system) timeWatch.set(id, card.column);
     } else if (timeWatch.has(id)) {
       timeWatch.delete(id);
@@ -1011,6 +1019,44 @@ function createDraft({ title = '', text = '', test = false, images = [], audio =
   return card;
 }
 
+// ---------- Chat tab (ADR 0022) ----------
+// The profile the feed belongs to: this backend's HERMES_HOME (ADR 0020: one profile per hermes-ui).
+const PROFILE = profileOf(HERMES_HOME);
+const profileView = () => ({ id: PROFILE, label: PROFILE === 'default' ? 'Default' : PROFILE });
+
+/** A feed entry (shared/types.ts QuickChat): the card, the first message and its thread line. */
+function quickItem(card) {
+  const s = threadSummary(threadMessages(card.id));
+  const m = s.message;
+  const q = quick.get(card.id);
+  return {
+    ...card,
+    quick: true,
+    message: { text: m?.text ?? q?.text ?? card.initialPrompt, ts: m?.ts ?? q?.createdAt ?? card.createdAt, attachments: m?.attachments || [], ...(m?.outbox ? { outbox: m.outbox } : {}) },
+    replies: s.replies,
+    lastReplyAt: s.lastReplyAt,
+    participants: s.participants,
+  };
+}
+
+function quickFeed({ limit, before }) {
+  const { ids, nextCursor } = quick.page({ limit, before });
+  const rows = new Map(store.sessionsByIds(ids).map((r) => [r.id, r]));
+  const items = ids.map((id) => rows.get(id)).filter(Boolean).map((row) => quickItem(toCard(row)));
+  return { items, nextCursor };
+}
+
+// One message = one session: marked before its first turn, so no poll ever shows it as a board card.
+async function startQuick({ text = '', images = [], audio = null }) {
+  const { id } = await gateway.createSession({});
+  quick.add(id, { text: String(text || '').slice(0, 4000) });
+  try { await sendPrompt(id, { text, images, audio }); } catch (err) {
+    // Stays in the feed with the message marked as failed ("send again" in the thread).
+    console.warn(`quick ${id}: ${err.message}`);
+  }
+  return id;
+}
+
 async function startDraft(draftId) {
   const d = board.data.drafts[draftId];
   if (!d) throw new Error('draft not found');
@@ -1055,7 +1101,7 @@ function openItems() {
     const title = sessionTitle(sid);
     if (!title) continue;
     for (const pr of lv.prompts.values()) {
-      out.push({ key: `req:${pr.prompt_id}`, source: 'hermes', kind: pr.kind, sessionId: sid, title, at: (pr.at || Date.now()) / 1000, prompt: promptView(pr) });
+      out.push({ key: `req:${pr.prompt_id}`, source: 'hermes', kind: pr.kind, sessionId: sid, title, at: (pr.at || Date.now()) / 1000, prompt: promptView(pr), ...(quick.has(sid) ? { quick: true } : {}) });
     }
   }
   if (paseo.connected) {
@@ -1067,7 +1113,7 @@ function openItems() {
         if (!perm.id) continue;
         const seen = inbox.get(`perm:${perm.id}`);
         out.push({
-          key: `perm:${perm.id}`, source: 'paseo', kind: 'permission', sessionId: sid, title: sid ? sessionTitle(sid) : null,
+          key: `perm:${perm.id}`, source: 'paseo', kind: 'permission', sessionId: sid, title: sid ? sessionTitle(sid) : null, ...(quick.has(sid) ? { quick: true } : {}),
           at: seen?.at || Date.parse(a.updatedAt || '') / 1000 || Date.now() / 1000,
           agent: { id, title: v.title, account: v.account, cwd: v.cwd, deepLink: v.deepLink },
           permission: perm,
@@ -1133,6 +1179,7 @@ function recordRequest(sid, pr) {
   const item = inbox.add({
     id: `req:${pr.prompt_id}`, kind: pr.kind, source: 'hermes', sessionId: sid, title,
     text: truncate(pr.kind === 'approval' ? [v.description, v.command].filter(Boolean).join(' · ') : v.question, 400),
+    ...(quick.has(sid) ? { quick: true } : {}),
   });
   pushInbox();
   if (!item) return;
@@ -1168,8 +1215,9 @@ function observeCard(card) {
     id: `${failed ? 'error' : 'done'}:${card.id}:${row?.last_msg_id ?? Date.now()}`,
     kind: failed ? 'error' : 'done', source: 'hermes', sessionId: card.id, title: card.title,
     text: truncate(failed ? lv.error.text : card.activity.replace(/^💬\s*/, ''), 300),
+    ...(card.quick ? { quick: true } : {}),
   });
-  if (item) notify({ category: failed ? 'error' : 'done', source: 'hermes', title: card.title, body: failed ? t('nError') : t('nDone'), tag: `chat:${card.id}`, url: `#/board/${encodeURIComponent(card.id)}`, ttl: 86400 });
+  if (item) notify({ category: failed ? 'error' : 'done', source: 'hermes', title: card.title, body: failed ? t('nError') : t('nDone'), tag: `chat:${card.id}`, url: `#/${card.quick ? 'chat' : 'board'}/${encodeURIComponent(card.id)}`, ttl: 86400 });
 }
 
 // Paseo agents: permission requested/resolved, turn finished, failed or hit a usage limit.
@@ -1183,7 +1231,7 @@ function observeAgent(id) {
   agentPrev.set(id, { state: v.state, perms });
   const sid = chatOfAgent(id);
   const title = v.title || id.slice(0, 8);
-  const base = { source: 'paseo', agentId: id, agentTitle: title, sessionId: sid, title: sid ? sessionTitle(sid) : title };
+  const base = { source: 'paseo', agentId: id, agentTitle: title, sessionId: sid, title: sid ? sessionTitle(sid) : title, ...(quick.has(sid) ? { quick: true } : {}) };
   const url = sid ? `#/inbox/${encodeURIComponent(sid)}` : '#/inbox';
   let changed = false;
   if (perms.size && v.pendingPermissions.some((p) => p.id && !p.description && !p.command)) {
@@ -1581,9 +1629,29 @@ const server = http.createServer(async (req, res) => {
       const pinnedIds = [...new Set([...Object.keys(board.data.created), ...Object.keys(board.data.overrides)])];
       const drafts = Object.values(board.data.drafts).map(draftCard);
       let page;
-      try { page = sessionPage(url.searchParams, { store, systemSources: SYSTEM_SOURCES, pinnedIds, drafts, toCard, isEmptyShell }); }
+      // Chat-tab sessions are never board cards (ADR 0022): left out in SQL, before the LIMIT.
+      try { page = sessionPage(url.searchParams, { store, systemSources: SYSTEM_SOURCES, pinnedIds, excludeIds: quick.ids(), drafts, toCard, isEmptyShell }); }
       catch (err) { if (err.status === 400) return send(res, 400, { error: err.message }); throw err; }
       return send(res, 200, { ...page, gateway: gateway.connected });
+    }
+
+    // ---- Chat tab: the feed of one-message sessions (ADR 0022) ----
+    if (p === '/api/quick' && req.method === 'GET') {
+      const raw = Number(url.searchParams.get('limit'));
+      const limit = raw > 0 ? Math.min(Math.floor(raw), 200) : 50;
+      const before = url.searchParams.get('before');
+      if (before && !parseFeedCursor(before)) return send(res, 400, { error: 'invalid cursor' });
+      return send(res, 200, { ...quickFeed({ limit, before }), profile: profileView(), gateway: gateway.connected });
+    }
+    if (p === '/api/quick' && req.method === 'POST') {
+      const body = await readJson(req);
+      if (!String(body.text || '').trim() && !body.images?.length && !body.audio) return send(res, 400, { error: 'empty message' });
+      const id = await startQuick(body);
+      const card = cardById(id);
+      if (!card) return send(res, 502, { error: 'Hermes did not create the session' });
+      const item = quickItem(card);
+      broadcast('quick', item);
+      return send(res, 200, { item });
     }
 
     if (p === '/api/sessions' && req.method === 'POST') {
@@ -1668,11 +1736,12 @@ const server = http.createServer(async (req, res) => {
       }
       const row = store.getSession(id);
       if (!row) return send(res, 404, { error: 'not found' });
+      if (quick.has(id)) return send(res, 409, { error: 'a Chat-tab session has no board column' });
       if (column === 'auto') delete board.data.overrides[id];
       else board.data.overrides[id] = { column, msgId: row.last_msg_id ?? 0, userMsgId: row.last_user_id ?? 0, at: Date.now() };
       board.save();
       const card = toCard(row);
-      broadcast('session', card);
+      emitCard(card);
       return send(res, 200, { session: card });
     }
 
@@ -1704,7 +1773,7 @@ const server = http.createServer(async (req, res) => {
       linksDirty = true;
       console.log(`agent ${agentId} ${req.method === 'POST' ? 'attached to' : 'detached from'} ${id} by ${actor}`);
       const card = cardById(id);
-      if (card) { observeCard(card); broadcast('session', card); }
+      if (card) { observeCard(card); emitCard(card); }
       return send(res, 200, { session: card, agents: agentsFor(id) });
     }
     if ((m = p.match(/^\/api\/agents\/(hermes(?::|%3A)[^/]+)\/timeline$/i)) && req.method === 'GET') {
