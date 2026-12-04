@@ -767,4 +767,9 @@ export const EN: Record<string, string> = {
   'Letzte Antwort {when}': 'Last reply {when}',
   'Thread': 'Thread',
   '🎙 Sprachnachricht …': '🎙 Voice message …',
+  'Neue Version verfügbar': 'New version available',
+  'Das Backend liefert eine neuere Oberfläche. Ungesendeter Text bleibt beim Neuladen erhalten.': 'The backend serves a newer interface. Unsent text is kept when you reload.',
+  'Später': 'Later',
+  'Jetzt neu laden?': 'Reload now?',
+  'Anhänge, Sprachnachrichten und Aufnahmen, die noch nicht gesendet sind, gehen dabei verloren.': 'Attachments, voice messages and recordings that are not sent yet will be lost.',
 }

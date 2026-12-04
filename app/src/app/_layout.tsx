@@ -15,6 +15,7 @@ import { setupNotifications } from '@/lib/notify'
 import { startKeepAlivePolicy } from '@/lib/keepalive'
 import { THEME } from '@/lib/theme'
 import { applyTheme } from '@/lib/theme-mode'
+import { NewVersionHint } from '@/components/NewVersionHint'
 import { Toast } from '@/components/Toast'
 import { ErrorView } from '@/components/ErrorBoundary'
 
@@ -85,6 +86,7 @@ export default function RootLayout() {
                 <Stack.Screen name="demo" options={{ animation: 'none' }} />
               </Stack>
               <Toast />
+              <NewVersionHint />
             </View>
           </ThemeProvider>
         </PlatformShell>

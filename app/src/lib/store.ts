@@ -16,6 +16,9 @@ import { agentTimelinePath } from './agents'
 import { deadline, makeTrack } from './sync'
 import { emitLibraryEvent } from './library-events'
 import { mergeWindow, oldestId, prependPage } from './thread-window'
+import { DEFAULT_HEARTBEAT_MS, isQuiet, newerBuild, ResyncGate, type Hello } from '@shared/live-stream'
+import { handledBuild, markBuildHandled, reloadPage, runningBuild, servesThisUi } from './ui-build'
+import { unsentState } from './unsent'
 
 export type Auth = 'unknown' | 'unpaired' | 'connecting' | 'ok' | 'refused' | 'offline'
 /** board, inbox or a plugin tab (`plugin:<id>`, shared/plugins.ts). */
@@ -67,6 +70,8 @@ type State = {
    * that the loaded feed does not hold.
    */
   quick: QuickState
+  /** Plain web served by the backend: the backend serves another UI build (components/NewVersionHint). */
+  newBuild: string | null
 }
 type QuickState = { items: Record<string, QuickChat>; cards: Record<string, Session>; nextCursor: string | null; loaded: boolean; loadingMore: boolean; profile: QuickProfile | null }
 const NO_QUICK: QuickState = { items: {}, cards: {}, nextCursor: null, loaded: false, loadingMore: false, profile: null }
@@ -101,6 +106,7 @@ let state: State = {
   plugins: [],
   pluginRev: {},
   quick: NO_QUICK,
+  newBuild: null,
 }
 const listeners = new Set<() => void>()
 const set = (patch: Partial<State> | ((s: State) => Partial<State>)) => {
@@ -691,8 +697,13 @@ export function inboxItemLabel(item: InboxItem) {
 }
 
 // ---------- live events ----------
+// The stream itself (heartbeat watchdog, jittered reconnects) is shared/live-stream.ts inside the
+// transport; here: what each event changes, and one catch-up whenever events may have been missed.
 let stopStream: (() => void) | null = null
 let reloadTimer: ReturnType<typeof setTimeout> | undefined
+/** When the stream last delivered anything (hello, ping, an event) and the heartbeat it announced. */
+let lastEventAt = 0
+let heartbeatMs = DEFAULT_HEARTBEAT_MS
 
 function stopEvents() { stopStream?.(); stopStream = null; set({ live: false }) }
 
@@ -700,11 +711,22 @@ export function connectEvents() {
   stopEvents()
   const b = getBackend()
   if (!b) return
-  let opened = false
+  // A reopened stream catches up; a hello with a new boot id too, unless that stream's open already did.
+  const gate = new ResyncGate()
+  lastEventAt = Date.now()
   stopStream = b.events('/api/events', (name, data) => {
+    lastEventAt = Date.now()
     let d: any
     try { d = JSON.parse(data) } catch { return }
     switch (name) {
+      case 'hello': {
+        const h = d as Hello
+        heartbeatMs = h.heartbeatMs || DEFAULT_HEARTBEAT_MS
+        if (gate.hello(h.bootId)) resync()
+        checkBuild(h.build)
+        break
+      }
+      case 'ping': break
       case 'session':
         if ((d as Session).system && !state.system && !state.sessions[d.id]) return
         upsert(d)
@@ -763,10 +785,51 @@ export function connectEvents() {
     }
   }, (open) => {
     set({ live: open })
+    if (open) lastEventAt = Date.now()
     // After a reconnect: catch up on what the stream missed.
-    if (open && opened) { loadSessions(false, false, true); loadInbox(true); loadQuick(true); loadPlugins(); for (const p of state.plugins) bumpPlugin(p.id); if (state.openId) refreshThread(state.openId, true) }
-    if (open) opened = true
+    if (open && gate.open()) resync()
   })
+}
+
+// Board, inbox, Chat tab, plugins and the open thread from scratch, quietly (the header shows the
+// connection state). Coalesced: a trigger during a run queues exactly one more run.
+let resyncing: Promise<void> | null = null
+let resyncAgain = false
+export function resync(): Promise<void> {
+  // A missed `reload final` would leave a finished reply "streaming"; the thread refetch has the full text.
+  set({ streaming: null })
+  if (resyncing) { resyncAgain = true; return resyncing }
+  resyncing = (async () => {
+    do {
+      resyncAgain = false
+      const id = state.openId
+      for (const p of state.plugins) bumpPlugin(p.id)
+      await Promise.all([loadSessions(false, false, true), loadInbox(true), loadQuick(true), loadPlugins(), id ? refreshThread(id, true) : null])
+    } while (resyncAgain && state.auth === 'ok')
+  })().finally(() => { resyncing = null })
+  return resyncing
+}
+
+// ---------- a newer UI build ----------
+// Plain web served by the backend only (ui-build.web.ts): a hint with a reload button. While the tab is
+// hidden it reloads by itself, but only when nothing unsent would be lost (lib/unsent: keyed composer
+// text is kept across the reload, attachments, voice notes and recordings are not). Once per build.
+function checkBuild(build: string | null) {
+  const nb = newerBuild(build, runningBuild, handledBuild())
+  if (!nb || !servesThisUi(getBackend())) return
+  if (state.newBuild !== nb) set({ newBuild: nb })
+  if (AppState.currentState !== 'active') reloadForBuild(false)
+}
+/** force: the user pressed reload (the hint asks first if something unsent would be lost). */
+export function reloadForBuild(force = true) {
+  const nb = state.newBuild
+  if (!nb || (!force && unsentState() === 'lost')) return
+  markBuildHandled(nb)
+  reloadPage()
+}
+export function dismissNewBuild() {
+  if (state.newBuild) markBuildHandled(state.newBuild)
+  set({ newBuild: null })
 }
 
 /** In the foreground: an in-app toast; in the background: a local system notification. */
@@ -779,14 +842,15 @@ function onNewInboxItem(item: InboxItem) {
   toast(label, failed ? 'error' : item.kind === 'done' || item.kind === 'paseo-done' || item.kind === 'automation' ? 'success' : 'info', item.sessionId, title, item.kind === 'automation' ? item.id : undefined)
 }
 
-// Coming back to the foreground: reconnect the stream if it died while the app slept.
+// Coming back to the foreground: one catch-up, and a new stream if the old one died or went quiet
+// while the app slept (a suspended app misses pings without noticing). The new stream's first open does
+// not resync again (ResyncGate). Going to the background: a pending new UI build may reload now.
 AppState.addEventListener('change', (s) => {
-  if (s === 'active' && state.auth === 'offline' && !state.demo) { bootstrap(); return }
-  if (s !== 'active' || state.auth !== 'ok') return
-  if (!state.live) connectEvents()
-  loadSessions(false, false, true)
-  loadInbox(true)
-  if (state.tab === 'chat') loadQuick(true)
+  if (s !== 'active') { if (state.newBuild) reloadForBuild(false); return }
+  if (state.auth === 'offline' && !state.demo) { bootstrap(); return }
+  if (state.auth !== 'ok') return
+  if (!state.live || isQuiet(lastEventAt, heartbeatMs)) connectEvents()
+  resync()
 })
 
 export { ApiError }
