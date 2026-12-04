@@ -58,6 +58,8 @@ modules/expo-iroh/ios/build/
 
 # web build: iroh-fetch copied by scripts/web-vendor.mjs; desktop export
 public/vendor/
+# web build id (scripts/ui-build.mjs)
+public/version.json
 dist-web/
 # UI tests (npm run test:ui)
 test-results/
