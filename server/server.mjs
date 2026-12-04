@@ -28,6 +28,7 @@ import { fileRefKeys } from '../shared/file-refs.ts';
 import { Inbox } from './src/inbox.mjs';
 import { Push } from './src/push.mjs';
 import { parseNotify, readNotifyBody } from './src/notify.mjs';
+import { cachedModelOptions, modelChoice, pickerOptions } from './src/models.mjs';
 import { Automations } from './src/automations.mjs';
 import { parseUserMessage, previewOf } from './src/user-markers.mjs';
 import { Outbox, queuedRow } from './src/outbox.mjs';
@@ -566,6 +567,7 @@ function draftCard(d) {
     updatedAt: d.createdAt,
     messageCount: 0,
     test: !!d.test,
+    ...(d.model ? { model: d.model } : {}),
     pending: [],
     paseo: [],
     paseoNote: '',
@@ -987,11 +989,15 @@ setInterval(() => {
   }
 }, 5000);
 
-async function startSession({ title, text, images = [], audio = null, test = false }) {
+// model.options probes providers and can take seconds: one answer serves every picker for 45 s, and
+// concurrent requests share one gateway call (models.mjs).
+const modelOptionsCached = cachedModelOptions(async () => pickerOptions(await gateway.modelOptions()));
+
+async function startSession({ title, text, images = [], audio = null, test = false, model, provider }) {
   const stamp = new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   const base = clip(String(title || text || t('voiceTitle')).replace(/^TEST\b\s*[·:]?\s*/i, ''), 40);
   const finalTitle = test ? `TEST · ${base} · ${stamp}` : title || undefined;
-  const { id } = await gateway.createSession({ title: finalTitle });
+  const { id } = await gateway.createSession({ title: finalTitle, ...modelChoice({ model, provider }) });
   board.data.created[id] = Date.now();
   if (test) board.data.test[id] = true;
   board.save();
@@ -1007,9 +1013,9 @@ async function startSession({ title, text, images = [], audio = null, test = fal
 
 // A chat that is only created (New Task): it starts when the user sends it. Also what plugins get
 // (ctx.hermes.chat), so text built from outside content reaches an agent only after the user saw it.
-function createDraft({ title = '', text = '', test = false, images = [], audio = null }) {
+function createDraft({ title = '', text = '', test = false, images = [], audio = null, model, provider }) {
   const id = `draft:${crypto.randomUUID()}`;
-  const d = { id, title, text, test, createdAt: Date.now() / 1000, images: [], audio: null };
+  const d = { id, title, text, test, ...modelChoice({ model, provider }), createdAt: Date.now() / 1000, images: [], audio: null };
   for (const img of images) d.images.push({ type: img.type, name: img.name, url: board.saveMedia(id, img) });
   if (audio) d.audio = { type: audio.type, name: 'voice', url: board.saveMedia(id, { ...audio, name: 'voice' }) };
   board.data.drafts[id] = d;
@@ -1047,8 +1053,8 @@ function quickFeed({ limit, before }) {
 }
 
 // One message = one session: marked before its first turn, so no poll ever shows it as a board card.
-async function startQuick({ text = '', images = [], audio = null }) {
-  const { id } = await gateway.createSession({});
+async function startQuick({ text = '', images = [], audio = null, model, provider }) {
+  const { id } = await gateway.createSession(modelChoice({ model, provider }));
   quick.add(id, { text: String(text || '').slice(0, 4000) });
   try { await sendPrompt(id, { text, images, audio }); } catch (err) {
     // Stays in the feed with the message marked as failed ("send again" in the thread).
@@ -1061,7 +1067,7 @@ async function startDraft(draftId) {
   const d = board.data.drafts[draftId];
   if (!d) throw new Error('draft not found');
   const loadMedia = (m) => m && { type: m.type, name: m.name, data: fs.readFileSync(board.mediaPath(...m.url.split('/').slice(-2).map(decodeURIComponent))).toString('base64') };
-  const id = await startSession({ title: d.title, text: d.text, test: d.test, images: (d.images || []).map(loadMedia), audio: loadMedia(d.audio) });
+  const id = await startSession({ title: d.title, text: d.text, test: d.test, ...modelChoice(d), images: (d.images || []).map(loadMedia), audio: loadMedia(d.audio) });
   delete board.data.drafts[draftId];
   board.save();
   broadcast('removed', { id: draftId });
@@ -1663,9 +1669,15 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { item });
     }
 
+    // The "new chat" model picker: Hermes' model.options for this backend's profile (models.mjs).
+    if (p === '/api/models' && req.method === 'GET') {
+      if (!gateway.connected) return send(res, 503, { error: 'Hermes gateway not connected' });
+      try { return send(res, 200, await modelOptionsCached()); } catch (err) { return send(res, 502, { error: err.message }); }
+    }
+
     if (p === '/api/sessions' && req.method === 'POST') {
       const body = await readJson(req);
-      if (body.draft) return send(res, 200, { session: createDraft({ title: body.title || '', text: body.text || '', test: !!body.test, images: body.images || [], audio: body.audio || null }) });
+      if (body.draft) return send(res, 200, { session: createDraft({ title: body.title || '', text: body.text || '', test: !!body.test, images: body.images || [], audio: body.audio || null, ...modelChoice(body) }) });
       const id = await startSession(body);
       return send(res, 200, { session: cardById(id) });
     }

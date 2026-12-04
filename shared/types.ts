@@ -102,6 +102,8 @@ export type Session = {
   limit?: SessionLimit
   /** A Chat-tab session (ADR 0022): never a board card, shown in the Chat tab's feed. */
   quick?: boolean
+  /** Drafts only: the model the chat will start with (none = the gateway's default). */
+  model?: string
 }
 
 /**
@@ -174,7 +176,13 @@ export type RemoteState = {
 export type Device = { id: string; name: string; via: string; remote: boolean; irohId?: string | null; createdAt: number; lastSeen: number; expiresAt: number }
 
 export type Upload = { name?: string; type: string; data: string }
-export type OutgoingMessage = { text: string; title?: string; test?: boolean; draft?: boolean; images: Upload[]; audio: Upload | null }
+/** `model` + `provider` (both or neither) pin a NEW chat's model; omitted, the gateway's default applies. */
+export type OutgoingMessage = { text: string; title?: string; test?: boolean; draft?: boolean; model?: string; provider?: string; images: Upload[]; audio: Upload | null }
+
+/** GET /api/models: what the "new chat" picker offers (Hermes' `model.options` of this backend's profile, usable providers only). */
+export type ModelChoice = { model: string; provider: string }
+/** `limited`: rate-limited models of the provider -> ISO time they free up (null = unknown). */
+export type ModelOptions = { current: { model: string; provider: string | null } | null; providers: { slug: string; name: string; models: string[]; limited?: Record<string, string | null> }[] }
 
 /** A home tab: board, the Chat tab (ADR 0022), inbox, the Skills & MCPs library or a plugin's tab (`plugin:<id>`, shared/plugins.ts). */
 export type Tab = 'board' | 'chat' | 'inbox' | 'library' | `plugin:${string}`

@@ -23,6 +23,8 @@ import { OfflineBanner, SyncBar } from '@/components/SyncBar'
 import { SearchPanel } from '@/components/SearchPanel'
 import { Composer } from '@/components/Composer'
 import { MenuHost } from '@/components/MenuHost'
+import { ModelPicker, useModelOptions } from '@/components/ModelPicker'
+import { DEFAULT_MODEL, decodeChoice } from '@/lib/models'
 import { ThreadPane } from '@/components/thread/ThreadPane'
 import { PaseoPane } from '@/components/paseo/PaseoPane'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
@@ -99,6 +101,9 @@ function NewChatDialog() {
   const [draft, setDraft] = useState(false)
   // ?compose=<text> (web) hands its text over like "Share → Hermes UI" on the phone (lib/share.ts).
   const [initial] = useState(() => { const d = takeSharedDraft(); return d?.text ? { text: d.text } : undefined })
+  // The dialog unmounts when it closes: a choice made without sending is gone the next time (default again).
+  const [model, setModel] = useState(DEFAULT_MODEL)
+  const models = useModelOptions()
   return (
     // The web UI's dialog: popover surface, hairline ring, 16 px padding, title 16 px medium.
     <View {...anim('dialog')} className={cn(DIALOG, 'w-[576px] max-w-full')} style={shadow('lg')}>
@@ -112,14 +117,17 @@ function NewChatDialog() {
         draftKey="new-chat"
         placeholder={t('Worum geht es?')}
         onSend={async (msg) => {
-          const s = await createChat({ ...msg, title: title.trim() || undefined, draft }).catch((e) => { toast(e instanceof Error ? e.message : String(e), 'error'); return null })
+          const s = await createChat({ ...msg, title: title.trim() || undefined, draft, ...decodeChoice(model) }).catch((e) => { toast(e instanceof Error ? e.message : String(e), 'error'); return null })
           if (!s) return false
           showThread(s.id)
         }}
       />
-      <View className="flex-row items-center gap-2 px-4 pb-4 pt-1">
-        <Switch value={draft} onValueChange={setDraft} accessibilityLabel={t('Nur anlegen (New Task, noch nicht starten)')} />
-        <Text className="text-xs text-muted-foreground">{t('Nur anlegen (New Task, noch nicht starten)')}</Text>
+      <View className="flex-row flex-wrap items-center gap-4 px-4 pb-4 pt-1">
+        {models && <ModelPicker wide options={models} value={model} onChange={setModel} />}
+        <View className="flex-row items-center gap-2">
+          <Switch value={draft} onValueChange={setDraft} accessibilityLabel={t('Nur anlegen (New Task, noch nicht starten)')} />
+          <Text className="text-xs text-muted-foreground">{t('Nur anlegen (New Task, noch nicht starten)')}</Text>
+        </View>
       </View>
     </View>
   )
