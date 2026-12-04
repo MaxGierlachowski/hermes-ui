@@ -1,13 +1,14 @@
 // HERMES_UI_BASE_PATH=/hermes: agentbox's Caddy strips the prefix (handle_path /hermes/*), but everything
-// the browser loads or calls must stay below /hermes/. The server injects <base href="/hermes/"> and the
-// page config into index.html; the build uses relative URLs only, so the same web/dist works at /.
+// the browser loads or calls must stay below /hermes/. The web build (app/dist-web) carries a placeholder
+// base that the server replaces in index.html and the bundles, and index.html gets <base href="/hermes/">
+// and the page config, so the same build works at / and below any prefix.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startServer } from './helpers/server.mjs';
-import { renderIndex } from '../src/page.mjs';
+import { BASE_PLACEHOLDER, renderIndex, withBasePath } from '../src/page.mjs';
 import { normalizeBasePath } from '../src/config.mjs';
 
 const SECRET = 'test-proxy-secret-0123456789abcdef';
@@ -44,6 +45,17 @@ test('renderIndex injects <base> and the page config once, escaped', () => {
   assert.deepEqual(pageConfig(plain), { base: '', auth: 'token', pairingUrl: null });
 });
 
+test('renderIndex / withBasePath replace the build placeholder', () => {
+  const html = `<!doctype html><html><head><base href="${BASE_PLACEHOLDER}/" /></head><body><script src="${BASE_PLACEHOLDER}/_expo/static/js/web/entry-x.js"></script></body></html>`;
+  const out = renderIndex(html, { basePath: '/hermes' });
+  assert.equal(out.match(/<base /g).length, 1);
+  assert.match(out, /src="\/hermes\/_expo\/static\/js\/web\/entry-x.js"/);
+  assert.match(renderIndex(html, { basePath: '' }), /src="\/_expo\/static\/js\/web\/entry-x.js"/);
+  assert.doesNotMatch(out, /__hermes_ui_base__/);
+  assert.equal(withBasePath(`function b(t,n="${BASE_PLACEHOLDER}"){}`, ''), 'function b(t,n=""){}');
+  assert.equal(withBasePath(`{uri:"${BASE_PLACEHOLDER}/assets/a.png"}`, '/x/y'), '{uri:"/x/y/assets/a.png"}');
+});
+
 test('index.html: same document with the prefix stripped (Caddy handle_path) and kept', async () => {
   for (const p of ['/', '/hermes/', '/index.html', '/hermes/index.html', '/some/deep/route', '/hermes/some/deep/route']) {
     const res = await fetch(srv.base + p);
@@ -51,8 +63,10 @@ test('index.html: same document with the prefix stripped (Caddy handle_path) and
     const html = await res.text();
     assert.match(html, /<base href="\/hermes\/">/, p);
     assert.deepEqual(pageConfig(html), { base: '/hermes', auth: 'proxy', pairingUrl: '/devices?pair=1' }, p);
-    // Every URL in the build stays relative, so it resolves below /hermes/ through <base>.
+    // Every absolute URL of the build carries the prefix; relative ones resolve below it through <base>.
     assert.doesNotMatch(html, /(src|href)="\/(?!hermes\/)/, p);
+    assert.doesNotMatch(html, /__hermes_ui_base__/, p);
+    assert.match(html, /src="\/hermes\/_expo\/static\/js\/web\/entry-test.js"/, p);
   }
 });
 
@@ -62,12 +76,24 @@ test('/hermes without a slash redirects to /hermes/', async () => {
   assert.equal(res.headers.get('location'), '/hermes/?compose=hi');
 });
 
-test('assets, service worker and manifest with and without the prefix', async () => {
-  for (const f of ['assets/index-test.js', 'sw.js', 'manifest.webmanifest']) {
+test('bundle, assets, service worker and manifest with and without the prefix', async () => {
+  for (const f of ['_expo/static/js/web/entry-test.js', 'assets/logo.abc.png', 'sw.js', 'manifest.webmanifest']) {
     for (const p of [`/${f}`, `/hermes/${f}`]) assert.equal((await fetch(srv.base + p)).status, 200, p);
   }
-  const res = await fetch(`${srv.base}/hermes/assets/index-test.js`);
+  const res = await fetch(`${srv.base}/hermes/_expo/static/js/web/entry-test.js`);
   assert.match(res.headers.get('cache-control'), /immutable/);
+  assert.match(res.headers.get('content-type'), /javascript/);
+  // The router's base URL and asset paths in the bundle are the prefix.
+  assert.equal(await res.text(), 'var baseUrl="/hermes";var logo={uri:"/hermes/assets/logo.abc.png"};\n');
+  assert.match((await fetch(`${srv.base}/hermes/sw.js`)).headers.get('cache-control'), /no-cache/);
+});
+
+test('a missing file of the build is a 404, not index.html', async () => {
+  for (const p of ['/hermes/_expo/static/js/web/entry-old.js', '/hermes/assets/gone.png', '/hermes/vendor/x.mjs', '/hermes/old.css']) {
+    const res = await fetch(srv.base + p);
+    assert.equal(res.status, 404, p);
+    assert.doesNotMatch(res.headers.get('content-type'), /text\/html/, p);
+  }
 });
 
 test('API and event stream answer below the prefix', async () => {
@@ -91,18 +117,25 @@ test('standalone (no base path): served at / with <base href="/">', async () => 
   try {
     const html = await (await fetch(`${plain.base}/`)).text();
     assert.match(html, /<base href="\/">/);
+    assert.match(html, /src="\/_expo\/static\/js\/web\/entry-test.js"/);
     assert.deepEqual(pageConfig(html), { base: '', auth: 'token', pairingUrl: null });
+    assert.equal(await (await fetch(`${plain.base}/_expo/static/js/web/entry-test.js`)).text(), 'var baseUrl="";var logo={uri:"/assets/logo.abc.png"};\n');
     // Without a base path, /hermes/… is just an unknown client route (index.html), not the API.
     const res = await fetch(`${plain.base}/hermes/api/sessions`, { headers: { Authorization: 'Bearer test-board-token-0123456789' } });
     assert.match(res.headers.get('content-type'), /text\/html/);
   } finally { await plain.stop(); }
 });
 
-test('the real build uses only relative URLs (if built)', { skip: !fs.existsSync(path.resolve(fileURLToPath(import.meta.url), '../../../web/dist/index.html')) }, () => {
-  const dist = path.resolve(fileURLToPath(import.meta.url), '../../../web/dist');
-  const html = fs.readFileSync(path.join(dist, 'index.html'), 'utf8');
-  assert.doesNotMatch(html, /(src|href)="\//);
-  const manifest = JSON.parse(fs.readFileSync(path.join(dist, 'manifest.webmanifest'), 'utf8'));
+const realDist = path.resolve(fileURLToPath(import.meta.url), '../../../app/dist-web');
+test('the real build: placeholder base, relative PWA files (if built)', { skip: !fs.existsSync(path.join(realDist, 'index.html')) }, () => {
+  const html = fs.readFileSync(path.join(realDist, 'index.html'), 'utf8');
+  // Absolute URLs only below the placeholder (replaced when served); the rest relative to <base>.
+  assert.doesNotMatch(html, new RegExp(`(src|href)="/(?!${BASE_PLACEHOLDER.slice(1)}/)`));
+  assert.match(html, new RegExp(`<base href="${BASE_PLACEHOLDER}/"`));
+  assert.match(html, /<link rel="manifest" href="manifest.webmanifest"/);
+  const manifest = JSON.parse(fs.readFileSync(path.join(realDist, 'manifest.webmanifest'), 'utf8'));
   assert.equal(manifest.start_url, './');
   assert.equal(manifest.scope, './');
+  assert.equal(manifest.display, 'standalone');
+  assert.ok(fs.existsSync(path.join(realDist, 'sw.js')));
 });

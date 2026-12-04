@@ -761,4 +761,14 @@ export const EN: Record<string, string> = {
   'Letzte Antwort {when}': 'Last reply {when}',
   'Thread': 'Thread',
   '🎙 Sprachnachricht …': '🎙 Voice message …',
+  // The web build as an installable app (app/src/lib/pwa.web.ts)
+  'Push (Web Push)': 'Push (Web Push)',
+  'Auf dem iPhone und iPad kommt Push nur in der installierten App an: Teilen → Zum Home-Bildschirm, dann dort aktivieren.': 'On iPhone and iPad push only reaches the installed app: Share → Add to Home Screen, then turn it on there.',
+  'Dieser Browser kann keinen Web Push (oder die Seite läuft ohne HTTPS).': 'This browser cannot receive Web Push (or the page is not served over HTTPS).',
+  'App installieren': 'Install app',
+  'Läuft als installierte App.': 'Running as an installed app.',
+  'Eigenes Fenster, Symbol auf dem Home-Bildschirm oder im Dock, Push bei geschlossenem Browser.': 'Own window, an icon on the home screen or in the dock, push with the browser closed.',
+  'In Safari: Teilen → Zum Home-Bildschirm (iPhone, iPad) oder Ablage → Zum Dock hinzufügen (Mac).': 'In Safari: Share → Add to Home Screen (iPhone, iPad) or File → Add to Dock (Mac).',
+  'Token falsch': 'Wrong token',
+  'Oder dieses Gerät mit einem anderen Hermes-UI-Backend über iroh koppeln: den Kopplungslink (#iroh=…) hier einfügen.': 'Or pair this device with another Hermes UI backend over iroh: paste the pairing link (#iroh=…) here.',
 }

@@ -6,7 +6,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import type { Column, InboxItem, OpenItem, OutgoingMessage, PaseoAgent, PaseoItem, QuickChat, QuickProfile, Session, Tab as TabId, ThreadMessage } from '@shared/types'
 import type { PluginInfo, PluginList } from '@shared/plugins'
 import { parsePairingLink } from '@shared/pairing'
-import { activeTarget, api, ApiError, clearMedia, connect, deviceName, forgetGateway, getBackend, isNetworkError, pruneMedia, rememberGateway, setDemoBackend, Unauthorized, type Target } from './connection'
+import { activeTarget, api, ApiError, clearMedia, connect, currentTarget, deviceName, forgetGateway, getBackend, isNetworkError, pruneMedia, rememberGateway, setDemoBackend, Unauthorized, type Target } from './connection'
 import { DemoBackend } from './demo'
 import { clearCache, initCache, readCache, trimMessages, writeCache } from './cache'
 import { appInBackground, notifyInboxItem } from './notify'
@@ -120,7 +120,8 @@ export function toastAction(text: string, kind: 'info' | 'error' | 'success', ac
 export const dismissToast = (id?: number) => set((s) => ({ toasts: id == null ? [] : s.toasts.filter((x) => x.id !== id) }))
 
 const handle = (err: unknown, quiet = false) => {
-  if (err instanceof Unauthorized) { set({ auth: 'refused' }); return }
+  // Served by the backend: not signed in (any more) → the sign-in on the pairing screen.
+  if (err instanceof Unauthorized) { set({ auth: currentTarget()?.kind === 'origin' ? 'unpaired' : 'refused' }); return }
   // A background refresh that cannot reach the backend keeps what is on screen; the header says offline.
   if (quiet && isNetworkError(err)) return
   toast(err instanceof Error ? err.message : String(err), 'error')
@@ -184,6 +185,8 @@ export async function bootstrap() {
     await track((async () => { await connect(gw); await start() })())
   } catch (err) {
     const refused = err instanceof Unauthorized
+    // Served by the backend and not signed in (yet): the sign-in on the pairing screen (pair.tsx).
+    if (refused && gw.kind === 'origin') { set({ auth: 'unpaired', error: null }); return }
     set({ auth: refused ? 'refused' : 'offline', error: err instanceof Error ? err.message : String(err) })
     // Offline with the cached board on screen: keep trying quietly.
     if (!refused) retryTimer = setTimeout(() => { if (state.auth === 'offline') bootstrap() }, 15_000)
@@ -228,6 +231,23 @@ export async function connectLocal(baseUrl: string, token: string) {
   }
 }
 
+/**
+ * Web, served by the backend (token mode): signs this browser in with the board token. The backend
+ * answers with the HttpOnly device cookie; from then on every request of this page carries it.
+ */
+export async function signInHere(token: string) {
+  if (state.demo) await exitDemo()
+  set({ auth: 'connecting', error: null })
+  try {
+    await connect({ kind: 'origin' })
+    await api('/api/login', { method: 'POST', json: { token, name: deviceName() } })
+    await start()
+  } catch (err) {
+    set({ auth: 'unpaired', error: null })
+    throw err instanceof Unauthorized ? new Error(t('Token falsch')) : err
+  }
+}
+
 /** Demo mode: the app with sample data and no backend, e.g. for a first look or an app review. */
 export async function startDemo(opts: { longThread?: number; board?: number; limits?: boolean; plugins?: boolean; enable?: string[]; quick?: boolean } = {}) {
   clearTimeout(retryTimer)
@@ -250,6 +270,8 @@ export async function exitDemo() {
 
 export async function unpair() {
   if (state.demo) return exitDemo()
+  // Served by the backend: sign out (the device cookie is revoked and cleared).
+  if ((await activeTarget())?.kind === 'origin') await api('/api/logout', { method: 'POST' }).catch(() => {})
   stopEvents()
   await forgetGateway()
   emitLibraryEvent({ rev: -1, reason: 'reset' })

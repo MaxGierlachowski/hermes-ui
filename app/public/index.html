@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="%LANG_ISO_CODE%">
+  <head>
+    <!-- The web build (npm run web:export) is made with a placeholder base path: the backend replaces it with
+         HERMES_UI_BASE_PATH when it serves the build (server/src/page.mjs), static copies get it from
+         app/scripts/web-base.mjs. Everything below is relative to this base. -->
+    <base href="/__hermes_ui_base__/" />
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <title>%WEB_TITLE%</title>
+    <meta name="description" content="Board and chat for Hermes Agent sessions" />
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <!-- Status bar and home-indicator areas take the page background (--background of global.css, light/dark). -->
+    <meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#09090b" media="(prefers-color-scheme: dark)" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Hermes UI" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="application-name" content="Hermes UI" />
+    <!-- The react-native-web style reset: https://necolas.github.io/react-native-web/docs/setup/#root-element -->
+    <style id="expo-reset">
+      html, body { height: 100%; }
+      body { overflow: hidden; }
+      #root { display: flex; height: 100%; flex: 1; }
+    </style>
+  </head>
+  <body>
+    <noscript>Hermes UI needs JavaScript.</noscript>
+    <div id="root"></div>
+  </body>
+</html>

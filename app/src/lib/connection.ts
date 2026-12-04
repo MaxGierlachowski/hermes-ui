@@ -4,6 +4,7 @@
 //   - iOS / Android: iroh through the native expo-iroh module (Rust, direct UDP paths, relay fallback),
 //   - web remote:   iroh through iroh-fetch (WASM in the browser, same pairing links as the web UI),
 //   - desktop/local: plain HTTP to a backend on 127.0.0.1 (the Tauri app's sidecar or a running one),
+//   - web, served by the backend: plain fetch on the page's own origin (cookie auth, transport.web.ts),
 //   - demo mode:     a stand-in that answers from sample data (demo.ts).
 //
 // Everything above this file (store, screens) only sees paths like /api/sessions. Behind a reverse proxy
@@ -13,11 +14,11 @@ import { cleanBasePath } from '@shared/pairing'
 import { withBase } from './base-path'
 import {
   activeTarget, closeTransport, deviceName, forgetTarget, isTransportError, libraryInfo, openTransport,
-  rememberTarget, savedTarget, startBuiltInBackend, type Target,
+  pageConfig, rememberTarget, savedTarget, startBuiltInBackend, type Target,
 } from './transport'
 
 export type { Target }
-export { deviceName, libraryInfo, startBuiltInBackend }
+export { deviceName, libraryInfo, pageConfig, startBuiltInBackend }
 
 export class Unauthorized extends Error {}
 /** No backend connection yet (still connecting, or offline with cached content on screen). */
@@ -56,9 +57,14 @@ export function setDemoBackend(b: (Backend & { close(): void }) | null) {
 export { savedTarget, activeTarget }
 
 /** Opens the transport for a target (iroh endpoint or local HTTP backend) and makes it the backend. */
+let current: Target | null = null
+/** The target of the open connection (its kind: how a refusal is answered, see store.ts). */
+export const currentTarget = () => current
+
 export async function connect(target: Target, timeoutMs = 20_000) {
   const opened = await openTransport(target, timeoutMs)
-  backend = target.kind === 'http' ? opened : withBase(opened, cleanBasePath(target.base))
+  current = target
+  backend = target.kind === 'http' || target.kind === 'origin' ? opened : withBase(opened, cleanBasePath(target.base))
   return backend
 }
 
@@ -68,6 +74,7 @@ export const rememberGateway = rememberTarget
 export async function forgetGateway() {
   await forgetTarget()
   backend = null
+  current = null
   await closeTransport().catch(() => {})
 }
 

@@ -1,4 +1,8 @@
-// Web + desktop transport. Two ways to reach the backend:
+// Web + desktop transport. Three ways to reach the backend:
+//
+//   - kind 'origin': the backend served this page (its page config is in index.html, page-config.ts).
+//     Plain fetch on the page's own origin below its base path; auth is the HttpOnly device cookie from
+//     POST /api/login (board token) or, in proxy mode, the proxy's sign-in. Nothing is stored.
 //
 //   - kind 'http': plain HTTP to a backend on this machine (127.0.0.1). The desktop app's default:
 //     the Tauri shell starts the backend as a sidecar (or knows a running one) and hands over URL +
@@ -11,9 +15,16 @@
 import { SseParser } from '@shared/sse'
 import type { Backend, ConnectionPath } from './connection'
 import { invoke, isDesktop, localBackend } from './desktop.web'
+import { parsePageConfig, type PageConfig } from './page-config'
 
 /** base: path prefix of the backend behind a reverse proxy (e.g. /hermes on an agentbox), see connection.ts. */
-export type Target = { kind?: 'iroh'; endpointId: string; relayUrl?: string; base?: string } | { kind: 'http'; baseUrl: string; token: string }
+export type Target = { kind?: 'iroh'; endpointId: string; relayUrl?: string; base?: string } | { kind: 'http'; baseUrl: string; token: string } | { kind: 'origin' }
+
+/** Set when a backend served this page (server/src/page.mjs); null for static copies and in the desktop app. */
+export const pageConfig: PageConfig | null = typeof document === 'undefined' || isDesktop ? null
+  : parsePageConfig(document.querySelector('meta[name="hermes-ui-config"]')?.getAttribute('content'))
+/** The backend's URL as this page sees it: origin + base path (the <base href> it injected). */
+const originBase = () => new URL('.', document.baseURI).href.replace(/\/$/, '')
 
 const KEY = 'hermes-ui.target'
 
@@ -46,6 +57,8 @@ export async function savedTarget(): Promise<Target | null> {
 export async function activeTarget(): Promise<Target | null> {
   const [saved, local] = await Promise.all([savedTarget(), localBackend()])
   if (local && (!saved || (saved.kind === 'http' && saved.baseUrl === local.baseUrl))) return { kind: 'http', baseUrl: local.baseUrl, token: local.token }
+  // Served by a backend: that backend, unless this browser was paired with another one over iroh.
+  if (pageConfig) return saved && (saved.kind === undefined || saved.kind === 'iroh') ? saved : { kind: 'origin' }
   return saved
 }
 
@@ -136,12 +149,14 @@ class HttpBackend implements Backend {
 
   mediaUrl(path: string) {
     if (this.media) return this.media(path)
+    // Same origin: the device cookie goes along with <img>/<audio> loads.
+    if (!this.token) return this.base + path
     // <img>/<audio> cannot send a header; the backend also takes the token as a query parameter.
     return `${this.base}${path}${path.includes('?') ? '&' : '?'}token=${encodeURIComponent(this.token || '')}`
   }
 
   connectionInfo(): ConnectionPath {
-    return { kind: 'direct', paths: [{ kind: this.token ? 'http' : 'relay', addr: this.gateway.endpointId, selected: true, rttMs: this.rtt }] }
+    return { kind: 'direct', paths: [{ kind: this.token || !this.media ? 'http' : 'relay', addr: this.gateway.endpointId, selected: true, rttMs: this.rtt }] }
   }
   relayProblem() { return null }
 }
@@ -165,6 +180,10 @@ const IROH_ORIGIN = 'https://hermes-ui.iroh'
 let iroh: Awaited<ReturnType<IrohFetchModule['createIrohFetch']>> | null = null
 
 export async function openTransport(target: Target, timeoutMs: number): Promise<Backend> {
+  if (target.kind === 'origin') {
+    const base = originBase()
+    return new HttpBackend(base, null, (u, i) => fetch(u, { ...i, credentials: 'same-origin' }), new URL(base).host, { endpointId: base })
+  }
   if (target.kind === 'http') {
     const base = target.baseUrl.replace(/\/$/, '')
     return new HttpBackend(base, target.token, (u, i) => fetch(u, i), 'HTTP · 127.0.0.1', { endpointId: base })

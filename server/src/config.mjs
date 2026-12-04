@@ -8,10 +8,10 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 // The backend package (server/). In a checkout of the repository, ROOT is the repository root: `.env`,
-// `data/` and the built UI (`web/dist`) live there, next to server/, web/ and app/.
+// `data/` and the built UI (`app/dist-web`, the app's web export) live there, next to server/ and app/.
 export const PKG = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repo = path.dirname(PKG);
-export const ROOT = fs.existsSync(path.join(repo, 'web', 'package.json')) && fs.existsSync(path.join(repo, 'server', 'package.json')) ? repo : PKG;
+export const ROOT = fs.existsSync(path.join(repo, 'app', 'package.json')) && fs.existsSync(path.join(repo, 'server', 'package.json')) ? repo : PKG;
 const expand = (p) => (p ? p.replace(/^~(?=$|\/)/, os.homedir()) : p);
 
 function readEnvFile(file) {
@@ -144,7 +144,7 @@ export function loadConfig(argv = []) {
     },
     // UI: serve the built UI from this backend ("on") or run headless ("off").
     ui: get('HERMES_UI_SERVE_UI', 'ui', 'on') !== 'off',
-    uiDir: expand(get('HERMES_UI_DIR', 'ui-dir', path.join(ROOT, 'web', 'dist'))),
+    uiDir: expand(get('HERMES_UI_DIR', 'ui-dir', path.join(ROOT, 'app', 'dist-web'))),
     // Public URL of the static UI (e.g. GitHub Pages) used in iroh pairing links. Empty = local UI only.
     uiUrl: (get('HERMES_UI_URL', 'ui-url', '') || '').replace(/\/$/, ''),
     // Extra origins (comma separated) whose pages may call the API with the token, e.g. a dev server

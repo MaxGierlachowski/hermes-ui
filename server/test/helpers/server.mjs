@@ -15,11 +15,17 @@ export const freePort = () => new Promise((resolve, reject) => {
   srv.listen(0, '127.0.0.1', () => { const { port } = srv.address(); srv.close(() => resolve(port)); });
 });
 
-/** A minimal stand-in for web/dist: index.html with relative URLs, one asset, sw.js and a manifest. */
+/**
+ * A minimal stand-in for app/dist-web (the Expo web export): built with the placeholder base like the
+ * real one (index.html, a bundle that knows its base URL, a hashed asset), plus sw.js and the manifest.
+ */
 export function fakeUi(dir) {
+  const B = '/__hermes_ui_base__';
+  fs.mkdirSync(path.join(dir, '_expo', 'static', 'js', 'web'), { recursive: true });
   fs.mkdirSync(path.join(dir, 'assets'), { recursive: true });
-  fs.writeFileSync(path.join(dir, 'index.html'), '<!doctype html>\n<html lang="en">\n  <head>\n    <link rel="manifest" href="./manifest.webmanifest" />\n    <script type="module" src="./assets/index-test.js"></script>\n  </head>\n  <body><div id="root"></div></body>\n</html>\n');
-  fs.writeFileSync(path.join(dir, 'assets', 'index-test.js'), 'console.log("ui")\n');
+  fs.writeFileSync(path.join(dir, 'index.html'), `<!doctype html>\n<html lang="en">\n  <head>\n    <base href="${B}/" />\n    <link rel="manifest" href="manifest.webmanifest" />\n  </head>\n  <body><div id="root"></div>\n  <script src="${B}/_expo/static/js/web/entry-test.js" defer></script>\n</body>\n</html>\n`);
+  fs.writeFileSync(path.join(dir, '_expo', 'static', 'js', 'web', 'entry-test.js'), `var baseUrl="${B}";var logo={uri:"${B}/assets/logo.abc.png"};\n`);
+  fs.writeFileSync(path.join(dir, 'assets', 'logo.abc.png'), 'png');
   fs.writeFileSync(path.join(dir, 'sw.js'), '// sw\n');
   fs.writeFileSync(path.join(dir, 'manifest.webmanifest'), '{"start_url":"./","scope":"./"}\n');
   return dir;

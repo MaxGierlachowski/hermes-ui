@@ -40,6 +40,7 @@ import { isDesktop, isMac, onShellAction } from '@/lib/desktop'
 import { cn } from '@/lib/utils'
 import { t } from '@/lib/i18n'
 import { shadow } from '@/lib/shadow'
+import { takeSharedDraft } from '@/lib/share'
 
 // The macOS window has no title bar (Tauri titleBarStyle "Overlay"): the header is the drag region
 // and leaves room for the traffic lights.
@@ -96,6 +97,8 @@ function Header() {
 function NewChatDialog() {
   const [title, setTitle] = useState('')
   const [draft, setDraft] = useState(false)
+  // ?compose=<text> (web) hands its text over like "Share → Hermes UI" on the phone (lib/share.ts).
+  const [initial] = useState(() => { const d = takeSharedDraft(); return d?.text ? { text: d.text } : undefined })
   return (
     // The web UI's dialog: popover surface, hairline ring, 16 px padding, title 16 px medium.
     <View {...anim('dialog')} className={cn(DIALOG, 'w-[576px] max-w-full')} style={shadow('lg')}>
@@ -105,6 +108,7 @@ function NewChatDialog() {
       </View>
       <Composer
         autoFocus
+        initial={initial}
         draftKey="new-chat"
         placeholder={t('Worum geht es?')}
         onSend={async (msg) => {

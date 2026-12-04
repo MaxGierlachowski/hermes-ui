@@ -10,7 +10,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { PlatformShell } from '@/components/PlatformShell'
-import { bootstrap, openThread, setTab, startDemo, useStore } from '@/lib/store'
+import { bootstrap, openThread, pair, setTab, startDemo, toast, useStore } from '@/lib/store'
+import { openTarget, showNewChat } from '@/lib/nav'
+import { setSharedDraft } from '@/lib/share'
+import { onNavigateRequest, registerServiceWorker, takeStartLink } from '@/lib/pwa'
 import { setupNotifications } from '@/lib/notify'
 import { startKeepAlivePolicy } from '@/lib/keepalive'
 import { THEME } from '@/lib/theme'
@@ -46,6 +49,11 @@ const navTheme = (dark: boolean) => {
   return { ...base, colors: { ...base.colors, background: c.background, card: c.background, text: c.foreground, border: c.border, primary: c.primary } }
 }
 
+// Web: what the URL asked for (pwa.web.ts). A pairing link pairs at once; a route (a push notification)
+// and ?compose= wait until the app is connected.
+const startLink = takeStartLink()
+const pairFromLink = (link: string) => pair(link).then(() => router.replace('/')).catch((e) => toast(e instanceof Error ? e.message : String(e), 'error'))
+
 export default function RootLayout() {
   const { colorScheme } = useColorScheme()
   const dark = colorScheme === 'dark'
@@ -53,11 +61,19 @@ export default function RootLayout() {
   useEffect(() => {
     AsyncStorage.getItem('hk_theme').then((v) => applyTheme(v === 'light' || v === 'dark' ? v : 'system'))
     if (DEMO_TOUR) demoTour()
+    else if (startLink.pairLink) pairFromLink(startLink.pairLink)
     else bootstrap()
     setupNotifications(false).catch(() => {})
     startKeepAlivePolicy()
+    registerServiceWorker()
+    return onNavigateRequest(openTarget, pairFromLink)
   }, [])
   useEffect(() => { if (auth !== 'unknown') SplashScreen.hideAsync() }, [auth])
+  useEffect(() => {
+    if (auth !== 'ok') return
+    if (startLink.route) { openTarget(startLink.route); startLink.route = null }
+    if (startLink.compose) { setSharedDraft({ text: startLink.compose, imageUri: null }); startLink.compose = null; showNewChat() }
+  }, [auth])
   // Window background behind the edge-to-edge system bars = the page background of the theme.
   useEffect(() => { SystemUI.setBackgroundColorAsync(THEME[dark ? 'dark' : 'light'].background).catch(() => {}) }, [dark])
 
