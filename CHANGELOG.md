@@ -52,6 +52,14 @@ store builds of the phone app `app-vX.Y.Z` (version and build number in `app/ver
   gateway's model. `POST /api/quick` takes the same pair. See [features.md](docs/features.md).
 - **Backend changed.**
 
+### Long chats load page by page (port of #30)
+- A thread opens with its latest 60 messages; scrolling to the top loads the next older page in place
+  (the visible message stays put). A search hit further back opens the thread at that message, marked.
+- `GET /api/sessions/:id` returns the latest 60 plus `hasMore` (`?around=<message id>` for a search hit);
+  `GET /api/sessions/:id/messages?before=<id>[&limit=1..200]` returns older pages. The demo pages the same
+  way (`/demo?long=450`).
+- **Backend changed.**
+
 ### Chat tab: quick questions without a card
 - **New tab "Chat"** next to Board (⌘J, phone: bottom bar). Every message starts its own Hermes session;
   under it a thread line like in Slack (replies, last reply, who wrote). A click opens the thread on the
