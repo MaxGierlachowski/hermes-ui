@@ -1,5 +1,7 @@
 # UI audit: universal app vs. the shadcn web UI
 
+> Historical: the shadcn web UI (`web/`) this audit compares against was removed in 0.4.0 ([ADR 0023](decisions/0023-web-app-is-the-expo-export.md)).
+
 Goal: the universal app (`app/`, phone, web and desktop from one codebase) looks at least as good as the
 shadcn web UI (`web/`), the reference for tokens, density and hierarchy. Desktop is compact like shadcn,
 phones keep touch sizes.

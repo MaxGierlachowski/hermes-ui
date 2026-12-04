@@ -1,9 +1,64 @@
 # Changelog
 
-All notable changes. The backend + web UI and the app share one repository; app releases are tagged
-`app-vX.Y.Z` (version and build number in `app/version.json`; up to 0.3.0: `mobile-app-vX.Y.Z`).
+All notable changes. The backend and the app (phone, web, desktop) share one repository. Releases are
+tagged `vX.Y.Z` (backend tarball, web app zip, desktop DMG; [docs/releasing.md](docs/releasing.md#release-vxyz));
+store builds of the phone app `app-vX.Y.Z` (version and build number in `app/version.json`; up to 0.3.0:
+`mobile-app-vX.Y.Z`). Desktop pre-releases before 0.4.0 were tagged `desktop-spike-N`.
 
-## Unreleased – universal spike
+## 0.4.0 – 2026-12-04
+
+### One codebase: the app's web export is the web app; `web/` removed
+- **The Expo app is the only UI** on iOS, Android, the web and the desktop. The Vite / shadcn web UI
+  (`web/`) is removed, with its e2e suite and screenshots, `scripts/measure-ui.mjs`,
+  `scripts/ui-compare.mjs`, the `web` workspace, the macOS `ui-tests` CI job and `npm run lint`. Why:
+  [ADR 0012](docs/decisions/0012-universal-app.md) (now accepted) and
+  [ADR 0023](docs/decisions/0023-web-app-is-the-expo-export.md).
+- **The backend serves the web app** (`app/dist-web`, the default `HERMES_UI_DIR`; `npm run build` builds
+  it) at `/` and below `HERMES_UI_BASE_PATH`. One build for every path: it carries a placeholder base
+  (`/__hermes_ui_base__`) that the backend replaces in `index.html` and the JS bundles while serving;
+  `app/scripts/web-base.mjs` does it for static copies. A missing build file is a 404, never `index.html`.
+- **Sign-in on the backend's own page:** the app talks to the backend on its own origin with the device
+  cookie; token mode asks for `HERMES_UI_TOKEN` on the pairing screen, proxy mode shows "sign in at the
+  proxy". "Forget connection" signs out.
+- **PWA:** `app/public/` (index.html template, manifest, icons, `sw.js`). The worker caches the app
+  shell (offline start), shows **Web Push** notifications and opens their chat or inbox entry on a click.
+  Settings → Notifications → *Push (Web Push)* (iOS: install to the home screen first); Settings →
+  General → *Install app*.
+- **Old installs update in place:** the new `sw.js` sits at the old worker's path and takes over at once,
+  the manifest keeps its identity (no `id`), the old web UI's pairing (`hk_remote`) is taken over, the
+  device cookie and iroh identity stay. Nobody has to reinstall or pair again.
+- **Start links on the web:** `#iroh=…` pairs, `#/board/<id>`, `#/inbox/…`, `#/chat/<id>` open their
+  target, `?compose=<text>` opens a new chat prefilled; `/thread/<id>` opened by its URL loads the chat.
+- **GitHub Pages:** the landing page (moved to `site/`) at the root, the web app at `/app/`
+  (`scripts/build-pages.mjs`); the app's worker stays at the root so installs from before keep their
+  registration and push subscription ([site/LANDING.md](site/LANDING.md)).
+- **Releases `vX.Y.Z`:** the release workflow attaches the backend tarball (with `app/dist-web`) and a zip
+  of the static web app; the desktop DMG is built on a Mac and attached by hand.
+- **Development continues on `main`.**
+- **Backend changed.** Update the backend and run `npm --prefix app ci && npm run build` once.
+
+### Live updates that resync themselves (port of #19)
+- The event stream starts with `hello` (backend process id, UI build, heartbeat) and sends `ping` every
+  15 s. A stream that delivers nothing for three heartbeats is replaced, a broken one reopened with
+  backoff (1 s → 15 s, ±20 % jitter); after a reconnect or a backend restart the app refetches its state
+  exactly once.
+- A browser tab on the backend's own page shows "New version available" when the backend serves a newer
+  build; unsent composer text survives the reload.
+- **Backend changed.**
+
+### Model picker per chat (port of #20)
+- New chat: pick a provider and model for that one chat (`GET /api/models`, the models Hermes offers for
+  this profile; limited ones marked). Hidden when the gateway cannot list them; "Default" keeps the
+  gateway's model. `POST /api/quick` takes the same pair. See [features.md](docs/features.md).
+- **Backend changed.**
+
+### Long chats load page by page (port of #30)
+- A thread opens with its latest 60 messages; scrolling to the top loads the next older page in place
+  (the visible message stays put). A search hit further back opens the thread at that message, marked.
+- `GET /api/sessions/:id` returns the latest 60 plus `hasMore` (`?around=<message id>` for a search hit);
+  `GET /api/sessions/:id/messages?before=<id>[&limit=1..200]` returns older pages. The demo pages the same
+  way (`/demo?long=450`).
+- **Backend changed.**
 
 ### Chat tab: quick questions without a card
 - **New tab "Chat"** next to Board (⌘J, phone: bottom bar). Every message starts its own Hermes session;

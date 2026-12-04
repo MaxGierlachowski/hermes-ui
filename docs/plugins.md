@@ -37,7 +37,7 @@ Plugins can be switched off for the whole backend with `HERMES_UI_PLUGINS=off`
 ([configuration.md](configuration.md)). The example plugin is a developer fixture: it is listed only with
 `HERMES_UI_PLUGINS_DEV=on` (and in the demo).
 
-The web UI (`web/`) shows plugin tabs as a hint to open them in the app.
+Plugin tabs render the same on every platform: the phone apps, the web app and the desktop app.
 
 ## Installing a plugin
 

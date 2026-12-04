@@ -22,7 +22,7 @@ Todoist). What was taken from them:
 - **Approvals stand out without shouting:** a block with an amber left border, the command or question,
   a primary "Allow" and a quiet "Deny". After an answer it collapses to one line.
 - **Desktop:** the thread is a resizable panel next to the board, without a backdrop.
-- **Phone:** the thread is a bottom sheet, columns are tabs, approval buttons are full width, the
+- **Phone:** the thread is a full screen, columns are tabs, approval buttons are full width, the
   composer is one pill-shaped row (attach · text · one round button that is mic, send or stop).
 
 ## Principles
@@ -35,15 +35,17 @@ Todoist). What was taken from them:
    visible as "waiting".
 5. **Not everything in a user row is the user.** Webhook and cron deliveries, background notices and
    gateway metadata render as event cards or meta lines, never as the user's bubble.
-6. **Touch is first-class, desktop stays exact.** Touch changes live behind `pointer: coarse`.
+6. **Touch is first-class, desktop stays exact.** Touch sizes apply on touch screens only (coarse
+   pointer or a phone layout); with a mouse the desktop density stays.
 7. **Edge to edge.** The page colour fills status bar and home-indicator areas; no foreign colour strips.
 8. **Respect the system:** light or dark from the OS by default, `prefers-reduced-motion`, the device
    language.
 
 ## Colour
 
-Web tokens are CSS variables in `web/src/index.css` (OKLCH). The app uses the same values as hex in
-`app/src/lib/theme.ts` and its global CSS.
+The tokens are CSS variables in `app/src/global.css` and the same values as hex in
+`app/src/lib/theme.ts` (icons, native styles). They came from the shadcn web UI that was removed in
+0.4.0 (OKLCH values in brackets).
 
 | Token | Light | Dark |
 |---|---|---|
@@ -60,7 +62,7 @@ Web tokens are CSS variables in `web/src/index.css` (OKLCH). The app uses the sa
 (`bg-warning`, `bg-warning/10`, `border-warning/30`). `-foreground` is for text and icons on the canvas
 or on a tinted surface (`text-warning-foreground`, icon tone `warning-foreground`). In the app they
 are CSS variables in `app/src/global.css`, Tailwind colours in `app/tailwind.config.js`, and hex
-values for icons in `app/src/lib/theme.ts`. The web UI uses the same Tailwind palette values.
+values for icons in `app/src/lib/theme.ts`.
 
 | Token | Light | Dark | Used for |
 |---|---|---|---|
@@ -143,21 +145,13 @@ What each tab does with its size:
 
 ## Components
 
-**Web (`web/`):** [shadcn/ui](https://ui.shadcn.com) (style `radix-nova`, Radix and Base UI
-primitives) on Tailwind 4, plus:
-
-- Dice UI Kanban on dnd-kit for the board,
-- prompt-kit for the composer, chat container, markdown and loaders,
-- cmdk for the ⌘K palette, sonner for toasts, react-resizable-panels for the thread panel,
-- next-themes for light/dark, lucide icons, react-zoom-pan-pinch for the touch image viewer.
-
-Touch sizing is built into the base components ([ADR 0011](decisions/0011-touch-sizing-desktop-unchanged.md)),
-so there is no separate mobile component set.
-
-**App (`app/`):** NativeWind 4 (Tailwind classes in React Native) with the same tokens, a small
-set of own primitives in `app/src/components/ui/`, lucide icons, react-native-marked for Markdown,
-FlashList for lists, a native pager for the board columns, and Reanimated for motion. Every tab builds
-on the same primitives:
+One component set for phone, web and desktop (`app/`): NativeWind 4 (Tailwind classes in React Native)
+with the tokens above, a small set of own primitives in `app/src/components/ui/` (sizes and radii follow
+shadcn/ui's scale, the look of the removed web UI), lucide icons, react-native-marked for Markdown,
+Prism for code, FlashList for lists, a native pager for the board columns (CSS scroll snap on the web),
+and Reanimated for motion. Touch sizing is built into the primitives
+([ADR 0011](decisions/0011-touch-sizing-desktop-unchanged.md)), so there is no separate mobile component
+set. Every tab builds on the same primitives:
 
 | Primitive | What it is | Used by |
 |---|---|---|
@@ -170,7 +164,7 @@ on the same primitives:
 | `empty` → `EmptyBox` | the dashed empty state of a section | board columns, inbox |
 | `empty` → `EmptyState` | a whole tab with nothing to show: the dashed box, centred, at most 480 px | Skills & MCPs, plugin tabs |
 | `section-label` | the uppercase 12 px heading | settings, plugin details, Skills & MCPs details, sheets |
-| `dialog` | `OVERLAY`, `DIALOG` and `DialogHeader`: the web UI's dialog | New chat, plugin confirmations, Skills & MCPs dialogs |
+| `dialog` | `OVERLAY`, `DIALOG` and `DialogHeader`: the centred dialog on wide screens | New chat, plugin confirmations, Skills & MCPs dialogs |
 | `board/ColumnTabs` | the phone board's column tabs over the pager (pill follows the finger, `warning` dot when a card waits) | board, plugin boards on the board's columns |
 | `button`, `input`, `segmented`, `switch`, `kbd`, `spinner`, `icon` | controls | everywhere |
 
@@ -191,20 +185,19 @@ buttons).
 | Background refresh indicator | appears only after 150 ms, so fast refreshes do not flicker |
 
 Ease-out, no bouncy springs for layout. Sheets spring back only when a drag is too short to close.
-The web UI shortens every animation to 1 ms under `prefers-reduced-motion`.
+On the web, `prefers-reduced-motion` turns off the dialog, menu and tooltip animations.
 
 ## Light and dark
 
-Both themes use the same token names. The default follows the system; the user can override it (⌘K on
-the web, settings in the app). Dark mode raises surfaces one step per layer instead of adding shadows.
+Both themes use the same token names. The default follows the system; the user can override it in
+Settings. Dark mode raises surfaces one step per layer instead of adding shadows.
 The accent stays the same in both themes.
 
 ## Language
 
 English is the default; German is built in. German strings are the source keys and the English texts
-live in `shared/i18n-en.ts`, shared by web and app. The web UI follows the browser language and can be
-switched in ⌘K; the app follows the device language. Texts the backend generates (card activity lines,
-notification labels) follow `HERMES_UI_LANG`.
+live in `shared/i18n-en.ts`. The app follows the device's (in a browser: the browser's) language. Texts
+the backend generates (card activity lines, notification labels) follow `HERMES_UI_LANG`.
 
 ## Naming
 

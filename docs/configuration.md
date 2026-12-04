@@ -10,17 +10,17 @@ Settings come from CLI flags, then environment variables, then `.env`, then the 
 |---|---|---|---|
 | `HERMES_UI_PORT` | `--port` | `8787` | Local port. |
 | `HERMES_UI_HOST` | `--host` | `127.0.0.1` | Address to bind. Loopback only (`127.0.0.1`, `::1`, `localhost`); anything else is refused. |
-| `HERMES_UI_TOKEN` | `--token` | generated | Login token for local browsers (`HERMES_UI_AUTH=token`). |
+| `HERMES_UI_TOKEN` | `--token` | generated | Login token (`HERMES_UI_AUTH=token`): the web app's sign-in on the backend's own page, the desktop app's "Backend on this machine". |
 | `HERMES_UI_AUTH` | `--auth` | `token` | `token`: board token, device cookies and pairing (standalone). `proxy`: a reverse proxy such as an agentbox signs users in ([agentbox.md](agentbox.md)). |
 | `HERMES_UI_PROXY_SECRET` | – (env or `.env` only) | – | Proxy mode: the shared secret the proxy sends as `X-Agentbox-Proxy-Secret`. At least 16 characters; never a flag. |
-| `HERMES_UI_BASE_PATH` | `--base-path` | – | URL prefix the browser sees, e.g. `/hermes`. Requests may arrive with the prefix stripped (Caddy `handle_path`) or kept. |
+| `HERMES_UI_BASE_PATH` | `--base-path` | – | URL prefix the browser sees, e.g. `/hermes`. Requests may arrive with the prefix stripped (Caddy `handle_path`) or kept. The backend writes it into the web app it serves (`index.html` and the bundles). |
 | `HERMES_UI_PAIRING_URL` | `--pairing-url` | – | Proxy mode: the page the "Pair device" button opens (e.g. `/devices/?pair=1`), instead of minting codes here. |
 | `HERMES_UI_SERVE_UI` | `--ui` | `on` | `off` = headless, API only. |
-| `HERMES_UI_DIR` | `--ui-dir` | `web/dist` | Built UI to serve. |
-| `HERMES_UI_URL` | `--ui-url` | – | Public URL of the static UI, used in iroh pairing links. |
+| `HERMES_UI_DIR` | `--ui-dir` | `app/dist-web` | The web app to serve (the app's web export, `npm run build`). |
+| `HERMES_UI_URL` | `--ui-url` | – | Public URL of the web app (e.g. `https://<user>.github.io/hermes-ui/app/`), used in iroh pairing links. |
 | `HERMES_UI_CORS_ORIGINS` | `--cors-origins` | – | Extra origins (comma separated) whose pages may call the API with the token (Bearer, no cookies). The desktop app's `tauri://localhost` is always allowed. |
 | `HERMES_UI_REMOTE` | `--remote` | `off` | `off` \| `iroh` \| `tailscale-funnel` \| `tailscale-serve` \| `cloudflare`. Always `off` in proxy mode. |
-| `HERMES_UI_LANG` | `--lang` | `en` | Language of server-generated texts (`en`, `de`). The UI follows the browser; change it in ⌘K. |
+| `HERMES_UI_LANG` | `--lang` | `en` | Language of server-generated texts (`en`, `de`). The app follows the language of the browser or the system. |
 | `HERMES_UI_DATA_DIR` | `--data-dir` | `./data` | Everything Hermes UI keeps: `board.json` (columns, drafts, links), `inbox.json`, `automations.json`, `media/`, paired devices, tunnel state, VAPID keys and push subscriptions. Moving it moves the board. |
 | `HERMES_UI_IMAGE_ROOTS` | `--image-roots` | – | Extra directories (separated by `:`) whose images transcripts may show. Always allowed: Hermes' image cache, `PASEO_HOME` and Paseo's `paseo-attachments-*` temp dirs. |
 | `HERMES_UI_FILE_ROOTS` | `--file-roots` | home directory | Directories (separated by `:`) whose files chats may open in the preview and download, hidden directories excluded. MEDIA attachments are allowed outside them. Rules and denylist: [security.md](security.md#files-in-chats). |
@@ -88,7 +88,7 @@ writable is read-only in the UI. What Hermes UI keeps for the library, in `HERME
 
 | Mode | Account needed | App on the phone | Stable address | Notes |
 |---|---|---|---|---|
-| **`iroh`** (recommended) | none | no; the UI runs in the browser (WASM) | yes: the endpoint id plus a static UI URL | End-to-end encrypted through a relay (n0's public relays or your own). The gateway allow-lists paired devices. The UI has to be hosted somewhere static once. |
+| **`iroh`** (recommended) | none | no; the web app runs iroh in the browser (WASM), the phone apps natively | yes: the endpoint id plus the web app's URL | End-to-end encrypted, browsers through a relay (n0's public relays or your own), the phone apps directly where they can. The gateway allow-lists paired devices. For browsers the web app has to be hosted somewhere static once (GitHub Pages works). |
 | `tailscale-funnel` | Tailscale (free) | no | yes: `https://<host>.<tailnet>.ts.net` | Runs its own userspace `tailscaled` (state in the data dir). Public URL, protected by device cookies. |
 | `tailscale-serve` | Tailscale | Tailscale app | yes | Reachable only inside the tailnet. |
 | `cloudflare` (fallback) | none | no | no: a new `trycloudflare.com` URL on every start | Quick tunnels have no SLA, and Cloudflare documents no SSE support for them. Kept as a fallback only. |

@@ -1,5 +1,7 @@
 # Mobile audit
 
+> Historical: the web UI (`web/`) this audit measured was removed in 0.4.0; the app keeps its touch rules ([ADR 0023](decisions/0023-web-app-is-the-expo-export.md)).
+
 The web UI was first built for a desktop browser. An audit then measured every screen on phones and
 fixed what got in the way, without changing the desktop by a single pixel
 ([ADR 0011](decisions/0011-touch-sizing-desktop-unchanged.md)). This page lists the standards the web

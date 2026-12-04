@@ -1,9 +1,10 @@
 # Features
 
-What the board, the thread panel, the inbox and the Skills & MCPs library do, in detail. The mobile app: [app.md](app.md).
+What the board, the thread panel, the inbox and the Skills & MCPs library do, in detail. It is one app on
+every platform (iOS, Android, the browser, the desktop app); platform differences: [app.md](app.md).
 
 
-- **Board:** drag & drop (dnd-kit). On a phone it switches to tabs per column.
+- **Board:** drag & drop between columns on the desktop. On a phone it switches to tabs per column.
 - **Column rules:**
   - Doing: Hermes is running a turn, or an agent the session started is still running: a Paseo agent ("Paseo running (n)"), a Paseo agent whose turn ended but whose background tasks still run ("2 background tasks running", see [below](#linking-agents-to-chats)) or one of Hermes' own subagents / terminal runs ("Agents running (n)").
   - Doing also while an agent of the chat hit a **usage limit** and is being moved to another account, or waits for the next free one ([Usage limits](#usage-limits)).
@@ -15,7 +16,7 @@ What the board, the thread panel, the inbox and the Skills & MCPs library do, in
   - Full transcript with tool calls (collapsible) and images, live streaming, stop button.
   - Long chats load page by page: a thread opens with its latest 60 messages at the newest one, and scrolling to the top loads the next older page in place (the visible message stays put). A search hit further back opens the thread at that message, marked. `GET /api/sessions/:id` returns these latest 60 plus `hasMore` (`?around=<message id>` widens the window back to a search hit); `GET /api/sessions/:id/messages?before=<id>[&limit=1..200]` returns older pages.
   - Composer with text, images (paste or drag & drop) and voice messages. Voice is recorded with MediaRecorder and transcribed by Hermes' own STT.
-  - **Summary pill:** a small floating "Summary" pill sits right above the composer. A click sends one fixed prompt as an ordinary message into that chat (the composer's own send path, no special route): Hermes summarizes the chat, explains what was decided or done and why, and lists every open task with what, who and what blocks it, answering in the chat's language and without starting new work. The pill is hidden while the chat is empty, while Hermes works on a turn or waits for an approval / answer, and for drafts; after a click it shows "Requesting summary …" and then "Summary requested", and a second click in that time sends nothing. The prompt text lives in one place, `shared/summary.ts` (app and web UI).
+  - **Summary pill:** a small floating "Summary" pill sits right above the composer. A click sends one fixed prompt as an ordinary message into that chat (the composer's own send path, no special route): Hermes summarizes the chat, explains what was decided or done and why, and lists every open task with what, who and what blocks it, answering in the chat's language and without starting new work. The pill is hidden while the chat is empty, while Hermes works on a turn or waits for an approval / answer, and for drafts; after a click it shows "Requesting summary …" and then "Summary requested", and a second click in that time sends nothing. The prompt text lives in one place, `shared/summary.ts`.
   - While a voice message is transcribed and sent, the composer shows "Transcribing voice message …" with an indeterminate bar, the recording's length and the seconds waited (Hermes' STT reports no progress). A recording that could not be sent stays in the composer with *send again* / *discard*; a failed transcription is reported (the message then goes out as an audio file). Nothing about a voice message fails silently.
 - **Approvals and questions:** shown on the card and inline in the thread.
   - Approval: approve with the options Hermes offers (once / session / always) or deny.
@@ -40,10 +41,11 @@ What the board, the thread panel, the inbox and the Skills & MCPs library do, in
 - **In-app notifications:** toasts for new requests and finished chats while the app is visible (a click opens the thread or the inbox), a badge on the Inbox tab and on the app icon (Badging API where available).
 - **Push notifications (Web Push, see below).**
 - **Search (⌘K, `/` or the search field):** full text over the titles and content of all chats, using Hermes' own FTS5 index (`messages_fts`, read-only; user and Hermes messages, no tool output). Results show title, source, column, last activity, message and Paseo-agent counts and a snippet with the hit marked; Enter opens the thread at the matching message. Archived chats on request. Also: new chat (N), theme, language, cron/system filter, remote access.
-- **Light and dark mode**, English and German, a mobile layout, and installable as a PWA.
-- **Phones and tablets:** every control is at least 44 × 44 px to hit (Apple HIG; checked by a test), fields use 16 px text so iOS does not zoom in, and nothing changes for a mouse.
-  - The thread opens as a bottom sheet: drag it down to close. The composer is one row (attach · text · one round button that is the mic, send, or stop), Enter makes a new line, and it stays above the keyboard on iOS too.
-  - Board: column tabs, swipe sideways to switch columns, long-press a card to move it. Column choice, new chat, notifications and remote access open as bottom sheets; search is full screen.
+- **Light and dark mode**, English and German, a phone layout, and in the browser installable as a PWA
+  (Settings → General → *Install app*).
+- **Phones and tablets:** every control is at least 44 × 44 px to hit (Apple HIG, [ADR 0011](decisions/0011-touch-sizing-desktop-unchanged.md)), fields use 16 px text so iOS does not zoom in, and nothing changes for a mouse.
+  - The thread opens full screen. The composer is one row (attach · text · one round button that is the mic, send, or stop) and stays above the keyboard.
+  - Board: column tabs, swipe sideways to switch columns, long-press a card for its menu (move to a column, …); search is full screen.
   - Images (thread, attachments, Paseo transcripts) open full screen: pinch or double-tap to zoom the image only (the app itself never zooms), drag to pan, swipe down to close.
 - **Image viewer in the app (phone, web, desktop):** the image is shown at its own size (at most the window) on a dark backdrop, with a spinner while it loads; pinch or double-tap zooms, the X, Esc / back or a click beside the image closes it. An image that does not load shows "The image could not be loaded" with its file path (never the access token) and, for plain web URLs, a link to open it.
 
@@ -199,12 +201,12 @@ The inbox's "Paseo agent hit a usage limit" notification is unchanged. Demo: `/d
 
 Standard Web Push with VAPID. The backend generates its key pair on first start (`<data-dir>/vapid.json`, never part of the repo) and sends outgoing HTTPS requests to whatever push service the browser uses (Apple, Google, Mozilla). No server of your own and no inbound port is needed, also not in iroh mode.
 
-- **Enable** in Inbox → bell icon (or ⌘K → Notifications). Browsers only ask for permission after a click.
-- **iPhone / iPad:** push works only in the app added to the Home Screen (iOS / iPadOS 16.4 or later): Safari → Share → *Add to Home Screen*, open it from there, then enable. The settings dialog explains this when it runs in plain Safari.
+- **Enable** in Settings → Notifications → *Push (Web Push)*. Browsers only ask for permission after a click.
+- **iPhone / iPad:** in the browser, push works only in the web app added to the Home Screen (iOS / iPadOS 16.4 or later): Safari → Share → *Add to Home Screen*, open it from there, then enable. Settings explains this when the page runs in plain Safari. The native apps use their own notifications (and FCM on Android, [app.md](app.md#push-with-the-app-closed-fcm)).
 - **Per device:** which kinds push (approvals and questions, done, errors and limits, Paseo agents at all, automation reports, automation errors, script messages), optional quiet hours (in the device's time zone) and "don't push while the app is open and visible" (the UI reports its visibility; then only the in-app toast appears).
 - **Payload:** only the chat title and the kind ("Approval needed", "Done", "Error"); automations: the job / group name and the entry's one-line title. A click opens the thread or the inbox. On browsers with reliable notification actions (not Apple's push service) Hermes approvals get *Allow …* / *Deny …*; these open the app with a confirmation dialog and never answer by themselves.
 - **Lifecycle:** subscriptions belong to a paired device and are deleted when it is unpaired or signs out; subscriptions the push service reports as gone (404/410) are removed.
-- **Service worker:** `web/public/sw.js` is the one worker for the UI's scope. It imports iroh-fetch's `iroh-sw.js` (media over iroh) and adds the `push` and `notificationclick` handlers.
+- **Service worker:** `app/public/sw.js` is the one worker for the web app's scope: app shell cache, `push` and `notificationclick` (it focuses an open window and opens the route, e.g. `#/inbox/<id>`). It sits at the old web UI's worker path, so installs from before 0.4.0 keep their subscription.
 
 ## Automations in the inbox
 
@@ -291,7 +293,7 @@ buttons). Moving cards: drag or right-click on the desktop, long-press on touch 
   secrets are write-only.
 - Anything that leaves the machine (sending a mail, …) needs a setting, a confirmation with the exact
   summary and an approval bound to that state of the item; it is recorded in the inbox.
-- Board and Inbox are unchanged while no plugin is on. The web UI shows plugin tabs as "open in the app".
+- Board and Inbox are unchanged while no plugin is on. Plugin tabs work on every platform, the browser included.
 - Writing one, the API and the security model: [plugins.md](plugins.md), [ADR 0015](decisions/0015-plugin-host.md).
 
 ### Mails

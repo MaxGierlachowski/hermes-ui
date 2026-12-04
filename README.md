@@ -12,7 +12,7 @@ no account. *Unofficial client, not affiliated with Nous Research.*
 
 | Web (desktop) | App: board | App: thread | App: inbox |
 |---|---|---|---|
-| <img src="web/e2e/__screenshots__/desktop-regression.spec.ts/board-light.png" width="420" alt="Board in the browser"> | <img src="store/screenshots/ios-iphone-6.9/light-1-board.jpg" width="150" alt="Board in the app"> | <img src="store/screenshots/ios-iphone-6.9/light-2-thread.jpg" width="150" alt="Thread with an approval"> | <img src="store/screenshots/ios-iphone-6.9/dark-3-inbox.jpg" width="150" alt="Inbox"> |
+| <img src="docs/images/app/chromium-light-1440-board.png" width="420" alt="Board in the browser"> | <img src="store/screenshots/ios-iphone-6.9/light-1-board.jpg" width="150" alt="Board in the app"> | <img src="store/screenshots/ios-iphone-6.9/light-2-thread.jpg" width="150" alt="Thread with an approval"> | <img src="store/screenshots/ios-iphone-6.9/dark-3-inbox.jpg" width="150" alt="Inbox"> |
 
 All screenshots show made-up demo data.
 
@@ -20,22 +20,22 @@ All screenshots show made-up demo data.
 
 ```bash
 git clone https://github.com/MaxGierlachowski/hermes-ui.git && cd hermes-ui
-scripts/bootstrap.sh     # Node 24 check, npm ci, iroh-gateway, tests, UI build
-npm start                # backend + UI on http://127.0.0.1:8787 (token in .env)
+scripts/bootstrap.sh     # Node 24 check, npm ci, iroh-gateway, tests, web app build
+npm start                # backend + web app on http://127.0.0.1:8787 (sign in with the token from .env)
 ```
 
 Needs Node.js 24 and a running Hermes gateway (the desktop app starts one, or `hermes gateway run`).
-For phones: start with `HERMES_UI_REMOTE=iroh`, open the hosted UI
-(<https://maxgierlachowski.github.io/hermes-ui/>) or the app, and pair with `npx hermes-ui pair`
+For phones: start with `HERMES_UI_REMOTE=iroh`, open the hosted web app
+(<https://maxgierlachowski.github.io/hermes-ui/app/>) or the native app, and pair with `npx hermes-ui pair`
 (or `node bin/hermes-ui.mjs pair`) → scan the QR code. Details: [docs/self-hosting.md](docs/self-hosting.md).
 
-The **mobile app** ([`app/`](app)) is React Native with a native Rust iroh client. Try it
-without a backend: "Try the demo" on its first screen. Builds and pre-releases:
-[docs/app.md](docs/app.md), [Releases](https://github.com/MaxGierlachowski/hermes-ui/releases).
-
-The same app also runs in the browser and as a **desktop app for macOS** ([`desktop-app/`](desktop-app),
-Tauri 2, with the backend built in): [docs/desktop-app.md](docs/desktop-app.md). A spike, measured
-against the web UI in [ADR 0012](docs/decisions/0012-universal-app.md).
+**One app** ([`app/`](app), Expo / React Native) runs everywhere: on iOS and Android with a native Rust
+iroh client, in the browser as an installable PWA with Web Push (the backend serves it, or any static
+host), and as a **desktop app for macOS** ([`desktop-app/`](desktop-app), Tauri 2, with the backend built
+in). Try it without a backend: "Try the demo" on its first screen, or `/demo` in the browser. Builds and
+releases: [docs/app.md](docs/app.md), [docs/desktop-app.md](docs/desktop-app.md),
+[Releases](https://github.com/MaxGierlachowski/hermes-ui/releases). Why one codebase:
+[ADR 0012](docs/decisions/0012-universal-app.md), [ADR 0023](docs/decisions/0023-web-app-is-the-expo-export.md).
 
 ## Files in chats
 
@@ -56,12 +56,12 @@ directories excluded), never keys, `.env` files, credentials or app databases:
 | [Architecture](docs/architecture.md) · [Decisions](docs/decisions/README.md) | how the pieces fit, and why |
 | [Security](docs/security.md) | pairing, allow-list, tokens, what relays see |
 | [Development](docs/development.md) | fresh machine in one command, versions, tests |
-| [Mobile app](docs/app.md) · [Desktop app](docs/desktop-app.md) · [Releasing](docs/releasing.md) | builds, signing, push, App Store / Google Play, macOS |
+| [App](docs/app.md) · [Desktop app](docs/desktop-app.md) · [Releasing](docs/releasing.md) | builds, the web app (PWA), signing, push, App Store / Google Play, macOS, `vX.Y.Z` releases |
 | [Secrets and state](docs/secrets-and-state.md) | what is not in git and how to move it |
 | [Design](docs/design.md) · [Mobile audit](docs/mobile-audit.md) | visual language, touch standards |
 
-Repository: `server/` backend + CLI · `web/` UI · `app/` the app (phone, web, desktop) · `desktop-app/` Tauri shell · `shared/` shared TypeScript ·
-`docs/` · `store/` listing material · `site/` privacy and support pages.
+Repository: `server/` backend + CLI · `app/` the app (phone, web, desktop) · `desktop-app/` Tauri shell · `shared/` shared TypeScript ·
+`docs/` · `store/` listing material · `site/` landing page, privacy and support pages (GitHub Pages).
 
 ## Contributing and license
 
@@ -78,15 +78,15 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md). Hermes UI
 | @getpaseo/client | Read-only Paseo daemon access (fallback) | Apache-2.0 |
 | @modelcontextprotocol/sdk | paseo-mcp client (events) | MIT |
 | web-push | Web Push (VAPID, payload encryption) | MPL-2.0 |
-| shadcn/ui, Radix UI, Base UI | UI components | MIT |
-| Dice UI Kanban, dnd-kit | Board and drag & drop | MIT |
-| prompt-kit | Chat input and thread | MIT |
-| cmdk, sonner, react-resizable-panels, next-themes | Palette, toasts, panels, theme | MIT |
-| react-zoom-pan-pinch | Pinch and double-tap zoom in the image viewer on touch screens | MIT |
-| lucide-react | Icons | ISC |
-| Tailwind CSS, @tailwindcss/typography, tw-animate-css | Styling | MIT |
-| react-markdown, remark-gfm, marked, use-stick-to-bottom | Chat rendering | MIT |
+| Expo, React Native, react-native-web, Expo Router | The app on iOS, Android and the web | MIT |
+| NativeWind, Tailwind CSS | Styling | MIT |
+| react-native-reanimated, FlashList | Motion, lists | MIT |
+| react-native-marked, prism-react-renderer | Markdown and code in chats | MIT |
+| pdf.js (pdfjs-dist) | PDF preview | Apache-2.0 |
+| lucide-react-native | Icons | ISC |
 | class-variance-authority | Variants | Apache-2.0 |
+| Tauri 2 | Desktop app shell | MIT / Apache-2.0 |
+| UniFFI | Bindings of the native iroh library | MPL-2.0 |
 | Geist | Font | OFL-1.1 |
 | qrcode | Pairing QR codes | MIT |
 | cloudflared / Tailscale (external binaries, optional) | Tunnels | Apache-2.0 / BSD-3-Clause |

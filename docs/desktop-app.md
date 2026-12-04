@@ -3,14 +3,14 @@
 The app in [`desktop-app/`](../desktop-app). Related: [decisions/0012-universal-app.md](decisions/0012-universal-app.md) ·
 [app.md](app.md) · [releasing.md](releasing.md#desktop-app-macos) · [security.md](security.md).
 
-The desktop app is the universal app's web build (`app`, `expo export -p web`) in a Tauri 2
+The desktop app is the app's web export (`app/dist-web`, the same build as the web app) in a Tauri 2
 window, plus what a browser tab cannot do: a menu bar, a tray icon, a global shortcut, the macOS
 Keychain, launch at login, and optionally the backend itself, so one app contains everything.
 
 ```
  Hermes UI.app
 ┌──────────────────────────────────────────────────────────────┐
-│ WKWebView: universal app (web build)                          │
+│ WKWebView: the app's web export                               │
 │   board · split chat · inbox · ⌘K       ── HTTP + token ──┐   │
 │ Tauri shell (Rust)                                        │   │
 │   menu · tray · ⌥⇧H · Keychain · notifications            ▼   │
@@ -18,10 +18,11 @@ Keychain, launch at login, and optionally the backend itself, so one app contain
 └──────────────────────────────────────────────────────────────┘
 ```
 
-## Install (unsigned beta)
+## Install
 
-The DMG from the release is not signed or notarized yet. macOS refuses to open it with a double click:
-**right-click the app → Open → Open**, once. (Or `xattr -dr com.apple.quarantine "/Applications/Hermes UI.app"`.)
+The DMG (`Hermes UI_<version>_aarch64.dmg`, attached to the `vX.Y.Z` releases) is ad-hoc signed, not
+notarized yet. macOS refuses to open it with a double click: **right-click the app → Open → Open**, once.
+(Or `xattr -dr com.apple.quarantine "/Applications/Hermes UI.app"`.)
 
 ## Permissions (microphone, camera, notifications)
 
@@ -59,7 +60,7 @@ tccutil reset Camera io.github.hermes-ui.desktop
 `/demo?selftest=microphone` (or `camera`) asks for the device right after start, e.g.
 `HERMES_UI_DESKTOP_ROUTE='/demo?selftest=microphone'`. WebKit asks only while the window is in front.
 
-**Updating from `desktop-spike-1`.** That build was signed by code hash only; the Keychain entry it
+**Updating from the first build (`desktop-spike-1`).** That build was signed by code hash only; the Keychain entry it
 created (the pairing) belongs to that signature. The first start of a newer build shows a Keychain
 dialog asking for the login password: **Always Allow** keeps the pairing; **Deny** shows the pairing
 screen again (pair once more). After that, rebuilds no longer ask.
@@ -143,7 +144,8 @@ npm run build     # web build of the app → dist-web, sidecar (esbuild bundle +
 open "src-tauri/target/release/bundle/dmg/"
 ```
 
-- `npm run web` exports the app (`app` → `dist-web`), `npm run sidecar` bundles `server/` with
+- `npm run web` exports the app (`app` → `dist-web`) and sets its base path to `/`
+  (`app/scripts/web-base.mjs`), `npm run sidecar` bundles `server/` with
   esbuild into `src-tauri/resources/server/hermes-ui.mjs` and copies the running Node binary to
   `src-tauri/binaries/node-<target>`. Both are build output (git-ignored).
 - `npm run dev` runs the shell against the Expo web dev server (`npm --prefix ../app run web`, port 8081).
@@ -155,12 +157,16 @@ open "src-tauri/target/release/bundle/dmg/"
 - The bundle is Apple silicon only for now (`aarch64`); a universal binary needs
   `rustup target add x86_64-apple-darwin` and an x86_64 Node.
 
+The bundle version and the DMG's name come from `src-tauri/tauri.conf.json` (keep `Cargo.toml` and
+`package.json` in step); Settings → About shows the app's version from `app/version.json`.
+[releasing.md](releasing.md#release-vxyz) bumps the desktop version with every release.
+
 ## Security notes
 
 - The webview may call only the commands listed in `src-tauri/capabilities/default.json`; the CSP allows
   connections to `127.0.0.1`, HTTPS / WSS (iroh relays), and `blob:` / `data:` (reading back the app's own
-  in-memory files; without them `fetch(blob:)` failed, which is what broke voice messages up to
-  desktop-spike-3) and nothing else.
+  in-memory files; without them `fetch(blob:)` failed, which broke voice messages in the early builds)
+  and nothing else.
 - The backend answers CORS only for `tauri://localhost` (and `HERMES_UI_CORS_ORIGINS`), and only with the
   Bearer token: no cookies across origins.
 - The built-in backend listens on 127.0.0.1 only, like any hermes-ui backend. Other local processes can

@@ -12,7 +12,7 @@ labels: bug
 1.
 
 **Where**
-- Part: backend / web UI (browser + version) / mobile app (Android / iOS, version from Settings)
+- Part: backend / web app (browser + version) / app (Android / iOS / desktop, version from Settings)
 - Remote mode: local / iroh / tailscale / cloudflare
 - Hermes Agent version, Node version (backend)
 

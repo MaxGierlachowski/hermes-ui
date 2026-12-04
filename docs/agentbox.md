@@ -27,13 +27,16 @@ node hermes-ui/bin/hermes-ui.mjs serve
 - **Scripts (`POST /api/notify`).** With `HERMES_UI_NOTIFY_TOKEN` set, scripts on the same machine call
   `http://127.0.0.1:8787/api/notify` (or `hermes-ui notify`) with that token. It is accepted only on
   direct loopback, never through the proxy, and opens nothing else.
-- **Base path (`HERMES_UI_BASE_PATH=/hermes`).** The web build uses relative URLs only. The backend
+- **Base path (`HERMES_UI_BASE_PATH=/hermes`).** The web app (`app/dist-web`) is built with a placeholder
+  base; the backend replaces it with `/hermes` in `index.html` and the JS bundles while serving them, and
   adds `<base href="/hermes/">` and a `<meta name="hermes-ui-config">` tag (base path, auth mode,
-  pairing URL) to `index.html`, so assets, API calls, the event stream, media, the service worker
-  (scope `/hermes/`) and the manifest stay below `/hermes/`. Requests may arrive with the prefix
-  stripped (Caddy `handle_path`) or kept; `/hermes` redirects to `/hermes/`.
-- **Pairing (`HERMES_UI_PAIRING_URL`).** The remote-access dialog shows a "Pair device" button that
-  opens the proxy's pairing page instead of minting codes.
+  pairing URL) to `index.html`. Assets, API calls, the event stream, media, the service worker (scope
+  `/hermes/`) and the manifest stay below `/hermes/`. Requests may arrive with the prefix stripped
+  (Caddy `handle_path`) or kept; `/hermes` redirects to `/hermes/`. Signed out, the page shows "sign in
+  at the proxy" with a retry button.
+- **Pairing (`HERMES_UI_PAIRING_URL`).** Passed to the web app in the page config, for a link to the
+  proxy's pairing page; the backend never mints codes in proxy mode. The app does not show that link
+  yet: pair devices on the box (*Devices → Pair a device*).
 - **Data (`HERMES_UI_DATA_DIR`).** `board.json`, `inbox.json`, `automations.json`, `media/`, push keys.
   Copy this directory to move a board (e.g. from a laptop to a box); the backend picks it up as is.
 - **Prefilled chats.** `?compose=<text>` (e.g. `/hermes/?compose=Review%20PR%2042`) opens a new chat
@@ -64,7 +67,7 @@ minutes) and shows a link and its QR code:
 
 | Client | How |
 |---|---|
-| Phone browser (PWA) | Scan the QR code with the camera. The web UI connects over iroh-fetch and stores the box. |
+| Phone browser (PWA) | Scan the QR code with the camera. The web app connects over iroh-fetch (through the relay) and stores the box. |
 | Phone app (iOS / Android) | *Scan QR code* on the pairing screen (or paste the link, *Connect*). Native iroh, direct paths with relay fallback. |
 | Desktop app (macOS) | Settings → *Forget connection* (if it is connected elsewhere), then paste the link into *Paste pairing link* → *Connect*. |
 
@@ -85,12 +88,14 @@ built-in backend when you choose *Forget connection*).
 npm run release:tarball      # → dist/hermes-ui-<version>.tgz and .sha256 (sha256sum format)
 ```
 
-One directory `hermes-ui/`: `bin/hermes-ui.mjs`, `server/`, `shared/`, the prebuilt `web/dist`, the
+One directory `hermes-ui/`: `bin/hermes-ui.mjs`, `server/`, `shared/`, the prebuilt web app `app/dist-web`, the
 backend's production `node_modules`, `README.md`, `LICENSE`, `CHANGELOG.md`. No network and no
 `npm install` needed: unpack and run `node hermes-ui/bin/hermes-ui.mjs serve` (Node 24). All
 dependencies are plain JavaScript; the build fails if a compiled addon, an install script or a symlink
 shows up, so one tarball serves Linux x64/arm64 and macOS. The build ends with a smoke test of the
-unpacked copy in proxy mode below `/hermes` and in token mode at `/`.
+unpacked copy in proxy mode below `/hermes` and in token mode at `/` (and checks that no placeholder base
+is left in the served bundle). A `vX.Y.Z` tag attaches the tarball to its GitHub Release
+([releasing.md](releasing.md#release-vxyz)).
 
 ## Autostart (Linux, systemd)
 
