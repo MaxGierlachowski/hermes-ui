@@ -46,7 +46,23 @@ async function secretDelete(key: string) {
 }
 
 export async function savedTarget(): Promise<Target | null> {
-  try { return JSON.parse((await secretGet(KEY)) || 'null') } catch { return null }
+  try { return JSON.parse((await secretGet(KEY)) || 'null') ?? (isDesktop ? null : oldWebPairing()) } catch { return null }
+}
+
+/**
+ * The old web UI (until 0.3) kept its iroh pairing in localStorage under hk_remote, on the same origin
+ * (GitHub Pages, a static host). Taken over once, so an install of the old web app stays paired; the
+ * device identity is iroh-fetch's own entry in localStorage and carries over as well.
+ */
+function oldWebPairing(): Target | null {
+  try {
+    const old = JSON.parse(localStorage.getItem('hk_remote') || 'null') as { endpointId?: string; relayUrl?: string; base?: string } | null
+    if (!old?.endpointId || !/^[0-9a-f]{64}$/.test(old.endpointId)) return null
+    const t: Target = { endpointId: old.endpointId, ...(old.relayUrl ? { relayUrl: old.relayUrl } : {}), ...(old.base ? { base: old.base } : {}) }
+    localStorage.setItem(KEY, JSON.stringify(t))
+    localStorage.removeItem('hk_remote')
+    return t
+  } catch { return null }
 }
 
 /**

@@ -2,7 +2,8 @@
 // install prompt and Web Push. Not in the desktop app (Tauri has its own notifications and no install).
 //
 //   - Service worker: public/sw.js (app shell cache, push, notification clicks), registered at
-//     {base}/sw.js — the path of the old web UI's worker, so an installed old PWA updates in place.
+//     {base}/sw.js (GitHub Pages: the site root) — the path of the old web UI's worker, so an installed
+//     old PWA updates in place.
 //   - Start link: #iroh=… pairs, #/inbox/… (a push notification) opens that route, ?compose= opens a new
 //     chat with the composer prefilled (page-config.ts). A click on a notification while the app is open
 //     arrives as a message from the worker.
@@ -15,7 +16,10 @@ import { isDesktop } from './desktop.web'
 import { parseStartLink, type StartLink } from './page-config'
 
 const supported = () => !isDesktop && typeof navigator !== 'undefined' && 'serviceWorker' in navigator && !__DEV__
-const swUrl = () => new URL('sw.js', document.baseURI).pathname
+// Next to index.html; GitHub Pages keeps it one level up, at the site root (scripts/build-pages.mjs sets
+// <meta name="hermes-ui-sw" content="../sw.js">), so installs from before the landing page keep their
+// registration and with it their Web Push subscription.
+const swUrl = () => new URL(document.querySelector('meta[name="hermes-ui-sw"]')?.getAttribute('content') || 'sw.js', document.baseURI).pathname
 
 let registering: Promise<ServiceWorkerRegistration | null> | null = null
 /** Registers sw.js once (idempotent); null where there is none (desktop app, dev server, private mode). */

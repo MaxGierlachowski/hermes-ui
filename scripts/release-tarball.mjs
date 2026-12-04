@@ -5,7 +5,7 @@
 //     bin/hermes-ui.mjs        entry point (runs server/bin/hermes-ui.mjs)
 //     server/                  backend: bin/ src/ plugins/ scripts/ server.mjs package.json
 //     shared/                  TypeScript shared with the UIs (the backend imports file-refs.ts)
-//     web/dist/                prebuilt web UI (web/package.json marks the layout, no sources)
+//     app/dist-web/            prebuilt web app (the app's web export; app/package.json marks the layout, no sources)
 //     node_modules/            the backend's production dependencies (pure JavaScript, checked below)
 //     package.json package-lock.json README.md LICENSE CHANGELOG.md
 //
@@ -38,12 +38,13 @@ function run(cmd, argv, opts = {}) {
   return r;
 }
 
-// 1. The web UI build (relative URLs only, so it works at / and below HERMES_UI_BASE_PATH).
+// 1. The web app (the app's web export with a placeholder base the backend replaces, so it works at /
+// and below HERMES_UI_BASE_PATH). Needs the app's dependencies (npm --prefix app ci).
 if (!args.includes('--skip-build')) {
-  log('building web/dist');
-  run('npm', ['-w', 'web', 'run', 'build'], { cwd: root });
+  log('building app/dist-web');
+  run('npm', ['--prefix', 'app', 'run', 'web:export'], { cwd: root });
 }
-if (!fs.existsSync(path.join(root, 'web', 'dist', 'index.html'))) throw new Error('web/dist is missing; build the web UI first');
+if (!fs.existsSync(path.join(root, 'app', 'dist-web', 'index.html'))) throw new Error('app/dist-web is missing; build the web app first (npm run build)');
 
 // 2. Stage hermes-ui/.
 const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-ui-release-'));
@@ -51,19 +52,19 @@ const top = path.join(stage, 'hermes-ui');
 fs.mkdirSync(top);
 const skip = (src) => !/(^|\/)(\.DS_Store|node_modules|test|tests|examples|__pycache__)(\/|$)/.test(path.relative(root, src));
 const copy = (rel) => fs.cpSync(path.join(root, rel), path.join(top, rel), { recursive: true, filter: skip });
-for (const rel of ['bin', 'server/bin', 'server/src', 'server/plugins', 'hermes-plugins', 'server/scripts', 'server/server.mjs', 'server/package.json', 'shared', 'web/dist', 'README.md', 'LICENSE', 'CHANGELOG.md', 'package-lock.json']) copy(rel);
-// Workspace manifests: npm needs them to install the locked tree; web/package.json also tells the
-// backend that this is the repository layout (server/src/config.mjs ROOT). No scripts, no sources.
+for (const rel of ['bin', 'server/bin', 'server/src', 'server/plugins', 'hermes-plugins', 'server/scripts', 'server/server.mjs', 'server/package.json', 'shared', 'app/dist-web', 'README.md', 'LICENSE', 'CHANGELOG.md', 'package-lock.json']) copy(rel);
+// app/package.json (name and version only) tells the backend that this is the repository layout
+// (server/src/config.mjs ROOT), so it serves app/dist-web. No scripts, no sources, no dependencies.
 const strip = ({ scripts: _s, devDependencies: _d, ...rest }) => rest;
-const webPkg = JSON.parse(fs.readFileSync(path.join(root, 'web', 'package.json'), 'utf8'));
-fs.writeFileSync(path.join(top, 'web', 'package.json'), `${JSON.stringify(strip(webPkg), null, 2)}\n`);
+const appPkg = JSON.parse(fs.readFileSync(path.join(root, 'app', 'package.json'), 'utf8'));
+fs.writeFileSync(path.join(top, 'app', 'package.json'), `${JSON.stringify({ name: appPkg.name, version: appPkg.version, private: true }, null, 2)}\n`);
 fs.writeFileSync(path.join(top, 'package.json'), `${JSON.stringify({ ...strip(pkg), scripts: { start: 'node bin/hermes-ui.mjs serve' } }, null, 2)}\n`);
 
 // 3. The backend's production dependencies, exactly as locked, without install scripts.
 log('installing production dependencies (server workspace)');
 run('npm', ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '-w', 'server', '--include-workspace-root=false'], { cwd: top });
 // Workspace links (node_modules/hermes-ui → ../server, …) are not needed at runtime: the backend
-// imports shared/ by relative path. Dependencies of the web UI are never installed.
+// imports shared/ by relative path. Dependencies of the app are never installed.
 const nm = path.join(top, 'node_modules');
 for (const e of fs.readdirSync(nm, { withFileTypes: true })) {
   const p = path.join(nm, e.name);
@@ -78,8 +79,6 @@ fs.rmSync(path.join(nm, '.bin'), { recursive: true, force: true }); // CLI links
 for (const dep of Object.keys(serverPkg.dependencies)) {
   if (!fs.existsSync(path.join(nm, dep, 'package.json'))) throw new Error(`dependency ${dep} missing from the staged node_modules`);
 }
-// The web workspace's own node_modules must not come along.
-fs.rmSync(path.join(top, 'web', 'node_modules'), { recursive: true, force: true });
 fs.rmSync(path.join(top, 'server', 'node_modules'), { recursive: true, force: true });
 
 // 4. Platform independence: no compiled addons, no install scripts that would build one.
@@ -146,8 +145,11 @@ async function verify(tgz) {
       const html = await (await fetch(`${proxy.base}/hermes/`)).text();
       const denied = (await fetch(`${proxy.base}/hermes/api/sessions`)).status;
       const allowed = (await fetch(`${proxy.base}/hermes/api/sessions`, { headers: { 'X-Agentbox-User': 'verify', 'X-Agentbox-Proxy-Secret': secret } })).status;
-      const asset = html.match(/src="\.\/(assets\/[^"]+\.js)"/)?.[1];
-      const assetStatus = asset ? (await fetch(`${proxy.base}/hermes/${asset}`)).status : 0;
+      const asset = html.match(/src="\/hermes\/(_expo\/static\/js\/web\/entry-[^"]+\.js)"/)?.[1];
+      const bundle = asset ? await fetch(`${proxy.base}/hermes/${asset}`) : null;
+      const assetStatus = bundle?.status ?? 0;
+      // The bundle knows its base path: the placeholder is gone.
+      if (bundle && (await bundle.text()).includes('__hermes_ui_base__')) throw new Error('proxy smoke test failed: the bundle still carries the placeholder base');
       if (health.status !== 200 || !html.includes('<base href="/hermes/">') || denied !== 401 || allowed !== 200 || assetStatus !== 200) {
         throw new Error(`proxy smoke test failed: health ${health.status}, base tag ${html.includes('<base href="/hermes/">')}, no-auth ${denied}, auth ${allowed}, asset ${assetStatus}\n${proxy.out()}`);
       }

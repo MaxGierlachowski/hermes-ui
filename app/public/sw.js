@@ -2,16 +2,20 @@
 // GitHub Pages). It lives at the same path as the old web UI's sw.js, so an installed old PWA updates in
 // place: the browser finds a changed sw.js, this worker takes over at once (skipWaiting + claim) and
 // drops every cache it does not own. Three jobs:
-//   1. App shell: pages network-first with the last index.html as the offline fallback; the build's
+//   1. App shell: pages network-first with the last index.html as the offline (and 404) fallback; the build's
 //      hashed files (_expo/static, assets) cache-first; vendor files and icons stale-while-revalidate.
 //      Never cached: anything below api/ (requests, media, the event stream), other origins, non-GET.
 //   2. Web Push: shows the backend's notifications (payload without chat content:
 //      { title, body, tag, url, badge, actions?, confirm? }).
 //   3. Notification click: focuses an open window and tells it where to go, or opens the app there.
+// GitHub Pages keeps this worker at the site root (scope /<repo>/, where installs from before the landing
+// page registered it) and serves the app from app/ (scripts/build-pages.mjs prepends
+// self.HERMES_UI_APP_PATH = 'app/'): then only the app's URLs are handled, never the landing page.
 const SHELL = 'hermes-ui-shell-v1'
 const ASSETS = 'hermes-ui-assets-v1'
 const MAX_ASSETS = 80
-const scope = () => self.registration.scope
+/** The app's URL: the scope, or app/ below it on GitHub Pages. */
+const scope = () => self.registration.scope + (self.HERMES_UI_APP_PATH || '')
 
 self.addEventListener('install', (event) => {
   self.skipWaiting()
@@ -25,7 +29,7 @@ self.addEventListener('activate', (event) => {
   })())
 })
 
-const isApi = (url) => url.pathname.slice(new URL(scope()).pathname.length - 1).startsWith('/api/')
+const isApi = (url) => url.pathname.slice(new URL(scope()).pathname.length).startsWith('api/')
 
 async function trim(cache) {
   const keys = await cache.keys()
@@ -37,6 +41,8 @@ async function networkFirstPage(request) {
   try {
     const res = await fetch(request)
     if (res.ok && (res.headers.get('content-type') || '').includes('text/html')) await cache.put(scope(), res.clone())
+    // A static host without a fallback for the app's routes (GitHub Pages: /app/thread/<id> is a 404).
+    if (res.status === 404) return (await cache.match(scope())) || res
     return res
   } catch (err) {
     const hit = await cache.match(scope())
@@ -69,7 +75,7 @@ self.addEventListener('fetch', (event) => {
   const { request } = event
   if (request.method !== 'GET') return
   const url = new URL(request.url)
-  if (url.origin !== self.location.origin || !url.href.startsWith(scope()) || isApi(url)) return
+  if (url.origin !== self.location.origin || !url.pathname.startsWith(new URL(scope()).pathname) || isApi(url)) return
   if ((request.headers.get('accept') || '').includes('text/event-stream')) return
   if (request.mode === 'navigate') return event.respondWith(networkFirstPage(request))
   const rel = url.pathname.slice(new URL(scope()).pathname.length)

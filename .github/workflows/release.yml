@@ -1,5 +1,7 @@
-# Builds the self-contained release tarball (npm run release:tarball) on a version tag or by hand and
-# keeps it as a workflow artifact. It does not create or publish a GitHub Release.
+# Builds the self-contained release tarball (npm run release:tarball: backend + the web app) and a zip of
+# the static web app on a version tag (vX.Y.Z) or by hand, keeps both as workflow artifacts and, for a
+# tag, attaches them to the GitHub Release of that tag (created as a draft pre-release if missing). The
+# desktop app (macOS, ad-hoc signed) is built on a Mac and attached by hand (docs/releasing.md).
 name: Release tarball
 
 on:
@@ -8,7 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   tarball:
@@ -19,12 +21,30 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund
+        working-directory: app
       - run: npm run check && npm test
       - run: npm run release:tarball
       - run: cd dist && sha256sum -c hermes-ui-*.tgz.sha256
+      # The static web app for any host (served at /; scripts/web-base.mjs sets another base path).
+      - name: Web app zip
+        run: |
+          v=$(node -p "require('./package.json').version")
+          cp -R app/dist-web dist/hermes-ui-web-$v && node app/scripts/web-base.mjs dist/hermes-ui-web-$v
+          (cd dist && zip -qr hermes-ui-web-$v.zip hermes-ui-web-$v && sha256sum hermes-ui-web-$v.zip > hermes-ui-web-$v.zip.sha256)
       - uses: actions/upload-artifact@v4
         with:
           name: hermes-ui-tarball
           path: |
             dist/hermes-ui-*.tgz
             dist/hermes-ui-*.tgz.sha256
+            dist/hermes-ui-web-*.zip
+            dist/hermes-ui-web-*.zip.sha256
+      - name: Attach to the GitHub Release of the tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=${GITHUB_REF#refs/tags/}
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --draft --prerelease --title "Hermes UI $tag" --notes "See CHANGELOG.md."
+          gh release upload "$tag" dist/hermes-ui-*.tgz dist/hermes-ui-*.tgz.sha256 dist/hermes-ui-web-*.zip dist/hermes-ui-web-*.zip.sha256 --clobber

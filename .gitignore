@@ -7,10 +7,6 @@ hermes-ui-secrets-*
 
 # Dependencies and build output
 node_modules/
-web/dist/
-web/public/iroh-sw.js
-web/test-results/
-web/playwright-report/
 .tools/
 
 # OS / editor
@@ -20,3 +16,4 @@ web/playwright-report/
 # Release tarballs (npm run release:tarball)
 dist/
 __pycache__/
+_site/
