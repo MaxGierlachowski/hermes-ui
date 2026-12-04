@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { modelChoice, pickerOptions } from '../src/models.mjs';
 import { HermesGateway } from '../src/hermes-ws.mjs';
+import { startServer } from './helpers/server.mjs';
 
 test('picker options keep usable providers with their available models', () => {
   const options = pickerOptions({
@@ -22,6 +23,24 @@ test('picker options keep usable providers with their available models', () => {
       { slug: 'openrouter', name: 'openrouter', models: ['google/gemini-2.5-pro'] },
     ],
   });
+});
+
+test('rate-limited models are marked, with the time they free up while it lies ahead', () => {
+  const now = Date.parse('2026-12-04T12:00:00Z');
+  const options = pickerOptions({
+    providers: [
+      { slug: 'a', name: 'A', models: ['m1', 'm2', 'm3'], authenticated: true, limit: { scope: 'models', models: { m1: '2026-12-04T13:00:00Z', m2: '2026-12-04T11:00:00Z', gone: '2026-12-04T13:00:00Z' } } },
+      { slug: 'b', name: 'B', models: ['x', 'y'], authenticated: true, limit: { scope: 'account', resets_at: '2026-12-04T12:30:00Z' } },
+      { slug: 'c', name: 'C', models: ['z'], authenticated: true, limit: { scope: 'account' } },
+      { slug: 'd', name: 'D', models: ['w'], authenticated: true, limit: { scope: 'account', resets_at: '2026-12-04T11:59:00Z' } },
+    ],
+  }, now);
+  assert.deepEqual(options.providers.map((p) => p.limited), [
+    { m1: '2026-12-04T13:00:00Z' },
+    { x: '2026-12-04T12:30:00Z', y: '2026-12-04T12:30:00Z' },
+    { z: null },
+    undefined,
+  ]);
 });
 
 test('picker options tolerate an empty or malformed gateway answer', () => {
@@ -54,6 +73,23 @@ test('session.create carries model + provider only when both are chosen', async 
   assert.equal(picked.model, 'claude-sonnet-5-5');
   assert.equal(picked.provider, 'anthropic');
   assert.equal('model' in partial || 'provider' in partial, false);
+});
+
+test('a model/provider pair the gateway rejects (invalid params) becomes a 400 with its message', async () => {
+  const gateway = new HermesGateway({ hermesHome: '/nonexistent' });
+  gateway.call = async () => { throw Object.assign(new Error('model gpt-x is not served by provider anthropic'), { code: -32602 }); };
+  await assert.rejects(gateway.createSession({ model: 'gpt-x', provider: 'anthropic' }), (err) => err.status === 400 && /not served/.test(err.message));
+  gateway.call = async () => { throw new Error('gateway connection closed'); };
+  await assert.rejects(gateway.createSession({}), (err) => err.status === undefined);
+});
+
+test('GET /api/models answers 503 while the gateway is offline', async () => {
+  const srv = await startServer({ HERMES_UI_TOKEN: 'test-board-token-0123456789' });
+  try {
+    const res = await fetch(`${srv.base}/api/models`, { headers: { Authorization: 'Bearer test-board-token-0123456789' } });
+    assert.equal(res.status, 503);
+    assert.match((await res.json()).error, /not connected/);
+  } finally { await srv.stop(); }
 });
 
 test('model options are read from the gateway with a long timeout', async () => {

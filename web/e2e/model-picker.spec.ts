@@ -10,7 +10,7 @@ const MODELS: ModelOptions = {
   current: { model: 'claude-opus-5-5', provider: 'anthropic' },
   providers: [
     { slug: 'anthropic', name: 'Anthropic', models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'] },
-    { slug: 'openrouter', name: 'OpenRouter', models: ['google/gemini-2.5-pro'] },
+    { slug: 'openrouter', name: 'OpenRouter', models: ['google/gemini-2.5-pro', 'openai/gpt-5'], limited: { 'openai/gpt-5': null } },
   ],
 }
 
@@ -43,7 +43,7 @@ test('a picked model is sent with the new chat', async ({ page }) => {
   const picker = page.getByRole('combobox', { name: 'Modell' })
   await expect(picker).toHaveText('Standard (claude-opus-5-5)')
   await picker.click()
-  await expect(page.getByRole('option')).toHaveCount(5)
+  await expect(page.getByRole('option')).toHaveCount(6)
   await page.getByRole('option', { name: 'claude-sonnet-5-5' }).click()
   await expect(picker).toHaveText('claude-sonnet-5-5')
   await send(page, 'Bitte mit Sonnet')
@@ -68,4 +68,24 @@ test('no picker when the backend cannot list models', async ({ page }) => {
   await send(page, 'Ohne Gateway-Liste')
   await expect.poll(() => created.length).toBe(1)
   expect(created[0]).not.toHaveProperty('model')
+})
+
+test('a rate-limited model is marked and cannot be picked', async ({ page }) => {
+  await openNewChat(page, MODELS)
+  await page.getByRole('combobox', { name: 'Modell' }).click()
+  const limited = page.getByRole('option', { name: /openai\/gpt-5/ })
+  await expect(limited).toContainText('limitiert')
+  await expect(limited).toHaveAttribute('aria-disabled', 'true')
+})
+
+test('closing the dialog without sending resets the model choice', async ({ page }) => {
+  await openNewChat(page, MODELS)
+  const picker = page.getByRole('combobox', { name: 'Modell' })
+  await picker.click()
+  await page.getByRole('option', { name: 'claude-sonnet-5-5' }).click()
+  await expect(picker).toHaveText('claude-sonnet-5-5')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Neuer Chat' }).last().click()
+  await expect(page.getByRole('combobox', { name: 'Modell' })).toHaveText('Standard (claude-opus-5-5)')
 })

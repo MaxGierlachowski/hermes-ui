@@ -296,6 +296,7 @@ function draftCard(d) {
     updatedAt: d.createdAt,
     messageCount: 0,
     test: !!d.test,
+    ...(d.model ? { model: d.model } : {}),
     pending: [],
     paseo: [],
     paseoNote: '',
@@ -620,6 +621,21 @@ setInterval(() => {
     try { reconcileOutbox(id); } catch (err) { console.error('outbox', err.message); }
   }
 }, 5000);
+
+// model.options probes providers and can take seconds: one answer serves every picker for MODELS_TTL_MS,
+// and concurrent requests share one gateway call.
+const MODELS_TTL_MS = 45000;
+let modelsCache = null; // { at, value } | { at, pending }
+async function modelOptionsCached() {
+  if (modelsCache && (modelsCache.pending || Date.now() - modelsCache.at < MODELS_TTL_MS)) return modelsCache.pending || modelsCache.value;
+  const pending = gateway.modelOptions().then((result) => pickerOptions(result));
+  modelsCache = { at: Date.now(), pending };
+  try {
+    const value = await pending;
+    modelsCache = { at: Date.now(), value };
+    return value;
+  } catch (err) { modelsCache = null; throw err; }
+}
 
 async function startSession({ title, text, images = [], audio = null, test = false, model, provider }) {
   const stamp = new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -1104,7 +1120,8 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p === '/api/models' && req.method === 'GET') {
-      return send(res, 200, pickerOptions(await gateway.modelOptions()));
+      if (!gateway.connected) return send(res, 503, { error: 'Hermes gateway not connected' });
+      try { return send(res, 200, await modelOptionsCached()); } catch (err) { return send(res, 502, { error: err.message }); }
     }
 
     if (p === '/api/sessions' && req.method === 'POST') {

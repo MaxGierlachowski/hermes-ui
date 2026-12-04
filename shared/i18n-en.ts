@@ -120,6 +120,8 @@ export const EN: Record<string, string> = {
   'Modell': 'Model',
   'Standard': 'Default',
   'Standard ({model})': 'Default ({model})',
+  'limitiert': 'rate-limited',
+  'limitiert bis {time}': 'rate-limited until {time}',
   'Nur lesen – Agents werden von Hermes gesteuert.': 'Read-only – agents are steered by Hermes.',
   'Oder frei antworten …': 'Or answer freely …',
   'Paseo-Agents': 'Paseo agents',

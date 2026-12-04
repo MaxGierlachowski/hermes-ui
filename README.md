@@ -220,7 +220,7 @@ launchctl load ~/Library/LaunchAgents/io.github.hermes-ui.plist
 - **Thread panel:**
   - Full transcript with tool calls (collapsible) and images, live streaming, stop button.
   - Composer with text, images (paste or drag & drop) and voice messages. Voice is recorded with MediaRecorder and transcribed by Hermes' own STT.
-- **New chat:** title, text, images or voice, "only create" (lands in New Task without starting), and a **model picker** that pins the model for that one chat. It lists the providers and models Hermes itself offers (`model.options`, providers you are signed in to only) and is hidden when the gateway cannot list them. Leave it on "Default" and the chat uses the gateway's configured model, as before.
+- **New chat:** title, text, images or voice, "only create" (lands in New Task without starting), and a **model picker** that pins the model for that one chat. It lists the providers and models Hermes itself offers (`model.options`, providers you are signed in to only) and is hidden when the gateway cannot list them (`/api/models` answers 503 while the gateway is offline; the list is cached for 45 s). Rate-limited models are marked with the time they free up and cannot be picked; a pair Hermes rejects comes back as a 400 with its message. Closing the dialog resets the choice; a draft card shows the model it will start with. Leave it on "Default" and the chat uses the gateway's configured model, as before.
 - **Approvals and questions:** shown on the card and inline in the thread.
   - Approval: approve with the options Hermes offers (once / session / always) or deny.
   - Clarify: answer with buttons, multi-select or free text, or skip. A countdown shows when Hermes gives a time limit.

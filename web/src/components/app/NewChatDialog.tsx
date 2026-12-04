@@ -18,6 +18,8 @@ const decodeChoice = (value: string): ModelChoice | undefined => {
   return { provider, model }
 }
 
+const clockTime = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+
 // The last answer, so reopening the dialog shows the picker at once while a fresh list loads.
 let cachedOptions: ModelOptions | null = null
 
@@ -48,9 +50,17 @@ function ModelPicker({ options, value, onChange }: { options: ModelOptions; valu
           {options.providers.map((provider) => (
             <SelectGroup key={provider.slug}>
               {grouped && <SelectLabel>{provider.name}</SelectLabel>}
-              {provider.models.map((model) => (
-                <SelectItem key={model} value={encodeChoice({ provider: provider.slug, model })}>{model}</SelectItem>
-              ))}
+              {provider.models.map((model) => {
+                // Rate-limited right now: shown so the list is complete, but not pickable.
+                const limited = provider.limited && model in provider.limited
+                const until = limited && provider.limited![model]
+                return (
+                  <SelectItem key={model} value={encodeChoice({ provider: provider.slug, model })} disabled={limited}>
+                    {model}
+                    {limited && <span className="text-muted-foreground">{until ? t('limitiert bis {time}', { time: clockTime(until) }) : t('limitiert')}</span>}
+                  </SelectItem>
+                )
+              })}
             </SelectGroup>
           ))}
         </SelectContent>
@@ -64,6 +74,8 @@ export function NewChatDialog({ open, onOpenChange, initialText }: { open: boole
   const [draft, setDraft] = useState(false)
   const [model, setModel] = useState(DEFAULT_MODEL)
   const options = useModelOptions(open)
+  // Closed without sending: the next new chat starts from the default again.
+  useEffect(() => { if (!open) setModel(DEFAULT_MODEL) }, [open])
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent mobileSheet className="gap-3 sm:max-w-xl">

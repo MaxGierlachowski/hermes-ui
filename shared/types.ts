@@ -66,6 +66,8 @@ export type Session = {
   pending: PendingPrompt[]
   paseo: PaseoChip[]
   paseoNote: string
+  /** Drafts only: the model the chat will start with (none = the gateway's default). */
+  model?: string
 }
 
 export type Attachment = { kind: 'image'; url: string } | { kind: 'audio'; url: string } | { kind: 'video'; url: string; name: string } | { kind: 'file'; name: string }
@@ -116,7 +118,8 @@ export type OutgoingMessage = { text: string; title?: string; test?: boolean; dr
 
 /** GET /api/models: what the "new chat" picker offers (Hermes' `model.options`, usable providers only). */
 export type ModelChoice = { model: string; provider: string }
-export type ModelOptions = { current: { model: string; provider: string | null } | null; providers: { slug: string; name: string; models: string[] }[] }
+/** `limited`: rate-limited models of the provider -> ISO time they free up (null = unknown). */
+export type ModelOptions = { current: { model: string; provider: string | null } | null; providers: { slug: string; name: string; models: string[]; limited?: Record<string, string | null> }[] }
 
 export type Tab = 'board' | 'inbox'
 
