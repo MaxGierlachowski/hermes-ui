@@ -1,6 +1,6 @@
 import '../global.css'
 import { useEffect } from 'react'
-import { LogBox, View } from 'react-native'
+import { LogBox, Platform, View } from 'react-native'
 import { Stack, router, DarkTheme, DefaultTheme, ThemeProvider, type ErrorBoundaryProps } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
 import * as SplashScreen from 'expo-splash-screen'
@@ -53,6 +53,8 @@ const navTheme = (dark: boolean) => {
 // and ?compose= wait until the app is connected.
 const startLink = takeStartLink()
 const pairFromLink = (link: string) => pair(link).then(() => router.replace('/')).catch((e) => toast(e instanceof Error ? e.message : String(e), 'error'))
+// Expo Router keeps a URL's hash as a route param and writes it back: the route starts from a clean '/'.
+const openRoute = (route: string) => { if (Platform.OS === 'web') router.replace('/'); openTarget(route) }
 
 export default function RootLayout() {
   const { colorScheme } = useColorScheme()
@@ -66,12 +68,12 @@ export default function RootLayout() {
     setupNotifications(false).catch(() => {})
     startKeepAlivePolicy()
     registerServiceWorker()
-    return onNavigateRequest(openTarget, pairFromLink)
+    return onNavigateRequest(openRoute, pairFromLink)
   }, [])
   useEffect(() => { if (auth !== 'unknown') SplashScreen.hideAsync() }, [auth])
   useEffect(() => {
     if (auth !== 'ok') return
-    if (startLink.route) { openTarget(startLink.route); startLink.route = null }
+    if (startLink.route) { openRoute(startLink.route); startLink.route = null }
     if (startLink.compose) { setSharedDraft({ text: startLink.compose, imageUri: null }); startLink.compose = null; showNewChat() }
   }, [auth])
   // Window background behind the edge-to-edge system bars = the page background of the theme.
