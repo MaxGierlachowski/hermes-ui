@@ -4,7 +4,7 @@
 //
 // It exists so that anyone, app reviewers included, can try the app without running a backend.
 import { File } from 'expo-file-system'
-import type { InboxItem, OpenItem, PaseoAgent, PaseoChip, PaseoItem, PendingPrompt, QuickChat, Session, ThreadMessage } from '@shared/types'
+import type { InboxItem, ModelOptions, OpenItem, PaseoAgent, PaseoChip, PaseoItem, PendingPrompt, QuickChat, Session, ThreadMessage } from '@shared/types'
 import { threadSummary } from '@shared/quick-chat'
 import type { Backend } from './connection'
 import { lang } from './i18n'
@@ -202,6 +202,18 @@ function automationItems(T: number): InboxItem[] {
   ]
 }
 
+/** GET /api/models of the demo: two signed-in providers, one model rate-limited for the next hour. */
+function demoModels(): ModelOptions {
+  const inAnHour = new Date(Math.ceil((Date.now() + 3600_000) / 60_000) * 60_000).toISOString()
+  return {
+    current: { model: 'claude-opus-5-5', provider: 'anthropic' },
+    providers: [
+      { slug: 'anthropic', name: 'Anthropic', models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'] },
+      { slug: 'openrouter', name: 'OpenRouter', models: ['google/gemini-2.5-pro', 'openai/gpt-5'], limited: { 'openai/gpt-5': inAnHour } },
+    ],
+  }
+}
+
 // ---------- the stand-in backend ----------
 type Json = Record<string, unknown>
 const reply = (status: number, body: unknown) => {
@@ -374,8 +386,12 @@ export class DemoBackend implements Backend {
    * `plugins: false`: no plugins (/demo?plugins=off), the home screen as without the plugin host; `enable`: plugins to
    * switch on that the demo leaves off (/demo?enable=example).
    */
-  constructor(opts: { longThread?: number; board?: number; limits?: boolean; plugins?: boolean; enable?: string[]; quick?: boolean } = {}) {
+  /** `models: false`: GET /api/models answers 503 like a backend whose gateway is offline (no model picker). */
+  private models: boolean
+
+  constructor(opts: { longThread?: number; board?: number; limits?: boolean; plugins?: boolean; enable?: string[]; quick?: boolean; models?: boolean } = {}) {
     this.data = build()
+    this.models = opts.models !== false
     if (opts.quick !== false) addQuick(this.data)
     if (opts.limits) addLimits(this.data)
     if (opts.longThread) addLongThread(this.data, opts.longThread)
@@ -472,13 +488,21 @@ export class DemoBackend implements Backend {
       this.play(id)
       return reply(200, { item: quickItem(d.sessions.get(id)!, d.messages.get(id)!) })
     }
+    // The "new chat" model picker: two providers, one model rate-limited for the next hour.
+    if (p === '/api/models' && method === 'GET') {
+      if (!this.models) return reply(503, { error: 'Hermes gateway not connected' })
+      return reply(200, demoModels())
+    }
     if (p === '/api/sessions' && method === 'POST') {
       const id = `demo-new-${this.nextId++}`
       const text = String(body.text || '') || L('(voice message)', '(Sprachnachricht)')
       const draft = !!body.draft
+      // A draft keeps its model + provider pair (both or neither, like the backend) and its card shows the model.
+      const model = draft && typeof body.model === 'string' && body.model && typeof body.provider === 'string' && body.provider ? body.model : undefined
       const session: Session = {
         ...[...d.sessions.values()][0], id, title: String(body.title || '') || text.slice(0, 60), source: 'kanban', column: draft ? 'new' : 'doing', autoColumn: draft ? 'new' : 'doing',
         running: !draft, draft, activity: '', initialPrompt: text, createdAt: now(), updatedAt: now(), messageCount: 1, pending: [], paseo: [], override: false,
+        ...(model ? { model } : {}),
       }
       d.sessions.set(id, session)
       d.messages.set(id, [{ id: this.nextId++, role: 'user', ts: now(), text }])
