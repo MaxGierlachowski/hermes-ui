@@ -1,24 +1,26 @@
 #!/usr/bin/env node
-// Screenshots of the real backend + web build in both auth modes, in Chromium and WebKit, desktop
+// Screenshots of the real backend + the web app (app/dist-web) in both auth modes, in Chromium and WebKit, desktop
 // (1440×900) and phone (390×844):
 //   - standalone (HERMES_UI_AUTH=token) at /, signed in with the board token,
 //   - proxy mode below /hermes/ behind a stand-in for agentbox's Caddy (strips the prefix like
 //     handle_path, sets X-Agentbox-User and the proxy secret), plus the 401 page without the headers.
 // Sample data: a generic state.db (chats, cron runs) and inbox entries from POST /api/notify.
 //
-//   npm -w web run build && node scripts/proxy-screens.mjs [out-dir]   (default docs/images/proxy-mode)
+//   npm run build && node scripts/proxy-screens.mjs [out-dir]   (default docs/images/proxy-mode)
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium, webkit } from '@playwright/test';
+import { createRequire } from 'node:module';
 import { startServer, fakeHermesSchema } from '../server/test/helpers/server.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// Playwright comes with the app's dev dependencies (npm --prefix app ci).
+const { chromium, webkit } = createRequire(path.join(root, 'app', 'package.json'))('@playwright/test');
 const out = path.resolve(process.argv[2] || path.join(root, 'docs/images/proxy-mode'));
 fs.mkdirSync(out, { recursive: true });
-const WEB_DIST = path.join(root, 'web/dist');
-if (!fs.existsSync(path.join(WEB_DIST, 'index.html'))) throw new Error('build the web UI first (npm -w web run build)');
+const WEB_DIST = path.join(root, 'app/dist-web');
+if (!fs.existsSync(path.join(WEB_DIST, 'index.html'))) throw new Error('build the web app first (npm run build)');
 
 const TOKEN = 'screens-board-token-0123456789';
 const SECRET = 'screens-proxy-secret-0123456789abcdef';
@@ -137,7 +139,7 @@ try {
           const ctx = await browser.newContext({ ...vp, locale: 'en-GB', colorScheme: 'light', serviceWorkers: 'block' });
           const page = await ctx.newPage();
           await page.goto(`http://127.0.0.1:${caddyNoAuth.port}/hermes/`);
-          await page.getByText('Not signed in').waitFor();
+          await page.getByTestId('sign-in-proxy').waitFor();
           await shoot(page, 'proxy-signed-out');
           await ctx.close();
         }

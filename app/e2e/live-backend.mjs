@@ -6,6 +6,7 @@
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
+import { needsBasePath, renderIndex, withBasePath } from '../../server/src/page.mjs'
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm', '.woff2': 'font/woff2', '.png': 'image/png', '.ttf': 'font/ttf' }
 const T = Math.floor(Date.now() / 1000)
@@ -44,11 +45,14 @@ export async function startBackend(server, testDir) {
       case '/api/plugins': return json({ plugins: [], viewVersion: 1, enabled: false })
     }
     if (p.startsWith('/api/')) return json({})
-    // The web export; index.html for every route.
+    // The web export at / (its placeholder base replaced, like e2e/serve.mjs); index.html for every route.
     const f = path.join(DIST, decodeURIComponent(p))
     const file = f.startsWith(DIST) && fs.existsSync(f) && fs.statSync(f).isFile() ? f : path.join(DIST, 'index.html')
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' })
-    fs.createReadStream(file).pipe(res)
+    const rel = path.relative(DIST, file).split(path.sep).join('/')
+    if (!needsBasePath(rel)) return fs.createReadStream(file).pipe(res)
+    const text = fs.readFileSync(file, 'utf8')
+    res.end(rel === 'index.html' ? renderIndex(text).replace(/\s*<meta name="hermes-ui-config"[^>]*>/, '') : withBasePath(text))
   })
   await new Promise((r) => backend.listen(0, '127.0.0.1', () => r(null)))
   return {

@@ -3,10 +3,10 @@ import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, View } f
 import { Redirect, router, useLocalSearchParams } from 'expo-router'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import * as Clipboard from 'expo-clipboard'
-import { ClipboardPaste, Laptop, PlayCircle, QrCode } from 'lucide-react-native'
+import { ClipboardPaste, Laptop, LogIn, PlayCircle, QrCode } from 'lucide-react-native'
 import { parsePairingLink } from '@shared/pairing'
-import { connectLocal, pair, startDemo, useStore } from '@/lib/store'
-import { startBuiltInBackend } from '@/lib/connection'
+import { bootstrap, connectLocal, pair, signInHere, startDemo, useStore } from '@/lib/store'
+import { pageConfig, startBuiltInBackend } from '@/lib/connection'
 import { isDesktop } from '@/lib/desktop'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -57,11 +57,12 @@ export default function PairScreen() {
             <View className="h-12 w-12 items-center justify-center rounded-xl bg-primary"><Text className="text-xl font-bold text-primary-foreground">H</Text></View>
             <View>
               <Text className="text-xl font-semibold">Hermes UI</Text>
-              <Text className="text-sm text-muted-foreground">{busy ? t('Gerät wird gekoppelt …') : t('Nicht verbunden')}</Text>
+              <Text className="text-sm text-muted-foreground">{busy ? t('Gerät wird gekoppelt …') : pageConfig ? t('Anmelden') : t('Nicht verbunden')}</Text>
             </View>
           </View>
+          {pageConfig && <SignInHere busy={busy} setBusy={setBusy} />}
           <Text className="text-touch leading-6 text-muted-foreground">
-            {t('Diese Oberfläche enthält keine Daten. Sie verbindet sich per iroh mit deinem Hermes-UI-Backend. Starte dort {cmd} (oder Fernzugriff → Gerät koppeln) und scanne den QR-Code – oder füge den Link hier ein.', { cmd: 'hermes-ui pair' })}
+            {pageConfig ? t('Oder dieses Gerät mit einem anderen Hermes-UI-Backend über iroh koppeln: den Kopplungslink (#iroh=…) hier einfügen.') : t('Diese Oberfläche enthält keine Daten. Sie verbindet sich per iroh mit deinem Hermes-UI-Backend. Starte dort {cmd} (oder Fernzugriff → Gerät koppeln) und scanne den QR-Code – oder füge den Link hier ein.', { cmd: 'hermes-ui pair' })}
           </Text>
           {Platform.OS !== 'web' && (
             <Button size="lg" onPress={() => router.push('/scan')} disabled={busy}>
@@ -82,7 +83,7 @@ export default function PairScreen() {
             </View>
             {!!(error || storeError) && <Text className="text-sm text-destructive">{error || storeError}</Text>}
           </View>
-          {Platform.OS === 'web' && <LocalBackend busy={busy} setBusy={setBusy} />}
+          {Platform.OS === 'web' && !pageConfig && <LocalBackend busy={busy} setBusy={setBusy} />}
           <View className="gap-2 border-t border-border pt-5">
             <Button variant="ghost" disabled={busy} onPress={async () => { await startDemo(); router.replace('/') }} accessibilityHint={t('Zeigt die App mit Beispieldaten, ohne Backend.')}>
               <Icon as={PlayCircle} size={18} />
@@ -93,6 +94,36 @@ export default function PairScreen() {
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
+  )
+}
+
+/**
+ * Web, served by the backend: sign in to that backend. Token mode: the board token (HERMES_UI_TOKEN),
+ * once per browser (device cookie). Proxy mode (an agentbox): the proxy signs users in, nothing to enter.
+ */
+function SignInHere({ busy, setBusy }: { busy: boolean; setBusy: (b: boolean) => void }) {
+  const [token, setToken] = useState('')
+  const [error, setError] = useState('')
+  if (pageConfig?.auth === 'proxy') {
+    return (
+      <View className="gap-3 border-b border-border pb-5" testID="sign-in-proxy">
+        <Text className="text-sm text-muted-foreground">{t('Diese Hermes UI läuft hinter einem Proxy, der die Anmeldung übernimmt. Melde dich dort an und öffne sie erneut.')}</Text>
+        <Button disabled={busy} onPress={() => bootstrap()}><Text>{t('Erneut versuchen')}</Text></Button>
+      </View>
+    )
+  }
+  const submit = async () => {
+    setError('')
+    setBusy(true)
+    try { await signInHere(token.trim()); router.replace('/') } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
+  }
+  return (
+    <View className="gap-2 border-b border-border pb-5" testID="sign-in-token">
+      <Input value={token} onChangeText={setToken} placeholder={t('Token (HERMES_UI_TOKEN aus .env)')} secureTextEntry autoCapitalize="none" autoCorrect={false} autoFocus editable={!busy} onSubmitEditing={() => token.trim() && submit()} />
+      <Button disabled={busy || !token.trim()} onPress={submit}><Icon as={LogIn} size={16} tone="primary-foreground" /><Text>{t('Anmelden')}</Text></Button>
+      {!!error && <Text className="text-sm text-destructive">{error}</Text>}
+      <Text className="text-xs text-muted-foreground">{t('Am Handy einfacher: am Rechner unter Fernzugriff „Gerät koppeln“ und den QR-Code scannen.')}</Text>
+    </View>
   )
 }
 

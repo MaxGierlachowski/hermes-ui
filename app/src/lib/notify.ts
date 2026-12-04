@@ -64,7 +64,7 @@ export const testNotification = () => Notifications.scheduleNotificationAsync({
 })
 
 /** Remote push: registers the FCM/APNs token with the backend. Resolves to the state for Settings. */
-export async function registerRemotePush(): Promise<'on' | 'unavailable' | 'denied' | 'backend-missing'> {
+export async function registerRemotePush(): Promise<'on' | 'unavailable' | 'denied' | 'backend-missing' | 'needs-install'> {
   if (!(await setupNotifications(true))) return 'denied'
   let token: Notifications.DevicePushToken
   try { token = await Notifications.getDevicePushTokenAsync() } catch { return 'unavailable' }

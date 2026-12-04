@@ -21,6 +21,8 @@ import { exitDemo, setPrefs, unpair, useStore } from '@/lib/store'
 import { applyTheme } from '@/lib/theme-mode'
 import { confirm } from '@/lib/confirm'
 import { automationPush, loadAutomationPush, saveAutomationPush, type AutomationPush } from '@/lib/push-settings'
+import { installState, onInstallChange, promptInstall, webPushEndpoint, type InstallState } from '@/lib/pwa'
+import { isDesktop } from '@/lib/desktop'
 import type { SettingsSection } from '@/lib/nav'
 import { relTime, t } from '@/lib/i18n'
 import { isWebDesktop as D } from '@/lib/web-input'
@@ -53,7 +55,24 @@ function GeneralSection() {
           onChange={(v) => { setTheme(v); applyTheme(v); AsyncStorage.setItem('hk_theme', v) }}
         />
       </SettingRow>
+      <InstallRow />
     </SettingsGroup>
+  )
+}
+
+/** Web: install the app (Chrome, Edge, Android: the browser's prompt; Safari: by hand). */
+function InstallRow() {
+  const [state, setState] = useState<InstallState>(installState)
+  useEffect(() => onInstallChange(() => setState(installState())), [])
+  if (state === 'none') return null
+  return (
+    <SettingRow
+      label={t('App installieren')}
+      testID="setting-install"
+      description={state === 'installed' ? t('Läuft als installierte App.') : state === 'prompt' ? t('Eigenes Fenster, Symbol auf dem Home-Bildschirm oder im Dock, Push bei geschlossenem Browser.') : t('In Safari: Teilen → Zum Home-Bildschirm (iPhone, iPad) oder Ablage → Zum Dock hinzufügen (Mac).')}
+    >
+      {state === 'prompt' && <Button variant="outline" size="sm" onPress={() => promptInstall()}><Text>{t('Installieren')}</Text></Button>}
+    </SettingRow>
   )
 }
 
@@ -88,6 +107,8 @@ function NotificationsSection() {
   const [auto, setAuto] = useState<AutomationPush>(automationPush())
   const pluginsOn = useStore((s) => s.plugins.some((p) => p.enabled))
   useEffect(() => { loadAutomationPush().then(setAuto) }, [])
+  // Web: a subscription this browser already has shows as on.
+  useEffect(() => { if (Platform.OS === 'web') webPushEndpoint().then((e) => { if (e) setPush('on') }) }, [])
   return (
     <>
       <SettingsGroup
@@ -106,12 +127,15 @@ function NotificationsSection() {
             <Segmented fit value={keep} options={[{ id: 'auto', label: t('Während Hermes arbeitet') }, { id: 'always', label: t('Immer') }, { id: 'off', label: t('Aus') }]} onChange={(v) => { setKeep(v); setKeepAliveMode(v) }} />
           </SettingRow>
         )}
-        {Platform.OS !== 'web' && (
+        {(Platform.OS !== 'web' || !isDesktop) && (
           <SettingRow
-            label={t('Push (FCM)')}
-            description={!push ? t('Benachrichtigungen auch bei geschlossener App') : push === 'on' ? t('Push ist aktiv.') : push === 'unavailable' ? t('Diese App-Version wurde ohne Firebase gebaut (google-services.json fehlt) – nur lokale Benachrichtigungen.') : push === 'denied' ? t('Benachrichtigungen sind nicht erlaubt.') : t('Das Backend kennt noch keinen nativen Push (Backend aktualisieren).')}
+            label={Platform.OS === 'web' ? t('Push (Web Push)') : t('Push (FCM)')}
+            description={!push ? t('Benachrichtigungen auch bei geschlossener App') : push === 'on' ? t('Push ist aktiv.') : push === 'denied' ? t('Benachrichtigungen sind nicht erlaubt.')
+              : push === 'needs-install' ? t('Auf dem iPhone und iPad kommt Push nur in der installierten App an: Teilen → Zum Home-Bildschirm, dann dort aktivieren.')
+              : push === 'unavailable' ? (Platform.OS === 'web' ? t('Dieser Browser kann keinen Web Push (oder die Seite läuft ohne HTTPS).') : t('Diese App-Version wurde ohne Firebase gebaut (google-services.json fehlt) – nur lokale Benachrichtigungen.'))
+              : t('Das Backend kennt noch keinen nativen Push (Backend aktualisieren).')}
           >
-            <Button variant="outline" size="sm" onPress={async () => setPush(await registerRemotePush())}><Text>{t('Aktivieren')}</Text></Button>
+            <Button variant="outline" size="sm" testID="setting-push" onPress={async () => setPush(await registerRemotePush())}><Text>{t('Aktivieren')}</Text></Button>
           </SettingRow>
         )}
       </SettingsGroup>

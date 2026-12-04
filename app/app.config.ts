@@ -110,7 +110,9 @@ const config: ExpoConfig = {
     // Foreground service type of "Stay connected in the background" (dataSync unless overridden).
     ['./plugins/with-keepalive-type', { type: env('HERMES_UI_FGS_TYPE', 'dataSync') }],
   ],
-  experiments: { typedRoutes: true },
+  // Web: the router's base path. web:export builds with a placeholder that the backend (and scripts/web-base.mjs
+  // for static copies) replaces with the real prefix, so one build works at / and below any base path.
+  experiments: { typedRoutes: true, ...(env('HERMES_UI_WEB_BASE') ? { baseUrl: env('HERMES_UI_WEB_BASE') } : {}) },
   extra: {
     ...(easProjectId ? { eas: { projectId: easProjectId } } : {}),
   },

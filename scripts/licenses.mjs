@@ -39,7 +39,6 @@ function npm(dir, where, workspace) {
 const ls = (dir, where, ws) => npm(dir, where, ws)
 process.env.npm_config_long = 'true'
 ls(root, 'server', 'server')
-ls(root, 'web', 'web')
 ls(path.join(root, 'app'), 'app')
 
 // Cargo: the iroh library (app/modules/expo-iroh/rust), without dev/build-only crates of the host tools.

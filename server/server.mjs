@@ -11,7 +11,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { loadConfig } from './src/config.mjs';
-import { renderIndex } from './src/page.mjs';
+import { needsBasePath, renderIndex, withBasePath } from './src/page.mjs';
 import { IrohGateway } from './src/iroh.mjs';
 import { t, setLang } from './src/i18n.mjs';
 import { Store } from './src/store.mjs';
@@ -1409,17 +1409,22 @@ async function readJson(req) {
   }
   return chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
 }
-const STATIC = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.json': 'application/json' };
+const STATIC = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.wasm': 'application/wasm', '.webmanifest': 'application/manifest+json', '.json': 'application/json', '.map': 'application/json', '.bcmap': 'application/octet-stream', '.pfb': 'application/octet-stream', '.icc': 'application/vnd.iccprofile' };
 const SECURITY_HEADERS = { 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' };
 const MEDIA = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.webm': 'audio/webm', '.mp4': 'audio/mp4', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.mp3': 'audio/mpeg', '.wav': 'audio/wav' };
 
-// index.html with <base href> and the page config (src/page.mjs), re-rendered when the build changes.
-let indexCache = null;
-function indexHtml() {
-  const file = path.join(WEB_DIST, 'index.html');
+// index.html with <base href> and the page config, and the JS bundles with the real base path
+// (src/page.mjs), re-rendered when the build changes.
+const builtCache = new Map();
+function builtFile(rel) {
+  const file = path.join(WEB_DIST, rel);
   const st = fs.statSync(file);
-  if (indexCache?.mtimeMs !== st.mtimeMs) indexCache = { mtimeMs: st.mtimeMs, body: renderIndex(fs.readFileSync(file, 'utf8'), cfg) };
-  return indexCache.body;
+  const hit = builtCache.get(rel);
+  if (hit?.mtimeMs === st.mtimeMs) return hit.body;
+  const text = fs.readFileSync(file, 'utf8');
+  const body = rel === 'index.html' ? renderIndex(text, cfg) : withBasePath(text, cfg.basePath);
+  builtCache.set(rel, { mtimeMs: st.mtimeMs, body });
+  return body;
 }
 
 const server = http.createServer(async (req, res) => {
@@ -1438,17 +1443,21 @@ const server = http.createServer(async (req, res) => {
   try {
     if (!p.startsWith('/api/')) {
       if (!cfg.ui) return send(res, 404, { error: 'headless: UI disabled (HERMES_UI_SERVE_UI=off)' });
-      // React build (web/dist); unknown paths fall back to index.html (client-side routes like /pair).
+      // The web build (app/dist-web); unknown paths fall back to index.html (client-side routes like /pair).
       let file = path.join(WEB_DIST, decodeURIComponent(p));
-      if (!file.startsWith(WEB_DIST) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(WEB_DIST, 'index.html');
-      if (!fs.existsSync(file)) return send(res, 503, { error: 'frontend not built – run npm run build' });
-      if (file === path.join(WEB_DIST, 'index.html')) {
-        res.writeHead(200, { 'Content-Type': STATIC['.html'], 'Cache-Control': 'no-cache', ...SECURITY_HEADERS });
-        return res.end(indexHtml());
+      if (!file.startsWith(WEB_DIST) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+        // A missing file of the build (an old bundle chunk after an update) is a 404, never index.html:
+        // the service worker must not cache a page under a script's name.
+        if (/^\/(_expo|assets|vendor)\//.test(p) || /\.(m?js|css|wasm|png|svg|woff2|json|webmanifest|map)$/.test(p)) return send(res, 404, { error: 'not found' });
+        file = path.join(WEB_DIST, 'index.html');
       }
-      const immutable = file.includes(`${path.sep}assets${path.sep}`);
-      res.writeHead(200, { 'Content-Type': STATIC[path.extname(file)] || 'application/octet-stream', 'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache', ...SECURITY_HEADERS });
-      return fs.createReadStream(file).pipe(res);
+      if (!fs.existsSync(file)) return send(res, 503, { error: 'frontend not built – run npm run build' });
+      const rel = path.relative(WEB_DIST, file).split(path.sep).join('/');
+      // Content-hashed file names (bundles, Expo assets): cached for good; everything else revalidates.
+      const immutable = rel.startsWith('_expo/static/') || rel.startsWith('assets/');
+      const headers = { 'Content-Type': STATIC[path.extname(file)] || 'application/octet-stream', 'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache', ...SECURITY_HEADERS };
+      res.writeHead(200, headers);
+      return needsBasePath(rel) ? res.end(builtFile(rel)) : fs.createReadStream(file).pipe(res);
     }
 
     if (cors(req, res) && req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }

@@ -1,12 +1,14 @@
 // Web / desktop notifications. Same API as notify.ts:
 //   - desktop app (macOS): UNUserNotificationCenter through the shell (`notification_permission`,
 //     `notify`): the system asks once, a click opens the chat. Elsewhere Tauri's notification plugin,
-//   - browser: the Notification API while the tab is open (Web Push like the shadcn UI is not wired
-//     up here yet, see docs/decisions/0012-universal-app.md).
+//   - browser: the Notification API while the tab is open, and Web Push (pwa.web.ts) for notifications
+//     with the app closed; a click opens the chat or inbox entry (public/sw.js).
 import type { InboxItem } from '@shared/types'
 import { invoke, isDesktop } from './desktop.web'
 import { targetUrl } from './notify-target'
 import { openTarget } from './nav'
+import { loadAutomationPush, rememberPushEndpoint } from './push-settings'
+import { enableWebPush, type WebPushResult } from './pwa'
 
 export const CHANNEL = 'hermes'
 
@@ -55,7 +57,13 @@ export async function testNotification() {
   setTimeout(() => notifyInboxItem({ id: 'test', kind: 'done', source: 'hermes', sessionId: null, title: null, text: 'Lokale Benachrichtigung funktioniert.', at: 0, read: true } as InboxItem, 'Hermes UI', 'Test'), 2000)
 }
 
-/** Remote push (FCM / APNs) is for the phone apps; on the desktop the app itself stays in the tray. */
-export async function registerRemotePush(): Promise<'on' | 'unavailable' | 'denied' | 'backend-missing'> {
-  return (await setupNotifications(true)) ? 'unavailable' : 'denied'
+/**
+ * Remote push. Browser: Web Push through the service worker (VAPID keys on the backend). Desktop app:
+ * none, the app itself stays in the tray. Must run inside a click handler (iOS).
+ */
+export async function registerRemotePush(): Promise<WebPushResult> {
+  if (isDesktop) return (await setupNotifications(true)) ? 'unavailable' : 'denied'
+  const r = await enableWebPush(await loadAutomationPush())
+  if (r.endpoint) rememberPushEndpoint(r.endpoint)
+  return r.state
 }

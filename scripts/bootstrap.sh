@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # One command from a fresh clone to a working setup (macOS; Linux for backend + web).
 #
-#   scripts/bootstrap.sh              backend + web: Node, npm ci, iroh-gateway, checks, tests, build
+#   scripts/bootstrap.sh              backend + web app: Node, npm ci (root and app/), iroh-gateway, checks, tests, build
 #   scripts/bootstrap.sh --mobile     + the app's toolchain (JDK 17, Android SDK/NDK, Rust, cargo-ndk,
 #                                       Xcode/CocoaPods on macOS) and the iroh library for Android/iOS
-#   scripts/bootstrap.sh --start      afterwards start backend, web dev server and the app's dev server
+#   scripts/bootstrap.sh --start      afterwards start the backend and the app's dev server
 #   --yes                             install missing tools with Homebrew / sdkmanager / rustup without asking
-#   --no-tests                        skip checks, tests and the web build
+#   --no-tests                        skip checks, tests and the web app build
 #
 # Versions come from .nvmrc, mise.toml, app/modules/expo-iroh/rust/rust-toolchain.toml and the
 # constants below; docs/development.md lists them. Nothing here touches secrets or data/: restore those
@@ -62,9 +62,10 @@ major="${node_v#v}"; major="${major%%.*}"
 (( major >= 24 )) || die "Node $node_v is too old (need ≥ 24, pinned $want_node)"
 [[ "$node_v" == "v$want_node" ]] && ok "node $node_v" || warn "node $node_v (pinned v$want_node; works, but CI uses the pin)"
 
-# ---------- backend + web ----------
-step "npm ci (server, web, shared)"
+# ---------- backend + web app ----------
+step "npm ci (server, shared) and app/ (the web app is the app's web export)"
 npm ci --no-audit --no-fund
+npm ci --prefix app --no-audit --no-fund
 ok "dependencies installed"
 
 step "iroh-gateway"
@@ -72,19 +73,17 @@ if node bin/hermes-ui.mjs install-gateway; then ok "iroh-gateway ready (verified
 else warn "could not download iroh-gateway now; the backend retries on its first start with --remote iroh"; fi
 
 if [[ $TESTS == 1 ]]; then
-  step "checks, tests, web build"
+  step "checks, tests, web app build"
   npm run check
   npm test
+  npm run typecheck
+  npm run test:app
   npm run build
-  ok "backend tests green, web/dist built"
+  ok "backend and app tests green, app/dist-web built"
 fi
 
 # ---------- mobile app ----------
 if [[ $MOBILE == 1 ]]; then
-  step "mobile app: npm ci"
-  npm ci --prefix app --no-audit --no-fund
-  ok "app dependencies installed"
-
   step "JDK 17"
   if [[ -z "${JAVA_HOME:-}" || ! -x "${JAVA_HOME:-}/bin/java" ]]; then
     JAVA_HOME="$( (/usr/libexec/java_home -v 17 2>/dev/null) || ls -d "$HOME"/Library/Java/JavaVirtualMachines/*17*/Contents/Home 2>/dev/null | head -1 || true)"
@@ -152,18 +151,17 @@ fi
 step "done"
 cat <<EOF
    Backend:   npm start            (http://127.0.0.1:\${HERMES_UI_PORT:-8787}; token is written to .env)
-   Web dev:   npm run dev          (Vite on :5173, proxies /api to the backend)
+   Web dev:   npm run dev          (Expo web dev server on :8081; connect with the backend URL + token)
    App:       cd app && npx expo run:android | npx expo run:ios   (dev client), then npm start
    Release:   npm run app:release:android   (docs/releasing.md)
    Secrets:   scripts/import-secrets.sh <backup.age>   (docs/secrets-and-state.md)
 EOF
 
 if [[ $START == 1 ]]; then
-  step "starting backend, web dev server and the app's dev server (Ctrl-C stops all)"
+  step "starting the backend and the app's dev server (Ctrl-C stops all)"
   pids=()
   trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT INT TERM
   node bin/hermes-ui.mjs serve & pids+=($!)
-  npm run dev & pids+=($!)
-  if [[ $MOBILE == 1 || -d app/node_modules ]]; then (cd app && npx expo start --dev-client) & pids+=($!); fi
+  if [[ $MOBILE == 1 ]]; then (cd app && npx expo start --dev-client) & pids+=($!); else npm run dev & pids+=($!); fi
   wait
 fi

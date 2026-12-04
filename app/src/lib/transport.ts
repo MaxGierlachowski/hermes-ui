@@ -11,7 +11,9 @@ import type { Backend } from './connection'
 
 /** Where the backend is. Native apps only reach it over iroh. */
 /** base: path prefix of the backend behind a reverse proxy (e.g. /hermes on an agentbox), see connection.ts. */
-export type Target = { kind?: 'iroh'; endpointId: string; relayUrl?: string; base?: string } | { kind: 'http'; baseUrl: string; token: string }
+export type Target = { kind?: 'iroh'; endpointId: string; relayUrl?: string; base?: string } | { kind: 'http'; baseUrl: string; token: string } | { kind: 'origin' }
+/** Only the web build can be served by a backend (transport.web.ts). */
+export const pageConfig = null as import('./page-config').PageConfig | null
 
 const GATEWAY_KEY = 'hermes-ui.gateway'
 const SECRET_KEY = 'hermes-ui.iroh-secret-key'
@@ -31,7 +33,7 @@ export async function forgetTarget() {
 
 /** Creates the endpoint (with the stored identity) and dials the gateway. */
 export async function openTransport(target: Target, timeoutMs: number): Promise<Backend> {
-  if (target.kind === 'http') throw new Error('HTTP backends are only supported on the desktop and web builds')
+  if (target.kind === 'http' || target.kind === 'origin') throw new Error('HTTP backends are only supported on the desktop and web builds')
   const gateway = { endpointId: target.endpointId, relayUrl: target.relayUrl }
   const t0 = Date.now()
   const secretKey = await SecureStore.getItemAsync(SECRET_KEY)
