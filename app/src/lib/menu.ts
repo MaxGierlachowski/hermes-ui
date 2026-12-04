@@ -3,8 +3,9 @@
 import { useSyncExternalStore } from 'react'
 import { nativeMenu } from './desktop'
 
-export type MenuItem = { id: string; text: string; enabled?: boolean; checked?: boolean; destructive?: boolean } | '-'
-export type MenuState = { items: MenuItem[]; at: { x: number; y: number; align?: 'left' | 'right' }; onPick: (id: string) => void } | null
+// `header`: a small heading over a group (not pickable); `hint`: a muted note after the text (e.g. "limited until 13:00").
+export type MenuItem = { id: string; text: string; enabled?: boolean; checked?: boolean; destructive?: boolean; header?: boolean; hint?: string } | '-'
+export type MenuState = { items: MenuItem[]; at: { x: number; y: number; align?: 'left' | 'right'; width?: number }; onPick: (id: string) => void } | null
 
 let menu: MenuState = null
 const listeners = new Set<() => void>()
@@ -15,7 +16,7 @@ export function useMenu() {
 }
 
 /** Opens a menu at a window position (the pointer for a right click, below a button for a dropdown). */
-export async function openMenu(items: MenuItem[], at: { x: number; y: number; align?: 'left' | 'right' }, onPick: (id: string) => void) {
-  const native = await nativeMenu(items.map((i) => (i === '-' ? i : { id: i.id, text: i.text, enabled: i.enabled, checked: i.checked })), onPick)
+export async function openMenu(items: MenuItem[], at: { x: number; y: number; align?: 'left' | 'right'; width?: number }, onPick: (id: string) => void) {
+  const native = await nativeMenu(items.map((i) => (i === '-' ? i : { id: i.id, text: i.hint ? `${i.text}  ·  ${i.hint}` : i.text, enabled: i.header ? false : i.enabled, checked: i.header ? undefined : i.checked })), onPick)
   if (!native) set({ items, at, onPick })
 }
