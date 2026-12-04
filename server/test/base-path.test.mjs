@@ -132,7 +132,7 @@ test('the real build: placeholder base, relative PWA files (if built)', { skip: 
   // Absolute URLs only below the placeholder (replaced when served); the rest relative to <base>.
   assert.doesNotMatch(html, new RegExp(`(src|href)="/(?!${BASE_PLACEHOLDER.slice(1)}/)`));
   assert.match(html, new RegExp(`<base href="${BASE_PLACEHOLDER}/"`));
-  assert.match(html, /<link rel="manifest" href="manifest.webmanifest"/);
+  assert.match(html, /<link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials"/);
   const manifest = JSON.parse(fs.readFileSync(path.join(realDist, 'manifest.webmanifest'), 'utf8'));
   assert.equal(manifest.start_url, './');
   assert.equal(manifest.scope, './');
