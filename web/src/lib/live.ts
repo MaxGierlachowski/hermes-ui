@@ -10,7 +10,7 @@
 // Works the same with the browser's EventSource and with iroh-fetch's (same API).
 
 export type Hello = { bootId: string; build: string | null; heartbeatMs: number; ts: number }
-export type ResyncReason = 'reconnect' | 'restart' | 'visible' | 'pageshow' | 'focus' | 'online'
+export type ResyncReason = 'reconnect' | 'restart' | 'visible' | 'pageshow' | 'online'
 
 type Options = {
   url: () => string
@@ -41,6 +41,8 @@ export class LiveEvents {
   #retry: ReturnType<typeof setTimeout> | undefined
   #watch: ReturnType<typeof setInterval> | undefined
   #hiddenAt = 0
+  /** The stream whose open already triggered a resync: its hello must not trigger a second one. */
+  #resyncedOn: EventSource | null = null
   #running = false
   #unlisten: (() => void) | null = null
 
@@ -81,7 +83,7 @@ export class LiveEvents {
     es.onopen = mine(() => {
       this.#lastSeen = this.#openedAt = Date.now()
       this.#opts.onLive(true)
-      if (this.#everOpened) this.#opts.onResync('reconnect')
+      if (this.#everOpened) { this.#resyncedOn = es; this.#opts.onResync('reconnect') }
       this.#everOpened = true
     })
     es.onerror = mine(() => {
@@ -101,7 +103,10 @@ export class LiveEvents {
       this.#hello = h
       this.#bootId = h.bootId
       this.#opts.onHello?.(h)
-      if (restarted) this.#opts.onResync('restart')
+      // After a backend restart the reopened stream fires onopen (reconnect resync) and then a hello with
+      // the new boot id: that resync already fetched from the new process, so one is enough.
+      if (restarted && this.#resyncedOn !== es) this.#opts.onResync('restart')
+      this.#resyncedOn = null
     })
     listen('ping', () => {})
     for (const [name, fn] of Object.entries(this.#opts.on)) listen(name, fn)
@@ -111,7 +116,8 @@ export class LiveEvents {
     clearTimeout(this.#retry)
     this.#es?.close()
     this.#es = null
-    const delay = BACKOFF_MS[Math.min(this.#attempt, BACKOFF_MS.length - 1)]
+    // ±20 % jitter: clients that lost the same backend do not all come back in the same instant.
+    const delay = BACKOFF_MS[Math.min(this.#attempt, BACKOFF_MS.length - 1)] * (0.8 + Math.random() * 0.4)
     this.#attempt++
     this.#retry = setTimeout(() => this.#connect(), delay)
   }
@@ -140,7 +146,7 @@ export class LiveEvents {
     }
   }
 
-  /** The app is back (visible, restored from the back-forward cache, focused, online). */
+  /** The app is back (visible, restored from the back-forward cache, online). */
   wake(why: ResyncReason) {
     if (!this.#running || !this.#opts.enabled()) return
     const now = Date.now()
@@ -159,16 +165,13 @@ export class LiveEvents {
       this.#hiddenAt = 0
     }
     const onPageShow = (e: PageTransitionEvent) => { if (e.persisted) this.wake('pageshow') }
-    const onFocus = () => this.wake('focus')
     const onOnline = () => this.wake('online')
     document.addEventListener('visibilitychange', onVisibility)
     window.addEventListener('pageshow', onPageShow)
-    window.addEventListener('focus', onFocus)
     window.addEventListener('online', onOnline)
     return () => {
       document.removeEventListener('visibilitychange', onVisibility)
       window.removeEventListener('pageshow', onPageShow)
-      window.removeEventListener('focus', onFocus)
       window.removeEventListener('online', onOnline)
     }
   }

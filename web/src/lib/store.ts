@@ -390,17 +390,13 @@ export const connectEvents = () => live.start()
 // connection state). Runs coalesced: a trigger during a run queues exactly one more run.
 let resyncing: Promise<void> | null = null
 let resyncAgain = false
-let lastResync = 0
 export function resync(why: ResyncReason = 'reconnect'): Promise<void> {
-  // Focus fires on every window switch: skip it right after a resync.
-  if (why === 'focus' && Date.now() - lastResync < 5000) return resyncing || Promise.resolve()
   // A missed `reload final` would leave a finished reply "streaming"; the thread refetch has the full text.
   if (why === 'reconnect' || why === 'restart') set({ streaming: null })
   if (resyncing) { resyncAgain = true; return resyncing }
   resyncing = (async () => {
     do {
       resyncAgain = false
-      lastResync = Date.now()
       const id = state.openId
       await Promise.all([loadSessions({ quiet: true }), loadInbox({ quiet: true }), loadRemote({ quiet: true }), id ? refreshThread(id, { quiet: true }) : null])
     } while (resyncAgain && state.auth === 'ok')
@@ -408,7 +404,8 @@ export function resync(why: ResyncReason = 'reconnect'): Promise<void> {
   return resyncing
 }
 
-// A backend that serves a newer UI build than the one running here: reload, but never mid-typing and
+// A backend that serves a newer UI build than the one running here: reload, but never while something is
+// unsent (typed text, attached images, a voice note or a running recording) and
 // at most once per build. Only when the backend serves this UI (a static host has its own builds).
 declare const __HERMES_UI_BUILD__: string
 let newBuild: string | null = null
@@ -416,15 +413,16 @@ function checkBuild(build: string | null) {
   if (!import.meta.env.PROD || !build || build === __HERMES_UI_BUILD__ || getConnection().mode !== 'local') return
   if (sessionStorage.getItem('hk_reload_build') === build) return
   newBuild = build
-  if (document.visibilityState === 'hidden' && !typing()) { reloadForBuild(); return }
+  if (document.visibilityState === 'hidden' && !unsent()) { reloadForBuild(); return }
   toast(t('Neue Version verfügbar'), { id: 'new-build', duration: Infinity, action: { label: t('Neu laden'), onClick: reloadForBuild } })
 }
 function reloadForBuild() {
   if (newBuild) sessionStorage.setItem('hk_reload_build', newBuild)
   location.reload()
 }
-const typing = () => Array.from(document.querySelectorAll<HTMLTextAreaElement | HTMLInputElement>('textarea, input[type=text], input:not([type])')).some((el) => el.value.trim())
-if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (newBuild && document.visibilityState === 'hidden' && !typing()) reloadForBuild() })
+// Composers mark attachments, voice notes and recordings with data-unsent (see Composer).
+const unsent = () => !!document.querySelector('[data-unsent]') || Array.from(document.querySelectorAll<HTMLTextAreaElement | HTMLInputElement>('textarea, input[type=text], input:not([type])')).some((el) => el.value.trim())
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (newBuild && document.visibilityState === 'hidden' && !unsent()) reloadForBuild() })
 
 // ---------- startup ----------
 // 1. a pairing link (#iroh=…&pair=…[&base=…]) → connect over iroh and redeem the code at {base}/api/pair/redeem
