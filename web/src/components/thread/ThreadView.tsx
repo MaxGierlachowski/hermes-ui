@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AlertTriangle, Archive, Bell, ShieldCheck, ChevronRight, CircleStop, Clock, CornerDownRight, FileText, FlaskConical, RotateCcw, Webhook, Wrench, X, Zap } from 'lucide-react'
 import { ChatContainerContent, ChatContainerRoot, ChatContainerScrollAnchor } from '@/components/ui/chat-container'
 import { Markdown } from '@/components/ui/markdown'
@@ -47,32 +47,69 @@ function ToolChip({ m }: { m: ThreadMessage }) {
   )
 }
 
-/** Scroll near the top of a long chat: fetch the next older page, keep the view anchored on the
- *  same message instead of jumping (prepending above the viewport would otherwise yank it down). */
+// The first message at least partly in view, and where it is: the anchor that must not move when an
+// older page is prepended above it (scrollHeight changes say nothing about where growth happened).
+function firstVisible(scrollEl: HTMLElement) {
+  const top = scrollEl.getBoundingClientRect().top
+  for (const el of scrollEl.querySelectorAll<HTMLElement>('[id^="msg-"]')) {
+    const r = el.getBoundingClientRect()
+    if (r.bottom > top) return { el, top: r.top }
+  }
+  return null
+}
+
+/** Scroll near the top of a long chat: fetch the next older page and keep the first visible message
+ *  where it was. Armed only once the thread has settled at its newest message (use-stick-to-bottom's
+ *  opening scroll passes the top while it runs) or the user scrolls by hand (e.g. after a search jump). */
 function LoadOlder({ sessionId }: { sessionId: string }) {
   const hasMore = useBoard((s) => s.hasMoreOlder)
   const loading = useBoard((s) => s.loadingOlder)
+  const firstId = useBoard((s) => s.messages.find((m) => m.id != null)?.id)
   const { scrollRef } = useStickToBottomContext()
   const sentinelRef = useRef<HTMLDivElement>(null)
+  const anchor = useRef<{ el: HTMLElement; top: number } | null>(null)
+  const [armed, setArmed] = useState(false)
+
+  useEffect(() => {
+    const scrollEl = scrollRef.current
+    if (armed || !hasMore || !scrollEl) return
+    const settled = () => { if (scrollEl.scrollHeight - scrollEl.clientHeight - scrollEl.scrollTop <= 2) setArmed(true) }
+    const byHand = () => setArmed(true)
+    const hand = ['wheel', 'touchstart', 'keydown'] as const
+    scrollEl.addEventListener('scroll', settled, { passive: true })
+    for (const e of hand) scrollEl.addEventListener(e, byHand, { passive: true })
+    settled()
+    return () => {
+      scrollEl.removeEventListener('scroll', settled)
+      for (const e of hand) scrollEl.removeEventListener(e, byHand)
+    }
+  }, [armed, hasMore, scrollRef])
+
   useEffect(() => {
     const scrollEl = scrollRef.current
     const sentinel = sentinelRef.current
-    if (!scrollEl || !sentinel || !hasMore) return
+    if (!armed || !hasMore || loading || !scrollEl || !sentinel) return
     const io = new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting || loading) return
-      const prevHeight = scrollEl.scrollHeight
-      const prevTop = scrollEl.scrollTop
-      loadOlderMessages(sessionId).then(() => {
-        requestAnimationFrame(() => { scrollEl.scrollTop = prevTop + (scrollEl.scrollHeight - prevHeight) })
-      })
+      if (!entry.isIntersecting) return
+      io.disconnect()
+      loadOlderMessages(sessionId, () => { anchor.current = firstVisible(scrollEl) })
     }, { root: scrollEl, rootMargin: '300px 0px 0px 0px' })
-    // Opening a thread jumps to the bottom first ("initial" scroll); observing right away would
-    // catch that transient top-of-page frame and eagerly load history nobody scrolled to yet.
-    let raf = requestAnimationFrame(() => { raf = requestAnimationFrame(() => io.observe(sentinel)) })
-    return () => { cancelAnimationFrame(raf); io.disconnect() }
-  }, [scrollRef, hasMore, loading, sessionId])
+    io.observe(sentinel)
+    return () => io.disconnect()
+  }, [armed, hasMore, loading, scrollRef, sessionId])
+
+  // The older page is in the DOM: move the view by exactly as much as the anchor moved (0 where the
+  // browser's own scroll anchoring already did it).
+  useLayoutEffect(() => {
+    const a = anchor.current
+    const scrollEl = scrollRef.current
+    if (!a || loading || !scrollEl) return
+    anchor.current = null
+    if (a.el.isConnected) scrollEl.scrollTop += a.el.getBoundingClientRect().top - a.top
+  }, [firstId, loading, scrollRef])
+
   if (!hasMore) return null
-  return <div ref={sentinelRef} className="flex justify-center py-3"><Loader variant="dots" size="sm" /></div>
+  return <div ref={sentinelRef} data-testid="load-older" className="flex justify-center py-3"><Loader variant="dots" size="sm" /></div>
 }
 
 /** Search hit: stop following the bottom, scroll the message into view and mark it briefly. */
@@ -433,7 +470,7 @@ export function ThreadView({ onClose }: { onClose?: () => void }) {
         <ChatContainerContent className="flex flex-col gap-4 px-4 py-4">
           {loading && !messages.length && <div className="flex justify-center py-8"><Loader variant="dots" /></div>}
           {!loading && !messages.length && !streaming && <div className="py-8 text-center text-sm text-muted-foreground">{t('Noch keine Nachrichten.')}</div>}
-          <LoadOlder sessionId={session.id} />
+          <LoadOlder key={session.id} sessionId={session.id} />
           <PaseoCtx.Provider value={{ chips: session.paseo || [], open: openAgent }}>
             {messages.map((m, i) => <MessageRow key={m.id ?? `l${i}`} m={m} />)}
           </PaseoCtx.Provider>

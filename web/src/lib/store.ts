@@ -140,7 +140,8 @@ export async function openThread(id: string | null, opts: { highlight?: number; 
   if (id && opts.session && !state.sessions[id]) upsert(opts.session)
   set({ openId: id, messages: [], loadingThread: !!id, hasMoreOlder: false, loadingOlder: false, highlight: opts.highlight ?? null, highlightQuery: opts.query || '', streaming: state.streaming?.id === id ? state.streaming : null })
   writeHash()
-  if (id) await refreshThread(id)
+  loadedThread = null
+  if (id) await refreshThread(id, { around: opts.highlight })
 }
 
 export const clearHighlight = () => set({ highlight: null })
@@ -154,36 +155,56 @@ export async function searchChats(q: string, archived: boolean, signal?: AbortSi
   return api<{ q: string; title: SearchHit[]; content: SearchHit[] }>(`/api/search?q=${encodeURIComponent(q)}${archived ? '&archived=1' : ''}`, { signal })
 }
 
+// The thread whose first window has landed (openThread resets it): until then a fresh window replaces
+// whatever is there and its hasMore counts.
+let loadedThread: string | null = null
+
 // The latest window keeps the thread view fast for long chats; anything older than it the user
-// already scrolled to stays put across a background refresh (reconnect, a new message arriving) —
-// only loadOlderMessages() is authoritative about whether more is still available further back.
-function mergeMessages(existing: ThreadMessage[], fresh: ThreadMessage[]) {
-  if (!existing.length) return fresh
-  const minFreshId = fresh.find((m) => m.id != null)?.id
-  const older = minFreshId == null ? existing : existing.filter((m) => m.id != null && m.id < minFreshId)
-  return [...older, ...fresh]
+// already scrolled to stays put across a background refresh (reconnect, a new message arriving).
+// A fresh window that does not reach back to what is loaded (more new rows than one window, e.g. after
+// sleep) would leave a silent hole: then the fresh window replaces everything, with its own hasMore.
+function mergeWindow(id: string, fresh: ThreadMessage[], hasMore: boolean): Pick<State, 'messages' | 'hasMoreOlder'> {
+  const existing = state.messages
+  const first = loadedThread !== id
+  loadedThread = id
+  const freshMin = fresh.find((m) => m.id != null)?.id
+  const known = existing.filter((m) => m.id != null)
+  if (first || freshMin == null || !known.length) return { messages: fresh, hasMoreOlder: first || !known.length ? hasMore : state.hasMoreOlder }
+  const gap = hasMore && known[known.length - 1].id! < freshMin
+  if (gap || freshMin <= known[0].id!) return { messages: fresh, hasMoreOlder: hasMore }
+  return { messages: [...known.filter((m) => m.id! < freshMin), ...fresh], hasMoreOlder: state.hasMoreOlder }
 }
 
-export async function refreshThread(id: string, { quiet }: Quiet = {}) {
+/** A window from the backend (thread refresh, send, outbox action) into the open thread. */
+function applyWindow(id: string, messages: ThreadMessage[], hasMore = false) {
+  if (state.openId !== id) return
+  const merged = mergeWindow(id, messages, hasMore)
+  set({ ...merged, messages: withPending(id, merged.messages), loadingThread: false })
+}
+
+export async function refreshThread(id: string, { quiet, around }: Quiet & { around?: number } = {}) {
   try {
-    const { session, messages, hasMore } = await api<{ session: Session; messages: ThreadMessage[]; hasMore?: boolean }>(`/api/sessions/${encodeURIComponent(id)}`)
+    const q = around != null ? `?around=${around}` : ''
+    const { session, messages, hasMore } = await api<{ session: Session; messages: ThreadMessage[]; hasMore?: boolean }>(`/api/sessions/${encodeURIComponent(id)}${q}`)
     if (state.openId !== id) return
     upsert(session)
-    const hadOlder = state.messages.length > 0
-    set({ messages: withPending(id, mergeMessages(state.messages, messages)), loadingThread: false, hasMoreOlder: hadOlder ? state.hasMoreOlder : !!hasMore })
+    applyWindow(id, messages, !!hasMore)
   } catch (err) { set({ loadingThread: false }); fail(err, quiet) }
 }
 
 // Scrolled to the top of the thread: fetch the next older page and prepend it. The caller
-// (ThreadView) is responsible for keeping the visible scroll position stable across the prepend.
-export async function loadOlderMessages(id: string) {
+// (ThreadView) keeps the visible scroll position stable; `beforePrepend` runs right before the page
+// lands, when what the user sees is final (they may have scrolled while it loaded).
+export async function loadOlderMessages(id: string, beforePrepend?: () => void) {
   if (state.openId !== id || state.loadingOlder || !state.hasMoreOlder) return
   const oldest = state.messages.find((m) => m.id != null)?.id
   if (oldest == null) return
   set({ loadingOlder: true })
   try {
     const { messages, hasMore } = await api<{ messages: ThreadMessage[]; hasMore: boolean }>(`/api/sessions/${encodeURIComponent(id)}/messages?before=${oldest}`)
-    if (state.openId !== id) return
+    // Another thread, or a refresh replaced the window meanwhile: this page no longer joins up.
+    if (state.openId !== id || state.messages.find((m) => m.id != null)?.id !== oldest) { if (state.openId === id) set({ loadingOlder: false }); return }
+    beforePrepend?.()
     set({ messages: [...messages, ...state.messages], hasMoreOlder: hasMore, loadingOlder: false })
   } catch (err) { set({ loadingOlder: false }); handle(err) }
 }
@@ -318,7 +339,7 @@ export async function createChat(msg: OutgoingMessage) {
 }
 
 export async function sendMessage(id: string, msg: OutgoingMessage) {
-  let res: { session: Session; messages?: ThreadMessage[] }
+  let res: { session: Session; messages?: ThreadMessage[]; hasMore?: boolean }
   try {
     res = await api(`/api/sessions/${encodeURIComponent(id)}/messages`, { method: 'POST', json: msg })
   } catch (err) {
@@ -330,14 +351,14 @@ export async function sendMessage(id: string, msg: OutgoingMessage) {
   }
   if (res.session && res.session.id !== id) { remove(id); upsert(res.session, true); openThread(res.session.id); return }
   if (res.session) upsert(res.session)
-  if (res.messages && state.openId === id) set({ messages: res.messages })
+  if (res.messages) applyWindow(id, res.messages, !!res.hasMore)
 }
 
 async function outboxAction(sessionId: string, outboxId: string, retry: boolean) {
   try {
-    const res = await api<{ session: Session; messages: ThreadMessage[] }>(`/api/outbox/${outboxId}${retry ? '/retry' : ''}`, { method: retry ? 'POST' : 'DELETE' })
+    const res = await api<{ session: Session; messages: ThreadMessage[]; hasMore?: boolean }>(`/api/outbox/${outboxId}${retry ? '/retry' : ''}`, { method: retry ? 'POST' : 'DELETE' })
     if (res.session) upsert(res.session)
-    if (state.openId === sessionId) set({ messages: res.messages })
+    applyWindow(sessionId, res.messages, !!res.hasMore)
   } catch (err) { handle(err); refreshThread(sessionId) }
 }
 export const retryOutbox = (sessionId: string, outboxId: string) => outboxAction(sessionId, outboxId, true)

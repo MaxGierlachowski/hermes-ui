@@ -65,3 +65,34 @@ test('messagesPage only sees the live transcript, same filter as messages()', ()
   const { rows } = store.messagesPage('s', { limit: 10 });
   assert.deepEqual(rows.map((r) => r.id), [1, 4]);
 });
+
+test('messagesAround: a few rows before the hit and everything after it, hasMore for what lies further back', () => {
+  const rows = Array.from({ length: 30 }, (_, i) => ({ id: i + 1, role: 'user', content: `m${i + 1}` }));
+  const store = fixture(rows);
+  const far = store.messagesAround('s', 15, { context: 3 });
+  assert.deepEqual([far.rows[0].id, far.rows.at(-1).id, far.hasMore], [12, 30, true]);
+  const start = store.messagesAround('s', 2, { context: 3 });
+  assert.deepEqual([start.rows[0].id, start.hasMore], [1, false]);
+});
+
+test('lastUserIdBefore and toolCallsFor look behind a page boundary', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-ui-store-'));
+  const file = path.join(dir, 'state.db');
+  const setup = new DatabaseSync(file);
+  setup.exec(`CREATE TABLE messages (
+      id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, tool_calls TEXT,
+      tool_name TEXT, tool_call_id TEXT, timestamp REAL, display_kind TEXT, display_metadata TEXT,
+      compacted INTEGER DEFAULT 0, active INTEGER DEFAULT 1);`);
+  setup.exec(`INSERT INTO messages (id, session_id, role, content, tool_calls, timestamp) VALUES
+    (1, 's', 'user', 'a', NULL, 1),
+    (2, 's', 'assistant', '', '[{"id":"call_a%1","function":{"name":"mcp__paseo__paseo_create_agent","arguments":"{}"}}]', 2),
+    (3, 's', 'user', 'b', NULL, 3),
+    (4, 's', 'assistant', 'c', NULL, 4)`);
+  setup.close();
+  const store = new Store(file);
+  assert.equal(store.lastUserIdBefore('s', 4), 3);
+  assert.equal(store.lastUserIdBefore('s', 1), null);
+  assert.match(store.toolCallsFor('s', 'call_a%1', 4), /call_a%1/);
+  assert.equal(store.toolCallsFor('s', 'call_a_1', 4), null); // LIKE wildcards in the id are literal
+  assert.equal(store.toolCallsFor('s', 'call_a%1', 2), null);
+});

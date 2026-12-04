@@ -27,12 +27,14 @@ export function fakeUi(dir) {
 
 /**
  * @param {Record<string,string>} env extra environment (HERMES_UI_AUTH, HERMES_UI_BASE_PATH, …)
- * @param {{ sessions?: Parameters<typeof fakeHermesState>[1] }} [opts] Hermes sessions to put into state.db
+ * @param {{ sessions?: Parameters<typeof fakeHermesState>[1], board?: object }} [opts] Hermes sessions to put into
+ *   state.db, and the board's own state (data/board.json) to start with
  * @returns {Promise<{ port: number, base: string, log: () => string, stop: () => Promise<void> }>}
  */
-export async function startServer(env = {}, { sessions } = {}) {
+export async function startServer(env = {}, { sessions, board } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-ui-test-'));
   if (sessions) await fakeHermesState(path.join(tmp, 'hermes', 'state.db'), sessions);
+  if (board) { fs.mkdirSync(path.join(tmp, 'data'), { recursive: true }); fs.writeFileSync(path.join(tmp, 'data', 'board.json'), JSON.stringify(board)); }
   const port = await freePort();
   const child = spawn(process.execPath, [path.join(ROOT, 'bin', 'hermes-ui.mjs'), 'serve'], {
     env: {

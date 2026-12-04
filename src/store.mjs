@@ -8,6 +8,10 @@ const SESSION_COLS = `s.id, s.source, s.created_source, s.title, s.started_at, s
   s.last_activity_at, s.last_activity_description, s.message_count, s.tool_call_count,
   s.archived, s.hidden, s.parent_session_id, s.profile_name, s.model`;
 
+// The live transcript (see messages()) and the columns the thread reads, shared by the paged queries.
+const LIVE_ROWS = `session_id = ? AND role IN ('user','assistant','tool') AND compacted = 0 AND active = 1`;
+const MESSAGE_COLS = `id, role, content, tool_calls, tool_name, tool_call_id, timestamp, display_kind, display_metadata`;
+
 export class Store {
   constructor(path) {
     this.path = path;
@@ -91,8 +95,8 @@ export class Store {
   // whether anything older than the returned window still exists.
   messagesPage(id, { beforeId = null, limit = 60 } = {}) {
     if (!this.db) return { rows: [], hasMore: false };
-    const cols = `id, role, content, tool_calls, tool_name, tool_call_id, timestamp, display_kind, display_metadata`;
-    const where = `session_id = ? AND role IN ('user','assistant','tool') AND compacted = 0 AND active = 1`;
+    const cols = MESSAGE_COLS;
+    const where = LIVE_ROWS;
     const rows = beforeId
       ? this.db.prepare(`SELECT ${cols} FROM messages WHERE ${where} AND id < ? ORDER BY id DESC LIMIT ?`).all(id, beforeId, limit + 1)
       : this.db.prepare(`SELECT ${cols} FROM messages WHERE ${where} ORDER BY id DESC LIMIT ?`).all(id, limit + 1);
@@ -100,6 +104,31 @@ export class Store {
     if (hasMore) rows.pop(); // DESC order: the last row is the oldest fetched, i.e. the one beyond the page
     rows.reverse();
     return { rows, hasMore };
+  }
+
+  // A search hit far back: `context` rows before `aroundId` and everything after it up to the newest
+  // row, so the window stays contiguous with what live updates append (no hole for the client to track).
+  messagesAround(id, aroundId, { context = 10 } = {}) {
+    if (!this.db) return { rows: [], hasMore: false };
+    const start = this.db.prepare(`SELECT id FROM messages WHERE ${LIVE_ROWS} AND id < ? ORDER BY id DESC LIMIT 1 OFFSET ?`).get(id, aroundId, context - 1);
+    const from = start ? start.id : 0;
+    const rows = this.db.prepare(`SELECT ${MESSAGE_COLS} FROM messages WHERE ${LIVE_ROWS} AND id >= ? ORDER BY id`).all(id, from);
+    const hasMore = !!start && !!this.db.prepare(`SELECT 1 FROM messages WHERE ${LIVE_ROWS} AND id < ? LIMIT 1`).get(id, from);
+    return { rows, hasMore };
+  }
+
+  // The last user row before `beforeId`: board-uploaded media sent before it belong to it (or earlier),
+  // never to a row of a page that starts after it.
+  lastUserIdBefore(id, beforeId) {
+    if (!this.db) return null;
+    return this.db.prepare(`SELECT max(id) AS id FROM messages WHERE ${LIVE_ROWS} AND role = 'user' AND id < ?`).get(id, beforeId)?.id ?? null;
+  }
+
+  // The assistant row whose tool_calls define `callId`, for a tool row whose call sits on an older page.
+  toolCallsFor(id, callId, beforeId) {
+    if (!this.db) return null;
+    const like = `%${String(callId).replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    return this.db.prepare(`SELECT tool_calls FROM messages WHERE session_id = ? AND role = 'assistant' AND id < ? AND tool_calls LIKE ? ESCAPE '\\' ORDER BY id DESC LIMIT 1`).get(id, beforeId, like)?.tool_calls ?? null;
   }
 
   // Hermes' durable FIFO per session (gateway-owned sessions): a prompt sent while a turn runs waits
