@@ -1,0 +1,72 @@
+# iOS build on a macOS runner (free for public repositories).
+#
+# Every change to app/ on main and every pull request only checks that the app compiles (unsigned). A tag app-v* or a manual start
+# signs the app and uploads it to TestFlight once these are set (docs/releasing.md):
+#   variable APPLE_TEAM_ID     Team ID (developer.apple.com, Membership)
+#   secret   ASC_KEY_ID        App Store Connect team key with the Admin role
+#   secret   ASC_ISSUER_ID
+#   secret   ASC_KEY_P8        content of AuthKey_<id>.p8
+# The app record (bundle id HERMES_UI_APP_ID) has to exist in App Store Connect before the first upload.
+# Repository variables (optional): HERMES_UI_APP_ID, HERMES_UI_APP_NAME, HERMES_UI_LINK_HOST, HERMES_UI_LINK_PATH.
+name: iOS
+
+on:
+  push:
+    branches: [main]
+    paths: [app/**, shared/**, .github/workflows/ios.yml, .github/scripts/ios-build.sh]
+    tags: ['app-v*']
+  pull_request:
+    paths: [app/**, shared/**, .github/workflows/ios.yml, .github/scripts/ios-build.sh]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: app
+    env:
+      HERMES_UI_APP_ID: ${{ vars.HERMES_UI_APP_ID }}
+      HERMES_UI_APP_NAME: ${{ vars.HERMES_UI_APP_NAME }}
+      HERMES_UI_LINK_HOST: ${{ vars.HERMES_UI_LINK_HOST }}
+      HERMES_UI_LINK_PATH: ${{ vars.HERMES_UI_LINK_PATH }}
+      HERMES_UI_APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      UPLOAD: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && secrets.ASC_KEY_P8 != '' && vars.APPLE_TEAM_ID != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/modules/expo-iroh/rust
+      - name: Rust targets for iOS
+        run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+
+      - run: npm ci
+      - run: npm run iroh:ios
+      - run: npx expo prebuild --platform ios
+
+      - name: Compile check (unsigned)
+        if: env.UPLOAD != 'true'
+        run: ../.github/scripts/ios-build.sh check
+
+      - name: Sign and upload to TestFlight
+        if: env.UPLOAD == 'true'
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: ../.github/scripts/ios-build.sh upload
