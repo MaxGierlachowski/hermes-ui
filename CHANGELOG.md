@@ -14,6 +14,18 @@ store builds of the phone app `app-vX.Y.Z` (version and build number in `app/ver
   inbox entries never name such a session as its chat.
 - **Chat tab → board:** a board icon in a Chat-tab thread's header turns the thread into a board card
   (`POST /api/quick/<id>/card`).
+- **Done stays Done:** agent updates, cron or timer notices no longer pull a card out of Done; only a
+  message you type does.
+- **Hermes posts in the Chat tab** (ADR 0024): a cron or webhook run can post itself with a headline and a
+  *kritisch* / *Vorschlag* badge, via a `[chat:critical|suggestion fp=…]` marker line, `POST
+  /api/quick/promote` or `hermes-ui promote`. Opt-in per automation; the backend enforces a daily budget
+  (default 5), a pause per automation, dedupe by fingerprint (a repeat on the existing post) and quiet
+  hours for the push. New push category *Hermes im Chat*.
+- **Settings → Hermes:** default models for chats, automation runs and cleanup; the posting limits and
+  opt-in; the cleanup service. Stored on the backend (`settings.json`, `GET`/`PUT /api/settings`).
+- **Cleanup service** (off by default): a hidden run on a timer moves idle Waiting cards to Done, puts Done
+  cards back into Waiting only when an update really changes the outcome, and turns hidden agent update
+  sessions into cards when they are work to track. Unchanged cards cost no model call.
 
 ## App 0.6.0 (build 9) – 2026-12-04
 

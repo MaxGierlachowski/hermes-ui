@@ -4,7 +4,7 @@
 //
 // It exists so that anyone, app reviewers included, can try the app without running a backend.
 import { File } from 'expo-file-system'
-import type { InboxItem, ModelOptions, OpenItem, PaseoAgent, PaseoChip, PaseoItem, PendingPrompt, QuickChat, Session, ThreadMessage } from '@shared/types'
+import type { HermesSettings, InboxItem, ModelOptions, OpenItem, PaseoAgent, PaseoChip, PaseoItem, PendingPrompt, QuickChat, Session, SettingsView, ThreadMessage } from '@shared/types'
 import { threadSummary } from '@shared/quick-chat'
 import type { Backend } from './connection'
 import { lang } from './i18n'
@@ -260,11 +260,55 @@ function addQuick(d: Data) {
   q('demo-q-summary', L('Summarise the release notes', 'Release Notes zusammenfassen'), c, [
     ['user', L('Summarise the release notes of Node 24 in three bullet points.', 'Fasse die Release Notes von Node 24 in drei Stichpunkten zusammen.'), c],
   ], { column: 'doing', autoColumn: 'doing', running: true, activity: L('Reading the release notes …', 'Liest die Release Notes …') })
+  // A post by Hermes: a cron run it found worth the chat (server/src/proactive.mjs), seen again since.
+  const s = past(at(0, 7, 58), T - 3600)
+  q('demo-q-sentry', L('Sentry check', 'Sentry-Check'), s, [
+    ['event', L('Scheduled cron job: sentry-watch', 'Geplanter Cron-Job: sentry-watch'), s - 30],
+    ['assistant', L('**Login crashes on iOS 18** since release 2.4.1: `TypeError: undefined is not an object (session.user)`, 37 users in the last hour. The Android app is fine.\n\nI can start an agent that adds a guard and a test. Shall I?', '**Login stürzt auf iOS 18 ab** seit Release 2.4.1: `TypeError: undefined is not an object (session.user)`, 37 Nutzer in der letzten Stunde. Android ist nicht betroffen.\n\nIch kann einen Agent starten, der einen Guard und einen Test ergänzt. Soll ich?'), s],
+  ], { source: 'cron' })
+  DEMO_POSTS.set('demo-q-sentry', {
+    headline: L('Login crashes on iOS 18 since 2.4.1', 'Login stürzt auf iOS 18 ab seit 2.4.1'),
+    post: { urgency: 'critical', source: 'cron:sentry-watch', repeats: { count: 3, lastAt: T - 600, headline: L('12 more users, now also on iPadOS', '12 weitere Nutzer, jetzt auch iPadOS'), sessionId: 'demo-run' } },
+  })
 }
 
+// Posts by Hermes in the demo feed: headline and post meta (the backend keeps these in quick-chat.json).
+const DEMO_POSTS = new Map<string, { headline: string; post: NonNullable<QuickChat['post']> }>()
+
 const quickItem = (s: Session, messages: ThreadMessage[]): QuickChat => {
-  const sum = threadSummary(messages)
-  return { ...s, quick: true, message: { text: sum.message?.text ?? s.initialPrompt, ts: sum.message?.ts ?? s.createdAt, attachments: sum.message?.attachments ?? [] }, replies: sum.replies, lastReplyAt: sum.lastReplyAt, participants: sum.participants }
+  const p = DEMO_POSTS.get(s.id)
+  const sum = threadSummary(p ? [{ role: 'user', text: p.headline, ts: s.createdAt, attachments: [] }, ...messages] : messages)
+  return {
+    ...s, quick: true,
+    message: { text: sum.message?.text ?? s.initialPrompt, ts: sum.message?.ts ?? s.createdAt, attachments: sum.message?.attachments ?? [], ...(p ? { author: 'hermes' as const } : {}) },
+    ...(p ? { post: p.post } : {}),
+    replies: sum.replies, lastReplyAt: sum.lastReplyAt, participants: sum.participants,
+  }
+}
+
+// Settings → Hermes in the demo: kept in memory, normalized loosely (the backend's settings.mjs is the real rule).
+function demoSettings(): SettingsView {
+  const T = now()
+  return {
+    settings: {
+      models: { chat: null, automation: null, cleanup: null },
+      proactive: { budgetPerDay: 5, pauseMinutes: 30, dedupeDays: 7, quietHours: { from: '22:00', to: '07:00' }, quietCritical: false, sources: { 'cron:sentry-watch': 'all' } },
+      cleanup: { enabled: true, intervalMinutes: 60, idleHours: 24, maxCards: 20 },
+    },
+    automations: [
+      { key: 'cron:ops-paseo', source: 'cron', group: 'ops-paseo', lastAt: T - 1800 },
+      { key: 'cron:sentry-watch', source: 'cron', group: 'sentry-watch', lastAt: T - 600 },
+      { key: 'webhook:github', source: 'webhook', group: 'github', lastAt: T - 7200 },
+    ],
+    proactive: { postsToday: 1 },
+    cleanup: {
+      enabled: true, running: false, lastRunAt: (T - 1500) * 1000, lastResult: { checked: 4, answered: 4, changed: 2 },
+      log: [
+        { at: (T - 1500) * 1000, id: 'demo-old', title: L('Update the README', 'README aktualisieren'), kind: 'idle', action: 'done', reason: L('merged three days ago, nothing left', 'vor drei Tagen gemergt, nichts offen') },
+        { at: (T - 1500) * 1000, id: 'demo-ci', title: L('Fix the flaky CI job', 'Wackeligen CI-Job reparieren'), kind: 'done-activity', action: 'waiting', reason: L('the job failed again after the fix', 'Job ist nach dem Fix wieder rot') },
+      ],
+    },
+  }
 }
 
 const REPLIES = [
@@ -388,6 +432,7 @@ export class DemoBackend implements Backend {
    */
   /** `models: false`: GET /api/models answers 503 like a backend whose gateway is offline (no model picker). */
   private models: boolean
+  private settings = demoSettings()
 
   constructor(opts: { longThread?: number; board?: number; limits?: boolean; plugins?: boolean; enable?: string[]; quick?: boolean; models?: boolean } = {}) {
     this.data = build()
@@ -488,6 +533,14 @@ export class DemoBackend implements Backend {
       this.play(id)
       return reply(200, { item: quickItem(d.sessions.get(id)!, d.messages.get(id)!) })
     }
+    if (p === '/api/settings' && method === 'GET') return reply(200, this.settings)
+    if (p === '/api/settings' && method === 'PUT') {
+      const cur = this.settings.settings
+      const next = Object.fromEntries(Object.entries(cur).map(([k, v]) => [k, { ...v, ...(body[k] || {}) }])) as HermesSettings
+      this.settings = { ...this.settings, settings: next, cleanup: { ...this.settings.cleanup, enabled: next.cleanup.enabled } }
+      return reply(200, this.settings)
+    }
+    if (p === '/api/cleanup/run' && method === 'POST') return reply(200, { started: true })
     if ((m = p.match(/^\/api\/quick\/([^/]+)\/card$/)) && method === 'POST') {
       const id = decodeURIComponent(m[1])
       if (!d.sessions.get(id)?.quick) return reply(404, { error: 'not a Chat-tab session' })

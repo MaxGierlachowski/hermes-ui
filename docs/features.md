@@ -9,7 +9,7 @@ every platform (iOS, Android, the browser, the desktop app); platform difference
   - Doing: Hermes is running a turn, or an agent the session started is still running: a Paseo agent ("Paseo running (n)"), a Paseo agent whose turn ended but whose background tasks still run ("2 background tasks running", see [below](#linking-agents-to-chats)) or one of Hermes' own subagents / terminal runs ("Agents running (n)").
   - Doing also while an agent of the chat hit a **usage limit** and is being moved to another account, or waits for the next free one ([Usage limits](#usage-limits)).
   - Waiting: the turn has finished and nothing of the session runs any more, or there is an open approval or clarify prompt.
-  - Done: **only you** set it, and it sticks until you write in that session again.
+  - Done: **only you** set it (or the [cleanup service](#cleanup-service), if you turn it on), and it sticks until you write in that session again. Agent updates, cron or timer notices and other automatic messages never take a card out of Done; only a message you type does.
   - Finished cron, webhook and one-shot runs go to Done; they are visible behind the "Cron/system" filter.
   - Sessions that only carry Paseo agent updates (`[Paseo agent update]` from [hermes-paseo-bridge](https://github.com/MaxGierlachowski/hermes-paseo-bridge), e.g. its home channel fallback for an agent you started yourself in Paseo) are no cards either: they sit behind the same filter, in Done. Once you write in such a session it is a chat and gets its card. The agent's own inbox entries name the chat it belongs to, never such a session.
   - The board shows the newest chats first (50 per page plus pinned cards); scrolling to the end of a column loads older ones. Cron and system runs are filtered out before the page is cut, so they never crowd out real chats. An optional time window (1/3/7/30 days) narrows it further.
@@ -71,6 +71,58 @@ For a question that needs one answer, not a card ([ADR 0022](decisions/0022-chat
 - API: `GET /api/quick?limit=&before=` (newest first, keyset cursor; `profile`, `items` with `message`,
   `replies`, `lastReplyAt`, `participants`), `POST /api/quick` (text, images, audio like a chat message),
   SSE event `quick`. Marks live in `<data-dir>/quick-chat.json`.
+
+### Hermes posts in the Chat tab
+
+A cron or webhook run whose result matters can show up in the Chat tab as a post by Hermes
+([ADR 0024](decisions/0024-hermes-posts-and-cleanup.md)): the run's session moves into the feed as it is,
+with Hermes as the author, a short headline on top and a badge *kritisch* or *Vorschlag*. You answer in
+its thread like in any other.
+
+- **Opt-in per automation** in Settings → Hermes → *Automationen*: *Aus* (default), *Kritisch* or *Alle*.
+  An automation appears there once it has reported something to the inbox.
+- **How a run asks for a post:** its reply starts with a marker line, which the inbox entry leaves out:
+  `[chat:critical] Login crashes on iOS 18` or `[chat:suggestion fp=dep-updates] 3 dependency updates`.
+  Or a script calls `POST /api/quick/promote` (`sessionId`, `headline`, `urgency` `critical` |
+  `suggestion`, optional `fingerprint`, `source` such as `cron:<job>` when the inbox does not know the
+  session yet), or the CLI:
+
+  ```sh
+  hermes-ui promote --session <id> --headline "Backups failed twice" --urgency critical --fingerprint backup
+  ```
+
+  Auth: the board token or `HERMES_UI_NOTIFY_TOKEN`. The answer says `posted`, `repeat` or why not.
+- **The backend decides**, whatever the model wants: a daily budget (default 5 posts), a pause per
+  automation between two posts (30 min), and the same fingerprint within 7 days adds a line *Weitere N×*
+  to the existing post instead of a new one. Quiet hours (22:00 to 07:00 by default) only mute the push;
+  critical posts push anyway unless you switch that off. All of it in Settings → Hermes.
+- **Push:** the per-device switch *Hermes im Chat* (on by default), for critical posts and suggestions.
+
+## Settings → Hermes
+
+Kept on the backend in `<data-dir>/settings.json` (`GET` / `PUT /api/settings`), so the same on every device.
+
+- **Models:** a default model for new chats (board and Chat tab, when the dialog leaves "Default"), for
+  runs Hermes UI starts for automations, and for the cleanup service (falls back to the automation model).
+  Hermes' own cron jobs keep the model from their configuration in Hermes; Hermes UI does not write
+  Hermes' files.
+- **Hermes im Chat** and **Automationen:** the limits and the opt-in [above](#hermes-posts-in-the-chat-tab).
+- **Aufräumen:** the [cleanup service](#cleanup-service), its interval, the idle time, *Start* to run it now
+  and a log of what it changed.
+
+## Cleanup service
+
+A hidden run that looks at the board on a timer (off by default; Settings → Hermes → *Aufräumen*). Its
+sessions never show as cards, in the Chat tab or in the inbox.
+
+- **What it looks at:** cards in Waiting without activity for the idle time (default 24 h) → Done or keep;
+  cards you put into Done that got automatic updates since → back to Waiting only when the update changes
+  the outcome (a failure, a new question), else they stay in Done; sessions of Paseo agent updates only →
+  a card when it is work to track.
+- **Cheap when quiet:** a card is asked about again only when it changed since the last look, so a run
+  without changes makes no model call. At most 20 cards per run.
+- **Undo:** its moves are ordinary column choices; drag a card back. The log in Settings names each move
+  with the model's reason.
 
 ## Linking agents to chats
 
@@ -207,7 +259,7 @@ Standard Web Push with VAPID. The backend generates its key pair on first start 
 
 - **Enable** in Settings → Notifications → *Push (Web Push)*. Browsers only ask for permission after a click.
 - **iPhone / iPad:** in the browser, push works only in the web app added to the Home Screen (iOS / iPadOS 16.4 or later): Safari → Share → *Add to Home Screen*, open it from there, then enable. Settings explains this when the page runs in plain Safari. The native apps use their own notifications (and FCM on Android, [app.md](app.md#push-with-the-app-closed-fcm)).
-- **Per device:** which kinds push (approvals and questions, done, errors and limits, Paseo agents at all, automation reports, automation errors, script messages), optional quiet hours (in the device's time zone) and "don't push while the app is open and visible" (the UI reports its visibility; then only the in-app toast appears).
+- **Per device:** which kinds push (approvals and questions, done, errors and limits, Paseo agents at all, automation reports, automation errors, script messages, Hermes' posts in the Chat tab), optional quiet hours (in the device's time zone) and "don't push while the app is open and visible" (the UI reports its visibility; then only the in-app toast appears).
 - **Payload:** only the chat title and the kind ("Approval needed", "Done", "Error"); automations: the job / group name and the entry's one-line title. A click opens the thread or the inbox. On browsers with reliable notification actions (not Apple's push service) Hermes approvals get *Allow …* / *Deny …*; these open the app with a confirmation dialog and never answer by themselves.
 - **Lifecycle:** subscriptions belong to a paired device and are deleted when it is unpaired or signs out; subscriptions the push service reports as gone (404/410) are removed.
 - **Service worker:** `app/public/sw.js` is the one worker for the web app's scope: app shell cache, `push` and `notificationclick` (it focuses an open window and opens the route, e.g. `#/inbox/<id>`). It sits at the old web UI's worker path, so installs from before 0.4.0 keep their subscription.

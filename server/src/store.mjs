@@ -100,6 +100,11 @@ export class Store {
       ORDER BY ${EFFECTIVE} DESC, s.id DESC`).all(JSON.stringify(ids));
   }
 
+  // User rows after `afterId` (content and display kind): were they typed, or delivered events?
+  userRowsAfter(id, afterId) {
+    return this.db.prepare(`SELECT content, display_kind FROM messages WHERE ${LIVE_ROWS} AND role = 'user' AND id > ? ORDER BY id`).all(id, afterId);
+  }
+
   getSession(id) {
     return this.db.prepare(`SELECT ${SESSION_COLS}, ${CARD_FACTS} FROM sessions s WHERE s.id = ?`).get(id);
   }

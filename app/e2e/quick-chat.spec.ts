@@ -156,3 +156,12 @@ for (const scheme of SCHEMES) {
     })
   }
 }
+
+test('a post by Hermes shows its headline, the badge, Hermes as author and the repeats (the first run plus two)', async ({ page }) => {
+  await open(page)
+  const post = page.getByTestId('quick-demo-q-sentry')
+  await expect(post).toContainText('Login stürzt auf iOS 18 ab seit 2.4.1')
+  await expect(post).toContainText('kritisch')
+  await expect(post).toContainText('Hermes')
+  await expect(post).toContainText('Weitere 2×, zuletzt 10 min: 12 weitere Nutzer, jetzt auch iPadOS')
+})

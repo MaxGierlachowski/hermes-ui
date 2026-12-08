@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { titleOf } from './user-markers.mjs';
 import { previewText } from './notify.mjs';
+import { parseChatMarker, stripChatMarker } from './proactive.mjs';
 
 // ---------- silence: Hermes' autonomous-lane matcher ----------
 // LIVE_GATEWAY_SILENT_MARKERS (gateway/response_filters.py), including the translated forms Hermes ships.
@@ -335,8 +336,14 @@ export class Automations {
    * latest entry of that group (repeat counter, newer time, unread again) instead of a new row.
    */
   add({ id, source, group, jobId, status, title, body, sessionId, at }) {
+    // A run that asks for a post in the Chat tab (src/proactive.mjs): the marker line is not part of the report.
+    const chat = parseChatMarker(body);
+    if (chat) {
+      body = stripChatMarker(body);
+      if (/^\s*\[chat:/i.test(title || '')) title = chat.headline;
+    }
     const text = oneLine(body) || oneLine(title);
-    const entry = { id, kind: 'automation', source, group, status, title: oneLine(title, 160), text, body: clipBody(body || ''), sessionId: sessionId || null, at, ...(jobId ? { jobId } : {}) };
+    const entry = { id, kind: 'automation', source, group, status, title: oneLine(title, 160), text, body: clipBody(body || ''), sessionId: sessionId || null, at, ...(jobId ? { jobId } : {}), ...(chat ? { chat } : {}) };
     if (status === 'error') {
       const prev = this.inbox.items.find((x) => x.kind === 'automation' && x.source === source && x.group === group);
       if (prev && prev.status === 'error' && prev.title === entry.title && prev.text === entry.text) {

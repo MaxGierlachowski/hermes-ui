@@ -18,7 +18,9 @@ export class QuickChats {
     } catch {
       this.data = {};
     }
-    this.data.sessions ||= {}; // sessionId -> { createdAt, text }: text = what was sent, until the transcript has it
+    // sessionId -> { createdAt, text }: text = what was sent, until the transcript has it. Posts by Hermes
+    // (src/proactive.mjs) add author 'hermes', the headline as text, urgency, source and repeats.
+    this.data.sessions ||= {};
   }
 
   save() {
@@ -31,8 +33,14 @@ export class QuickChats {
   get(id) { return this.has(id) ? this.data.sessions[id] : null; }
   ids() { return Object.keys(this.data.sessions); }
 
-  add(id, { text = '', createdAt = Date.now() / 1000 } = {}) {
-    this.data.sessions[id] = { createdAt, text };
+  add(id, { text = '', createdAt = Date.now() / 1000, ...meta } = {}) {
+    this.data.sessions[id] = { createdAt, text, ...meta };
+    this.save();
+  }
+
+  update(id, patch) {
+    if (!this.has(id)) return;
+    Object.assign(this.data.sessions[id], patch);
     this.save();
   }
 

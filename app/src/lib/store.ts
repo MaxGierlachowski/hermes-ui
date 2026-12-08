@@ -10,7 +10,7 @@ import { activeTarget, api, ApiError, clearMedia, connect, currentTarget, device
 import { DemoBackend } from './demo'
 import { clearCache, initCache, readCache, trimMessages, writeCache } from './cache'
 import { appInBackground, notifyInboxItem } from './notify'
-import { wantsNotification } from './push-settings'
+import { automationPush, wantsNotification } from './push-settings'
 import { t } from './i18n'
 import { agentTimelinePath } from './agents'
 import { deadline, makeTrack } from './sync'
@@ -773,7 +773,12 @@ export function connectEvents() {
         break
       case 'removed': remove(d.id); break
       // A Chat-tab session changed (ADR 0022): its feed entry, never a board card.
-      case 'quick': putQuick(d as QuickChat); break
+      case 'quick': {
+        const item = d as QuickChat
+        if (item.post && !state.quick.items[item.id] && 'message' in item) onNewPost(item)
+        putQuick(item)
+        break
+      }
       case 'gateway': set({ gateway: d.connected }); break
       // Skills or MCP servers changed (an edit here, an agent, a hand edit): the library tab refetches.
       case 'library': emitLibraryEvent(d); break
@@ -873,6 +878,12 @@ export function dismissNewBuild() {
 }
 
 /** In the foreground: an in-app toast; in the background: a local system notification. */
+// Hermes posted in the Chat tab: a toast while the app is open (push covers a closed app).
+function onNewPost(item: QuickChat) {
+  if (appInBackground() || automationPush().proactive === false) return
+  toast(item.post?.urgency === 'critical' ? t('Hermes: kritisch') : t('Hermes: Vorschlag'), item.post?.urgency === 'critical' ? 'error' : 'info', item.id, item.message.text)
+}
+
 function onNewInboxItem(item: InboxItem) {
   const { label, title } = inboxItemLabel(item)
   // The automation switches (Settings) apply to system notifications; the in-app toast always shows.

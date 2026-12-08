@@ -34,7 +34,7 @@ test('desktop: Settings keep the app header; sections on the left; Esc and the t
   await expect(page.getByTestId('settings-section-general')).toBeVisible()
   await expect(page.getByTestId('settings-nav-general')).toHaveAttribute('aria-selected', 'true')
 
-  for (const s of ['board', 'notifications', 'connection', 'about', 'plugins'] as const) {
+  for (const s of ['board', 'hermes', 'notifications', 'connection', 'about', 'plugins'] as const) {
     await page.getByTestId(`settings-nav-${s}`).click()
     await expect(page.getByTestId(`settings-section-${s}`)).toBeVisible()
   }
@@ -278,3 +278,22 @@ for (const scheme of ['light', 'dark'] as const) {
     await ph.ctx.close()
   })
 }
+
+test('desktop: Settings → Hermes sets models, the posting limits per automation and the cleanup service', async ({ page }) => {
+  await page.goto('/demo')
+  await page.getByTestId('header-settings').click()
+  await page.getByTestId('settings-nav-hermes').click()
+  const section = page.getByTestId('settings-section-hermes')
+  await expect(section.getByTestId('setting-models')).toContainText('Automationen')
+  await expect(section.getByTestId('setting-proactive')).toContainText('Heute 1 von 5')
+  // Opt-in per automation (demo: sentry-watch on "Alle", the others off) and the cleanup switch, saved.
+  const sources = section.getByTestId('setting-proactive-sources')
+  await expect(sources).toContainText('sentry-watch')
+  await sources.getByRole('tab', { name: 'Kritisch' }).first().click()
+  await expect(sources.getByRole('tab', { name: 'Kritisch' }).first()).toHaveClass(/(^|\s)bg-muted(\s|$)/) // the picked segment
+  const toggle = section.getByTestId('setting-cleanup').getByRole('switch', { name: 'Aufräumen einschalten' })
+  await expect(toggle).toHaveClass(/bg-primary/) // on in the demo
+  await toggle.click()
+  await expect(toggle).not.toHaveClass(/bg-primary/)
+  await expect(section).toContainText('Wackeligen CI-Job reparieren')
+})

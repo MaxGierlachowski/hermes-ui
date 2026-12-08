@@ -13,6 +13,7 @@ cannot be recreated.
 | `data/devices.json` | paired devices (allow-list) and local browser sessions | Every device must pair again. |
 | `data/vapid.json`, `data/push.json` | Web Push key pair and push subscriptions | Browsers must enable notifications again. |
 | `data/board.json` | manual column choices ("Done"), drafts | Cards fall back to automatic columns. |
+| `data/settings.json`, `data/proactive.json`, `data/cleanup.json` | Settings → Hermes (models, limits, cleanup), Hermes' posts and the cleanup log | Defaults again: posting and cleanup off, gateway models. |
 | `data/inbox.json` | inbox history (30 days) | History is empty; open requests come back from Hermes. |
 | `data/media/` | uploaded images and voice messages | Old messages show placeholders. |
 | `.env` | `HERMES_UI_TOKEN` (local login) and your settings | A new token is generated; browsers sign in again. |

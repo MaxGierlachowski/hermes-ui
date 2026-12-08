@@ -112,7 +112,10 @@ export type Session = {
  */
 export type QuickChat = Session & {
   quick: true
-  message: { text: string; ts: number; attachments: Attachment[]; outbox?: OutboxState }
+  /** author 'hermes': a cron or webhook run Hermes posted itself; the text is its headline. */
+  message: { text: string; ts: number; attachments: Attachment[]; outbox?: OutboxState; author?: 'hermes' }
+  /** A post by Hermes (server/src/proactive.mjs): how urgent, which automation, how often it came again. */
+  post?: { urgency: 'critical' | 'suggestion'; source: string; repeats?: { count: number; lastAt: number; headline: string; sessionId: string } }
   replies: number
   lastReplyAt: number | null
   /** Who wrote in the thread, the latest first (the avatars of the thread line). */
@@ -181,6 +184,28 @@ export type OutgoingMessage = { text: string; title?: string; test?: boolean; dr
 
 /** GET /api/models: what the "new chat" picker offers (Hermes' `model.options` of this backend's profile, usable providers only). */
 export type ModelChoice = { model: string; provider: string }
+
+/** Settings → Hermes (GET/PUT /api/settings, server/src/settings.mjs). null model = the gateway's default. */
+export type HermesSettings = {
+  models: { chat: ModelChoice | null; automation: ModelChoice | null; cleanup: ModelChoice | null }
+  proactive: {
+    budgetPerDay: number
+    pauseMinutes: number
+    dedupeDays: number
+    quietHours: { from: string; to: string } | null
+    quietCritical: boolean
+    /** Automation key ("cron:<job>", "webhook:<route>", "notify:<group>") -> level; missing = off. */
+    sources: Record<string, 'critical' | 'all'>
+  }
+  cleanup: { enabled: boolean; intervalMinutes: number; idleHours: number; maxCards: number }
+}
+export type CleanupLogEntry = { at: number; id: string; title: string; kind: 'idle' | 'done-activity' | 'hidden'; action: 'done' | 'waiting' | 'card'; reason: string }
+export type SettingsView = {
+  settings: HermesSettings
+  automations: { key: string; source: string; group: string; lastAt: number | null }[]
+  proactive: { postsToday: number }
+  cleanup: { enabled: boolean; running: boolean; lastRunAt: number | null; lastResult: { checked: number; answered?: number; changed: number } | null; log: CleanupLogEntry[] }
+}
 /** `limited`: rate-limited models of the provider -> ISO time they free up (null = unknown). */
 export type ModelOptions = { current: { model: string; provider: string | null } | null; providers: { slug: string; name: string; models: string[]; limited?: Record<string, string | null> }[] }
 
@@ -262,6 +287,8 @@ export type PushSettings = {
   notify: boolean
   /** Plugins with the push capability (`plugins`). */
   plugins?: boolean
+  /** Hermes' own posts in the Chat tab, critical and suggestions (server/src/proactive.mjs). */
+  proactive?: boolean
   skipWhenVisible: boolean
   quiet: { enabled: boolean; from: string; to: string }
   tz: string | null

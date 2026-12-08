@@ -29,6 +29,9 @@ import { Inbox } from './src/inbox.mjs';
 import { Push } from './src/push.mjs';
 import { parseNotify, readNotifyBody } from './src/notify.mjs';
 import { cachedModelOptions, modelChoice, pickerOptions } from './src/models.mjs';
+import { Settings } from './src/settings.mjs';
+import { Proactive, URGENCIES } from './src/proactive.mjs';
+import { Cleanup } from './src/cleanup.mjs';
 import { Automations } from './src/automations.mjs';
 import { parseUserMessage, previewOf } from './src/user-markers.mjs';
 import { Outbox, queuedRow } from './src/outbox.mjs';
@@ -101,6 +104,11 @@ setInterval(syncIrohAccess, 30000);
 const board = new Board(cfg.dataDir);
 // The Chat tab's sessions (ADR 0022): marked when created, never board cards.
 const quick = new QuickChats(cfg.dataDir);
+// Runtime settings from the app (Settings → Hermes): default models, Hermes' posts, the cleanup service.
+const settings = new Settings(cfg.dataDir, { onChange: () => cleanup.schedule() });
+const proactive = new Proactive(cfg.dataDir, { settings });
+// A chat's model: the pick of the new-chat dialog, else the default from Settings, else the gateway's own.
+const chatModel = (pick) => ({ ...modelChoice(settings.models.chat), ...modelChoice(pick) });
 // Skills and MCP servers of every target; changes reach the clients as `library` events (they refetch).
 const library = cfg.library.enabled
   ? new Library({ dataDir: cfg.dataDir, hermesHome: HERMES_HOME, paseoHome: cfg.paseoHome, env: cfg.library.env, hermesBin: cfg.library.hermesBin, intervalS: cfg.library.intervalS })
@@ -169,9 +177,15 @@ function columnFor(row, lv, src) {
     return 'done';
   }
   if (!row.last_msg_id) return 'new';
-  if (isCronMirror(row) || row.notice_only) return 'done';
+  if (isCronMirror(row) || (row.notice_only && !board.data.cards[row.id])) return 'done';
   // Interactive sessions never go to Done by themselves: only the user moves them there.
   return 'waiting';
+}
+
+// A user row after `msgId` that a person wrote (not an event Hermes or a plugin delivered).
+function typedSince(row, msgId) {
+  if ((row.last_user_id ?? 0) <= msgId) return false;
+  return store.userRowsAfter(row.id, msgId).some((m) => parseUserMessage(m.content, { kind: m.display_kind }).type === 'user');
 }
 
 // Slack sessions that only carry a cron job's delivery (no conversation of their own).
@@ -497,9 +511,12 @@ function toCard(row) {
   let column = columnFor(row, lv, src);
   const autoColumn = column;
   const ov = board.data.overrides[row.id];
-  // Done sticks until the user writes again (new user message); other manual columns until any new message.
+  // Done sticks until someone writes again; other manual columns until any new message. Delivered events
+  // (a Paseo agent update, a cron delivery, a background notice) and the turns they start do not reopen
+  // a Done card: the cleanup service may, when the outcome changed. A send from this board drops the
+  // override itself (sendPrompt).
   const overridden = ov && (ov.column === 'done'
-    ? (row.last_user_id ?? 0) <= (ov.userMsgId ?? ov.msgId) && !(lv?.running && lv.at > ov.at)
+    ? !typedSince(row, ov.userMsgId ?? ov.msgId)
     : (row.last_msg_id ?? 0) <= ov.msgId);
   if (overridden) column = ov.column;
   const pending = lv?.prompts?.size ? [...lv.prompts.values()].map(promptView) : [];
@@ -532,7 +549,7 @@ function toCard(row) {
     id: row.id,
     title: row.title || clip(prompt, 70) || t('newSession'),
     source: src,
-    system: (SYSTEM_SOURCES.has(row.source) || isCronMirror(row) || !!row.notice_only) && !board.data.created[row.id],
+    system: (SYSTEM_SOURCES.has(row.source) || isCronMirror(row) || !!row.notice_only) && !board.data.created[row.id] && !board.data.cards[row.id],
     column,
     autoColumn,
     override: !!overridden,
@@ -576,6 +593,7 @@ function draftCard(d) {
 }
 
 function cardById(id) {
+  if (cleanup.isOwn(id)) return null; // the cleanup service's own runs are never cards
   if (id.startsWith('draft:')) return board.data.drafts[id] ? draftCard(board.data.drafts[id]) : null;
   const row = store.getSession(id);
   return row && !isEmptyShell(row) ? toCard(row) : null;
@@ -1033,7 +1051,7 @@ async function startSession({ title, text, images = [], audio = null, test = fal
   const stamp = new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   const base = clip(String(title || text || t('voiceTitle')).replace(/^TEST\b\s*[·:]?\s*/i, ''), 40);
   const finalTitle = test ? `TEST · ${base} · ${stamp}` : title || undefined;
-  const { id } = await gateway.createSession({ title: finalTitle, ...modelChoice({ model, provider }) });
+  const { id } = await gateway.createSession({ title: finalTitle, ...chatModel({ model, provider }) });
   board.data.created[id] = Date.now();
   if (test) board.data.test[id] = true;
   board.save();
@@ -1068,13 +1086,17 @@ const profileView = () => ({ id: PROFILE, label: PROFILE === 'default' ? 'Defaul
 
 /** A feed entry (shared/types.ts QuickChat): the card, the first message and its thread line. */
 function quickItem(card) {
-  const s = threadSummary(threadMessages(card.id));
-  const m = s.message;
   const q = quick.get(card.id);
+  const post = q?.author === 'hermes';
+  // A post by Hermes: its headline is the message, everything in the run's session (the analysis
+  // included) is a reply.
+  const s = threadSummary(post ? [{ role: 'user', text: q.text, ts: q.createdAt }, ...threadMessages(card.id)] : threadMessages(card.id));
+  const m = s.message;
   return {
     ...card,
     quick: true,
-    message: { text: m?.text ?? q?.text ?? card.initialPrompt, ts: m?.ts ?? q?.createdAt ?? card.createdAt, attachments: m?.attachments || [], ...(m?.outbox ? { outbox: m.outbox } : {}) },
+    message: { text: m?.text ?? q?.text ?? card.initialPrompt, ts: m?.ts ?? q?.createdAt ?? card.createdAt, attachments: m?.attachments || [], ...(m?.outbox ? { outbox: m.outbox } : {}), ...(post ? { author: 'hermes' } : {}) },
+    ...(post ? { post: { urgency: q.urgency, source: q.source, ...(q.repeats ? { repeats: q.repeats } : {}) } } : {}),
     replies: s.replies,
     lastReplyAt: s.lastReplyAt,
     participants: s.participants,
@@ -1088,9 +1110,71 @@ function quickFeed({ limit, before }) {
   return { items, nextCursor };
 }
 
+// Hermes posts a cron or webhook run in the Chat tab (src/proactive.mjs, ADR 0024): POST /api/quick/promote,
+// or a run whose reply starts with a chat marker. The session itself moves into the feed.
+function offerPost({ sessionId, source, urgency, fingerprint = null, headline }) {
+  if (!store.getSession(sessionId)) return { posted: false, reason: 'unknown-session' };
+  if (quick.has(sessionId)) return { posted: false, reason: 'already-posted' };
+  const d = proactive.decide({ source, urgency, fingerprint }, { isPosted: (id) => quick.has(id) });
+  if (d.action === 'refuse') return { posted: false, reason: d.reason };
+  if (d.action === 'repeat') {
+    const r = proactive.record({ action: 'repeat', sessionId, threadId: d.threadId, source, urgency, fingerprint, headline });
+    quick.update(d.threadId, { repeats: { count: r.count, lastAt: r.lastAt / 1000, headline, sessionId } });
+    const card = cardById(d.threadId);
+    if (card) broadcast('quick', quickItem(card));
+    return { posted: false, repeat: true, threadId: d.threadId, count: r.count };
+  }
+  quick.add(sessionId, { text: headline, author: 'hermes', urgency, source, ...(fingerprint ? { fingerprint } : {}) });
+  proactive.record({ action: 'post', sessionId, source, urgency, fingerprint, headline });
+  broadcast('removed', { id: sessionId }); // it may have been a card behind the Cron/system filter
+  const card = cardById(sessionId);
+  if (card) broadcast('quick', quickItem(card));
+  if (d.push) {
+    notify({ category: 'proactive', source: 'hermes', urgent: urgency === 'critical', title: t(urgency === 'critical' ? 'nPostCritical' : 'nPostSuggestion'), body: headline, tag: `post:${sessionId}`, url: `#/chat/${encodeURIComponent(sessionId)}`, ttl: 86400 });
+  }
+  console.log(`post: ${source} ${urgency} "${headline}"${d.push ? '' : ' (quiet)'}`);
+  return { posted: true, threadId: sessionId, push: d.push };
+}
+
+/** GET /api/settings: the settings, the automations the inbox knows (for the opt-in list) and today's posts. */
+function settingsView() {
+  const known = new Map();
+  for (const x of inbox.items) {
+    if (x.kind !== 'automation') continue;
+    const key = `${x.source}:${x.group}`;
+    if (!known.has(key)) known.set(key, { key, source: x.source, group: x.group, lastAt: x.at });
+  }
+  for (const key of Object.keys(settings.proactive.sources)) {
+    if (!known.has(key)) known.set(key, { key, source: key.split(':')[0], group: key.slice(key.indexOf(':') + 1), lastAt: null });
+  }
+  return {
+    settings: settings.data,
+    automations: [...known.values()].sort((a, b) => a.key.localeCompare(b.key)),
+    proactive: { postsToday: proactive.postsToday() },
+    cleanup: cleanup.status(),
+  };
+}
+
+/** POST /api/quick/promote body → offerPost() arguments; throws with .status 400 when invalid. */
+function parsePromote(body) {
+  const bad = (msg) => Object.assign(new Error(msg), { status: 400 });
+  const sessionId = String(body?.sessionId || '').trim();
+  const headline = String(body?.headline || '').trim();
+  const urgency = String(body?.urgency || 'suggestion');
+  if (!/^[\w.:-]{1,200}$/.test(sessionId)) throw bad('sessionId is required');
+  if (!headline || headline.length > 200) throw bad('headline is required (at most 200 characters)');
+  if (!URGENCIES.includes(urgency)) throw bad(`urgency must be one of ${URGENCIES.join(', ')}`);
+  const fingerprint = body.fingerprint == null || body.fingerprint === '' ? null : String(body.fingerprint).slice(0, 200);
+  // The automation the run belongs to: given, or the one the inbox knows for this session.
+  const known = inbox.items.find((x) => x.kind === 'automation' && x.sessionId === sessionId);
+  const source = String(body.source || (known ? `${known.source}:${known.group}` : '')).trim();
+  if (!source) throw bad('source is required for a session the inbox does not know (e.g. "cron:<job name>")');
+  return { sessionId, headline, urgency, fingerprint, source };
+}
+
 // One message = one session: marked before its first turn, so no poll ever shows it as a board card.
 async function startQuick({ text = '', images = [], audio = null, model, provider }) {
-  const { id } = await gateway.createSession(modelChoice({ model, provider }));
+  const { id } = await gateway.createSession(chatModel({ model, provider }));
   quick.add(id, { text: String(text || '').slice(0, 4000) });
   try { await sendPrompt(id, { text, images, audio }); } catch (err) {
     // Stays in the feed with the message marked as failed ("send again" in the thread).
@@ -1187,6 +1271,8 @@ function notify(ev) {
 // entry's one-line title. A tap opens the run's chat when there is one, else the entry in the inbox.
 function notifyAutomation(item, { repeat = false } = {}) {
   if (!item) return;
+  // The run asks for a post in the Chat tab (src/proactive.mjs); the inbox entry and its push stay as they are.
+  if (item.chat && item.sessionId && !repeat) offerPost({ sessionId: item.sessionId, source: `${item.source}:${item.group}`, ...item.chat });
   const failed = item.status === 'error';
   const title = truncate(item.title || item.text || '', 120);
   const body = failed ? t('nAutomationFailed', { title }) : title;
@@ -1209,6 +1295,81 @@ if (automations) {
   setTimeout(scan, 2000);
   setInterval(scan, cfg.automations.intervalS * 1000);
 }
+
+// ---------- cleanup service (src/cleanup.mjs, ADR 0024) ----------
+// What might be out of place on the board right now, with a signature that changes with new messages.
+function cleanupCandidates() {
+  const now = Date.now() / 1000;
+  const hidden = [...quick.ids(), ...cleanup.ownIds()];
+  const sys = [...SYSTEM_SOURCES];
+  const candidate = (row, kind, extra = {}) => ({
+    sig: `${kind}:${row.last_msg_id ?? 0}`,
+    item: {
+      id: row.id, kind, title: row.title || clip(cleanPrompt(row.first_prompt), 70),
+      idleHours: Math.round((now - (row.last_activity_at || row.started_at)) / 3600),
+      firstPrompt: clip(cleanPrompt(row.first_prompt), 300),
+      lastReply: clip(extractMediaTags(row.last_assistant || '').text, 600),
+      ...extra,
+    },
+  });
+  const out = [];
+  for (const row of store.listSessions({ limit: 200, systemSources: sys, excludeIds: hidden })) {
+    if (board.data.overrides[row.id]) continue;
+    const card = toCard(row);
+    const idle = now - card.updatedAt >= settings.cleanup.idleHours * 3600;
+    if (idle && card.column === 'waiting' && !card.running && !card.pending.length && !card.limit) out.push(candidate(row, 'idle'));
+  }
+  const done = Object.entries(board.data.overrides).filter(([, ov]) => ov.column === 'done');
+  for (const row of store.sessionsByIds(done.map(([id]) => id))) {
+    const ov = board.data.overrides[row.id];
+    if ((row.last_msg_id ?? 0) <= ov.msgId) continue;
+    const updates = store.userRowsAfter(row.id, ov.userMsgId ?? ov.msgId).slice(-3).map((m) => clip(parseUserMessage(m.content, { kind: m.display_kind }).text, 400));
+    out.push(candidate(row, 'done-activity', { updates }));
+  }
+  for (const row of store.listSessions({ limit: 100, system: true, sinceTs: now - 2 * 86400, systemSources: sys, excludeIds: hidden })) {
+    if (row.notice_only && !board.data.cards[row.id]) out.push(candidate(row, 'hidden'));
+  }
+  return out;
+}
+
+// Waits for the reply of a turn hermes-ui started itself (at most 15 minutes).
+async function replyOf(id, startedAfter) {
+  for (let i = 0; i < 300; i++) {
+    await new Promise((r) => setTimeout(r, 3000));
+    const row = store.getSession(id);
+    if ((row?.last_assistant_id ?? 0) > startedAfter && !sessionRunning(id, row)) return row.last_assistant;
+  }
+  return null;
+}
+
+function applyCleanup(d) {
+  const row = store.getSession(d.id);
+  if (!row) return false;
+  if (d.action === 'done') {
+    board.data.overrides[d.id] = { column: 'done', msgId: row.last_msg_id ?? 0, userMsgId: row.last_user_id ?? 0, at: Date.now(), by: 'cleanup' };
+  } else if (d.action === 'waiting') {
+    if (board.data.overrides[d.id]?.column !== 'done') return false;
+    delete board.data.overrides[d.id];
+  } else if (d.action === 'card') {
+    board.data.cards[d.id] = { at: Date.now() };
+  } else return false;
+  board.save();
+  pushCard(d.id, true);
+  return true;
+}
+
+const cleanup = new Cleanup(cfg.dataDir, {
+  settings: () => settings.data,
+  collect: cleanupCandidates,
+  start: async ({ title, model, provider }) => (await gateway.createSession({ title, ...modelChoice({ model, provider }) })).id,
+  ask: async (id, text) => {
+    const before = store.getSession(id)?.last_msg_id ?? 0;
+    await gateway.submit(id, { text });
+    return replyOf(id, before);
+  },
+  apply: applyCleanup,
+});
+cleanup.schedule();
 
 // Plugins (src/plugins/, ADR 0015): bundled first-party plugins, switched on in Settings → Plugins.
 const plugins = await createPluginHost({
@@ -1252,6 +1413,8 @@ function observeCard(card) {
   const was = busyState.get(card.id);
   busyState.set(card.id, busy);
   if (!was || busy) return;
+  // A turn an event started in a chat the user put into Done: no "done" entry, no push.
+  if (card.override && card.column === 'done') return;
   const row = store.getSession(card.id);
   const lv = live.get(card.id);
   const failed = lv?.error && Date.now() - lv.error.at < 120000;
@@ -1503,6 +1666,15 @@ const server = http.createServer(async (req, res) => {
       return send(res, 201, { ok: true, id: item.id });
     }
 
+    // ---- Hermes posts in the Chat tab: same tokens as notify (src/proactive.mjs) ----
+    if (p === '/api/quick/promote' && req.method === 'POST') {
+      const notifyOk = sameSecret(bearer(req), cfg.notifyToken) && (cfg.auth !== 'proxy' || isLocal(req));
+      if (!notifyOk && !authorized(req, url)) return send(res, 401, { error: 'unauthorized' });
+      let args;
+      try { args = parsePromote(await readNotifyBody(req)); } catch (err) { return send(res, err.status || 400, { error: err.message }); }
+      return send(res, 200, offerPost(args));
+    }
+
     const auth = authorized(req, url);
     if (!auth) return send(res, 401, { error: 'unauthorized' });
     // Who did something, for logs and inbox entries: the paired device, the proxy's user or "token".
@@ -1677,11 +1849,11 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { q, title: byTitle, content: byContent });
     }
     if (p === '/api/sessions' && req.method === 'GET') {
-      const pinnedIds = [...new Set([...Object.keys(board.data.created), ...Object.keys(board.data.overrides)])];
+      const pinnedIds = [...new Set([...Object.keys(board.data.created), ...Object.keys(board.data.overrides), ...Object.keys(board.data.cards)])];
       const drafts = Object.values(board.data.drafts).map(draftCard);
       let page;
       // Chat-tab sessions are never board cards (ADR 0022): left out in SQL, before the LIMIT.
-      try { page = sessionPage(url.searchParams, { store, systemSources: SYSTEM_SOURCES, pinnedIds, excludeIds: quick.ids(), drafts, toCard, isEmptyShell }); }
+      try { page = sessionPage(url.searchParams, { store, systemSources: SYSTEM_SOURCES, pinnedIds, excludeIds: [...quick.ids(), ...cleanup.ownIds()], drafts, toCard, isEmptyShell }); }
       catch (err) { if (err.status === 400) return send(res, 400, { error: err.message }); throw err; }
       return send(res, 200, { ...page, gateway: gateway.connected });
     }
@@ -1717,6 +1889,16 @@ const server = http.createServer(async (req, res) => {
       const card = cardById(id);
       if (card) broadcast('session', card);
       return send(res, 200, { session: card });
+    }
+
+    // ---- Settings → Hermes: default models, Hermes' posts in the Chat tab, the cleanup service ----
+    if (p === '/api/settings' && req.method === 'GET') return send(res, 200, settingsView());
+    if (p === '/api/settings' && req.method === 'PUT') {
+      settings.update(await readJson(req));
+      return send(res, 200, settingsView());
+    }
+    if (p === '/api/cleanup/run' && req.method === 'POST') {
+      return send(res, 200, { started: cleanup.runSoon() });
     }
 
     // The "new chat" model picker: Hermes' model.options for this backend's profile (models.mjs).

@@ -6,7 +6,7 @@ import { router } from 'expo-router'
 import { useColorScheme } from 'nativewind'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import Constants from 'expo-constants'
-import { Bell, Blocks, Info, LayoutGrid, Palette, Smartphone, type LucideIcon } from 'lucide-react-native'
+import { Bell, Blocks, Bot, Info, LayoutGrid, Palette, Smartphone, type LucideIcon } from 'lucide-react-native'
 import type { Device } from '@shared/types'
 import { Text } from '@/components/ui/text'
 import { Button } from '@/components/ui/button'
@@ -28,10 +28,12 @@ import { relTime, t } from '@/lib/i18n'
 import { isWebDesktop as D } from '@/lib/web-input'
 import { InfoRow, SectionHead, SettingRow, SettingsGroup } from './parts'
 import { PluginsSection } from './PluginsSection'
+import { HermesSection } from './HermesSection'
 
 export const SECTION_META: Record<SettingsSection, { label: string; description: string; icon: LucideIcon }> = {
   general: { label: 'Allgemein', description: 'Darstellung dieser App', icon: Palette },
   board: { label: 'Board', description: 'Welche Chats das Board zeigt', icon: LayoutGrid },
+  hermes: { label: 'Hermes', description: 'Modelle, Posts im Chat und Aufräumen', icon: Bot },
   notifications: { label: 'Benachrichtigungen', description: 'Was auf diesem Gerät meldet', icon: Bell },
   connection: { label: 'Verbindung & Geräte', description: 'Backend, Verbindungsweg und gekoppelte Geräte', icon: Smartphone },
   plugins: { label: 'Plugins', description: 'Erweiterungen, die auf dem Backend laufen', icon: Blocks },
@@ -94,6 +96,7 @@ function BoardSection() {
 
 // Which automation entries become a notification on this device (and, with FCM, a push of the backend).
 const AUTOMATION_SWITCHES: { key: keyof AutomationPush; label: string; hint: string }[] = [
+  { key: 'proactive', label: 'Hermes im Chat', hint: 'Posts von Hermes im Chat-Tab, kritisch und Vorschläge' },
   { key: 'automations', label: 'Automationen: Meldungen', hint: 'Cron- und Webhook-Läufe, die etwas melden' },
   { key: 'automationErrors', label: 'Automationen: Fehler', hint: 'Fehlgeschlagene oder blockierte Läufe, notify mit Level error' },
   { key: 'notify', label: 'Nachrichten von Skripten (notify)', hint: 'POST /api/notify und hermes-ui notify' },
@@ -247,6 +250,7 @@ export function SectionContent({ section }: { section: SettingsSection }) {
       {D && <SectionHead title={t(meta.label)} description={t(meta.description)} />}
       {section === 'general' && <GeneralSection />}
       {section === 'board' && <BoardSection />}
+      {section === 'hermes' && <HermesSection />}
       {section === 'notifications' && <NotificationsSection />}
       {section === 'connection' && <ConnectionSection />}
       {section === 'plugins' && <PluginsSection />}

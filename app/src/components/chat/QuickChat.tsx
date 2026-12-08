@@ -1,6 +1,8 @@
 // The Chat tab (ADR 0022): one channel with Hermes, like Slack with Hermes connected. Every message starts
 // its own Hermes session; the line under it opens its thread (the split pane on the desktop, a screen on
-// the phone), which is the regular thread pane. These chats never become board cards.
+// the phone), which is the regular thread pane. These chats become board cards only by hand (the board
+// icon in the thread). Hermes posts here too: a cron or webhook run whose result matters, Hermes as the
+// author, its headline as the message (server/src/proactive.mjs).
 import { memo, useCallback, useMemo, useState } from 'react'
 import { KeyboardAvoidingView, Pressable, View } from 'react-native'
 import { MessagesSquare, User } from 'lucide-react-native'
@@ -61,8 +63,24 @@ function ThreadLine({ item }: { item: Item }) {
   )
 }
 
+/** A post by Hermes: how urgent, and how often the same thing came again since. */
+const PostBadge = ({ post }: { post: NonNullable<Item['post']> }) => (
+  <Badge variant={post.urgency === 'critical' ? 'danger' : 'info'} size="sm"><Text>{post.urgency === 'critical' ? t('kritisch') : t('Vorschlag')}</Text></Badge>
+)
+
+/** "3 more times, last 10 min ago: …" under a post that came again with the same fingerprint. */
+function PostRepeats({ repeats: r }: { repeats: NonNullable<Item['post']>['repeats'] }) {
+  if (!r || r.count < 2) return null
+  return (
+    <Text className="text-label text-muted-foreground" numberOfLines={2}>
+      {t('Weitere {n}×, zuletzt {when}: {headline}', { n: r.count - 1, when: relTime(r.lastAt), headline: r.headline })}
+    </Text>
+  )
+}
+
 const FeedRow = memo(function FeedRow({ item, open, onImage }: { item: Item; open: boolean; onImage: (uri: string, source: string) => void }) {
   const local = item.id.startsWith('local:')
+  const hermes = item.message.author === 'hermes'
   return (
     <Pressable
       testID={`quick-${item.id}`}
@@ -72,14 +90,16 @@ const FeedRow = memo(function FeedRow({ item, open, onImage }: { item: Item; ope
       accessibilityLabel={t('Thread öffnen')}
       className={cn('w-full flex-row gap-3 rounded-lg border border-transparent px-2 py-2 web:transition-colors', open ? 'border-border bg-muted' : 'web:hover:bg-muted/50 active:bg-muted', local && 'opacity-70')}
     >
-      <ChatAvatar who="user" size={D ? 36 : 32} />
+      <ChatAvatar who={hermes ? 'hermes' : 'user'} size={D ? 36 : 32} />
       <View className="min-w-0 flex-1 gap-1" style={{ maxWidth: MEASURE }}>
-        <View className="flex-row items-baseline gap-2">
-          <Text className="text-sm font-semibold">{t('Du')}</Text>
+        <View className="flex-row flex-wrap items-baseline gap-2">
+          <Text className="text-sm font-semibold">{hermes ? t('Hermes') : t('Du')}</Text>
           <Text className="text-meta tabular-nums text-muted-foreground">{hm(item.message.ts || item.createdAt)}</Text>
+          {item.post && <PostBadge post={item.post} />}
         </View>
         {!!item.message.text && <Text selectable={D} className={D ? 'text-sm leading-5' : 'text-touch leading-6'} numberOfLines={12}>{item.message.text}</Text>}
         {item.message.attachments.length > 0 && <Attachments atts={item.message.attachments} onImage={onImage} />}
+        {item.post && <PostRepeats repeats={item.post.repeats} />}
         <ThreadLine item={item} />
       </View>
     </Pressable>

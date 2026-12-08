@@ -22,6 +22,7 @@ export class Board {
     this.data.created ||= {}; // sessionId -> createdAt (sessions started from the board)
     this.data.attached ||= {}; // sessionId -> { agentId: { at } }: agents attached by hand (src/agent-links.mjs)
     this.data.detached ||= {}; // sessionId -> { agentId: { at } }: agents taken off a card by hand
+    this.data.cards ||= {}; // sessionId -> { at }: hidden sessions the cleanup service made a card (src/cleanup.mjs)
   }
 
   save() {

@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 // hermes-ui CLI: `serve` runs the headless backend (API + live stream on 127.0.0.1, optional UI and
 // remote access); `pair` prints a one-time pairing link + QR for a phone/tablet; `status` shows state;
-// `notify` puts a message from a script into the inbox (POST /api/notify).
+// `notify` puts a message from a script into the inbox (POST /api/notify); `promote` offers a cron or
+// webhook run as Hermes' post in the Chat tab (POST /api/quick/promote, ADR 0024).
 
 import QRCode from 'qrcode';
 import { loadConfig } from '../src/config.mjs';
 
 const [cmd = 'serve', ...rest] = process.argv.slice(2);
+// `--name value` or `--name=value`
+const opt = (name) => { const i = rest.findIndex((a) => a === `--${name}` || a.startsWith(`--${name}=`)); if (i < 0) return undefined; const a = rest[i]; return a.includes('=') ? a.slice(a.indexOf('=') + 1) : rest[i + 1]; };
 
 const HELP = `hermes-ui – Kanban board for Hermes Agent sessions
 
@@ -18,6 +21,9 @@ Usage:
   hermes-ui notify --title <t> [--group <g>] [--level info|warn|error] [--session <id>] [--url <url>] [--text <md>]
                               put a message into the inbox (text from --text or stdin, Markdown); uses
                               HERMES_UI_NOTIFY_TOKEN if set, else HERMES_UI_TOKEN
+  hermes-ui promote --session <id> --headline <h> [--urgency critical|suggestion] [--fingerprint <fp>] [--source <key>]
+                              offer a run as Hermes' post in the Chat tab; the backend decides (opt-in per
+                              automation, daily budget, pause, dedupe by fingerprint). Same token as notify
   hermes-ui help
 
 Options (each also as env var, see README):
@@ -75,7 +81,6 @@ if (cmd === 'serve') {
     console.log(await ensureGatewayBinary({ ...cfg.iroh, dataDir: cfg.dataDir }));
   } catch (err) { console.error(`install-gateway failed: ${err.message}`); process.exit(1); }
 } else if (cmd === 'notify') {
-  const opt = (name) => { const i = rest.findIndex((a) => a === `--${name}` || a.startsWith(`--${name}=`)); if (i < 0) return undefined; const a = rest[i]; return a.includes('=') ? a.slice(a.indexOf('=') + 1) : rest[i + 1]; };
   let text = opt('text');
   if (text === undefined && !process.stdin.isTTY) {
     const chunks = [];
@@ -89,6 +94,14 @@ if (cmd === 'serve') {
     const { id } = await api('/api/notify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, { notify: true });
     console.log(id);
   } catch (err) { console.error(`notify failed: ${err.message}`); process.exit(1); }
+} else if (cmd === 'promote') {
+  const body = { sessionId: opt('session'), headline: opt('headline'), urgency: opt('urgency'), fingerprint: opt('fingerprint'), source: opt('source') };
+  for (const k of Object.keys(body)) if (body[k] === undefined) delete body[k];
+  if (!body.sessionId || !body.headline) { console.error('promote: --session and --headline are required'); process.exit(2); }
+  try {
+    const r = await api('/api/quick/promote', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, { notify: true });
+    console.log(r.posted ? `posted ${r.threadId}` : r.repeat ? `repeat ${r.count} on ${r.threadId}` : `not posted: ${r.reason}`);
+  } catch (err) { console.error(`promote failed: ${err.message}`); process.exit(1); }
 } else {
   console.log(HELP);
 }
