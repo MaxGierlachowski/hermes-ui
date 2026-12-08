@@ -16,6 +16,8 @@ export async function fakeGateway(home, { multiplex = true, projects = true, pro
   const tickets = new Map();
   const state = new Map(); // profile home -> { db, projects: [] }
   const calls = [];
+  const cron = {}; // profile home -> jobs
+  const rooms = new Map(); // room id -> { room, events }
 
   const profileHome = (name) => (name === 'default' ? home : path.join(home, 'profiles', name));
   const nameOf = (h) => (h === home ? 'default' : path.basename(h));
@@ -75,7 +77,10 @@ export async function fakeGateway(home, { multiplex = true, projects = true, pro
     'profiles.list': () => {
       if (!profiles) throw err(-32601, 'Method not found');
       const names = ['default', ...(fs.existsSync(path.join(home, 'profiles')) ? fs.readdirSync(path.join(home, 'profiles')) : [])];
-      return { profiles: names.map((n) => ({ name: n, path: profileHome(n), is_default: n === 'default', description: readMeta(n).description || '', has_avatar: fs.existsSync(path.join(profileHome(n), 'assets', 'avatar.png')) })) };
+      return { profiles: names.map((n) => {
+        const m = readMeta(n);
+        return { name: n, path: profileHome(n), is_default: n === 'default', description: m.description || '', has_avatar: fs.existsSync(path.join(profileHome(n), 'assets', 'avatar.png')), ui_meta_revisions: m.revisions || {}, ...(m.ui_meta ? { ui_meta: m.ui_meta } : {}) };
+      }) };
     },
     'profiles.create': async (_h, p) => {
       if (!/^[a-z0-9][a-z0-9_-]*$/.test(p.name || '')) throw err(4062, 'invalid profile name');
@@ -92,8 +97,65 @@ export async function fakeGateway(home, { multiplex = true, projects = true, pro
       const applied = {};
       if (typeof p.soul === 'string') { fs.writeFileSync(path.join(profileHome(p.name), 'SOUL.md'), p.soul); applied.soul = true; }
       if (typeof p.description === 'string') { writeMeta(p.name, { description: p.description }); applied.description = true; }
+      // ui_meta: merged key by key (null deletes), with a per-key revision check (Hermes' CAS).
+      if (p.ui_meta) {
+        const m = readMeta(p.name);
+        const revisions = m.revisions || {};
+        const conflicts = Object.keys(p.ui_meta).filter((k) => p.ui_meta_expected_revisions && k in p.ui_meta_expected_revisions && p.ui_meta_expected_revisions[k] !== (revisions[k] || 0));
+        if (conflicts.length) return { ok: true, applied: { ui_meta: false, ui_meta_conflicts: conflicts } };
+        const ui = { ...(m.ui_meta || {}) };
+        for (const [k, v] of Object.entries(p.ui_meta)) { if (v === null) delete ui[k]; else ui[k] = v; revisions[k] = (revisions[k] || 0) + 1; }
+        writeMeta(p.name, { ui_meta: ui, revisions });
+        applied.ui_meta = true;
+      }
       return { ok: true, applied };
     },
+    // Routines: cron.manage, per profile (the connection's ticket names it).
+    'cron.manage': (h, p) => {
+      const jobs = (cron[h] ||= []);
+      if (p.action === 'list') return { success: true, count: jobs.length, jobs: jobs.filter((j) => p.include_disabled || j.enabled) };
+      if (p.action === 'add') {
+        const job = { job_id: `job_${randomUUID().slice(0, 6)}`, name: p.name || 'job', prompt_preview: p.prompt.slice(0, 80), schedule: p.schedule, repeat: 'forever', deliver: p.deliver || 'origin', enabled: true, next_run_at: null, last_run_at: null, last_status: null };
+        jobs.push(job);
+        return { success: true, job_id: job.job_id, job };
+      }
+      const job = jobs.find((j) => j.job_id === p.name);
+      if (!job) return { success: false, error: `Job with ID '${p.name}' not found` };
+      if (p.action === 'remove') jobs.splice(jobs.indexOf(job), 1);
+      else job.enabled = p.action === 'resume';
+      return { success: true, job };
+    },
+    // Group chats: hosted rooms (groups.*), one log per room; a member answers every user message.
+    'groups.list': () => ({ rooms: [...rooms.values()].map((r) => r.room), next_offset: null }),
+    'groups.create': (_h, p) => {
+      if (!Array.isArray(p.members) || p.members.length < 2 || p.members.length > 6) throw err(4110, 'members must contain between 2 and 6 entries');
+      const now = Date.now() / 1000;
+      const room = { room_id: p.room_id, name: p.name, members: p.members, revision: 1, created_at: now, updated_at: now, latest_seq: 0 };
+      rooms.set(p.room_id, { room, events: [] });
+      return { room };
+    },
+    'groups.log': (_h, p) => {
+      const r = rooms.get(p.room_id);
+      if (!r) throw err(4112, 'unknown room');
+      const events = r.events.filter((e) => e.seq > (p.since_seq || 0)).slice(0, p.limit || 100);
+      return { events, cursor: events.at(-1)?.seq ?? p.since_seq ?? 0, latest_seq: r.room.latest_seq, has_more: false };
+    },
+    'groups.send': (_h, p) => {
+      const r = rooms.get(p.room_id);
+      if (!r) throw err(4111, 'unknown room');
+      const add = (kind, actor, payload) => {
+        const e = { room_id: p.room_id, seq: ++r.room.latest_seq, event_id: randomUUID(), kind, actor, payload, created_at: Date.now() / 1000 };
+        r.events.push(e);
+        return e;
+      };
+      const event = add('message.user', { kind: 'user', id: 'user' }, p.payload);
+      const named = r.room.members.filter((m) => p.payload.text.includes(`@${m.handle}`));
+      for (const m of named.length ? named : r.room.members) add('message.member', { kind: 'member', id: m.member_id, profile: m.profile }, { text: `${m.handle}: ${p.payload.text}` });
+      return { event, accepted: true, driver_started: true };
+    },
+    'groups.rename': (_h, p) => { const r = rooms.get(p.room_id); r.room.name = p.name; return { room: r.room }; },
+    'groups.disband': (_h, p) => { rooms.delete(p.room_id); return { tombstone: { room_id: p.room_id } }; },
+    'groups.stop': () => ({ stopped: true }),
     'profiles.set_asset': (_h, p) => {
       const file = path.join(profileHome(p.name), 'assets', 'avatar.png');
       if (p.clear) { fs.rmSync(file, { force: true }); return { ok: true }; }

@@ -74,7 +74,7 @@ test('labels: Default always, Hermes projects with their own folder, one label p
   const work = r.body.label;
   assert.equal(work.name, 'Work');
   assert.equal(work.color, 'blue');
-  assert.equal(work.path, path.join(tmp, 'projects', 'default', 'work'));
+  assert.equal(work.path, path.join(tmp, 'projects', 'allgemein', 'work'), 'folders by Bereich');
   assert.ok(fs.existsSync(work.path));
   assert.equal((await gw.projectsOf('default'))[0].color, '#3b82f6', 'Hermes keeps the palette hex');
 
@@ -122,19 +122,24 @@ test('labels: Default always, Hermes projects with their own folder, one label p
   assert.ok(fs.existsSync(work.path), 'the folder stays');
 });
 
-test('projects: create a profile with logo and description, edit its soul, switch the board to it and back', async () => {
+test('agents: create one with logo and description, edit its soul', async () => {
   let r = await api('GET', '/api/profiles');
   assert.equal(r.body.supported, true);
   assert.equal(r.body.active, 'default');
+  assert.equal(r.body.bereich, 'general');
 
   assert.equal((await api('POST', '/api/profiles', { name: 'Bad Name' })).status, 400);
-  r = await api('POST', '/api/profiles', { name: 'work', description: 'Client projects', avatar: PNG });
+  r = await api('POST', '/api/bereiche', { name: 'Arbeit' });
+  assert.equal(r.status, 200);
+  const arbeit = r.body.bereich.id;
+  assert.equal((await api('POST', '/api/bereiche', { name: 'arbeit' })).status, 400, 'names are unique');
+  r = await api('POST', '/api/profiles', { name: 'work', description: 'Client projects', avatar: PNG, bereich: arbeit });
   assert.equal(r.status, 200);
   r = await api('GET', '/api/profiles');
   const work = r.body.profiles.find((p) => p.name === 'work');
   assert.equal(work.description, 'Client projects');
   assert.equal(work.hasAvatar, true);
-  assert.equal(work.active, false);
+  assert.equal(work.bereich, arbeit);
   r = await api('GET', '/api/profiles/work/avatar');
   assert.equal(r.status, 200);
   assert.equal(r.body.subarray(1, 4).toString(), 'PNG');
@@ -142,34 +147,118 @@ test('projects: create a profile with logo and description, edit its soul, switc
   assert.equal((await api('PATCH', '/api/profiles/work', { soul: 'You help with client work.' })).status, 200);
   r = await api('GET', '/api/profiles/work');
   assert.equal(r.body.soul, 'You help with client work.');
-
-  r = await api('POST', '/api/profiles/active', { name: 'work' });
-  assert.equal(r.body.active, 'work');
-  r = await api('GET', '/api/sessions');
-  assert.deepEqual(r.body.sessions, [], 'the work profile has its own, empty board');
-  assert.equal((await api('GET', '/api/labels')).body.profile, 'work');
-
-  r = await api('POST', '/api/sessions', { text: 'hello work' });
-  const id = r.body.session.id;
-  assert.equal(gw.calls.filter((c) => c.method === 'session.create').at(-1).profile, 'work', 'created over the work profile ticket');
-  await until(async () => (await api('GET', `/api/sessions/${id}`)).body.messages?.some((m) => /Echo from work/.test(m.text)));
-
-  r = await api('POST', '/api/profiles/active', { name: 'default' });
-  r = await api('GET', '/api/sessions');
-  assert.ok(r.body.sessions.some((s) => s.id === 'old-1'));
-  assert.ok(!r.body.sessions.some((s) => s.id === id));
-  assert.equal(JSON.parse(fs.readFileSync(path.join(srv.dataDir, 'profile.json'), 'utf8')).active, 'default');
+  assert.deepEqual((await api('GET', '/api/agents')).body.agents.map((a) => a.name), ['default'], 'work belongs to another Bereich');
 });
 
-test('projects: guided setup starts a chat in the new profile', async () => {
+test('Bereiche: every agent of the active Bereich at once, labels shared, agent filter', async () => {
+  const home = (await api('POST', '/api/labels', { name: 'Home', color: 'green' })).body.label;
+  let r = await api('POST', '/api/profiles', { name: 'notes' });
+  assert.equal(r.status, 200);
+  r = await until(async () => { const a = (await api('GET', '/api/agents')).body; return a.agents.length === 2 && a.agents.every((x) => x.connected) ? a : null; });
+  assert.deepEqual(r.agents.map((a) => a.name), ['default', 'notes'], 'a new agent joins the Bereich it was made in');
+
+  const notesHome = await until(async () => (await gw.projectsOf('notes')).find((p) => p.name === 'Home'));
+  assert.equal(notesHome.primary_path, home.path, 'the label exists in the new agent too, same folder');
+
+  r = await api('POST', '/api/sessions', { text: 'note this', agent: 'notes', label: home.id });
+  assert.equal(r.status, 200);
+  const id = r.body.session.id;
+  assert.equal(r.body.session.agent, 'notes');
+  assert.equal(r.body.session.label, home.id, 'the label of the lead, whatever the project id in the agent');
+  const create = gw.calls.filter((c) => c.method === 'session.create').at(-1);
+  assert.equal(create.profile, 'notes', 'created over the agent\'s own connection');
+  assert.equal(create.params.project_id, notesHome.id);
+  await until(async () => (await api('GET', `/api/sessions/${id}`)).body.messages?.some((m) => /Echo from notes/.test(m.text)));
+
+  r = await api('GET', '/api/sessions?limit=50');
+  const byId = Object.fromEntries(r.body.sessions.map((s) => [s.id, s]));
+  assert.equal(byId[id].agent, 'notes', 'one board over both agents');
+  assert.equal(byId['old-1'].agent, 'default');
+  r = await api('GET', '/api/sessions?limit=50&agents=notes');
+  assert.deepEqual(r.body.sessions.map((s) => s.id), [id]);
+  r = await api('GET', `/api/sessions?limit=50&agents=default&labels=${home.id}`);
+  assert.equal(r.body.sessions.length, 0, 'agents AND labels');
+  assert.equal((await api('GET', '/api/labels?counts=1')).body.counts[home.id], 1);
+
+  r = await api('GET', '/api/profiles');
+  for (const name of ['default', 'notes']) assert.ok(gw.calls.some((c) => c.method === 'profiles.configure' && c.params.name === name && c.params.ui_meta?.['hermes-bots']), `${name} is in bot mode (message_agent)`);
+
+  r = await api('PATCH', `/api/labels/${home.id}`, { name: 'Haus' });
+  assert.equal((await gw.projectsOf('notes')).find((p) => p.id === notesHome.id).name, 'Haus', 'a rename reaches every agent');
+  await api('DELETE', `/api/labels/${home.id}`);
+  assert.ok(!(await gw.projectsOf('notes')).some((p) => p.id === notesHome.id), 'so does a delete');
+});
+
+test('Bereiche: switch, lead, Bot Chat, routines, group chats, rename and delete', async () => {
+  let r = await api('GET', '/api/bereiche');
+  const arbeit = r.body.bereiche.find((b) => b.name === 'Arbeit');
+  assert.deepEqual(arbeit.agents, ['work']);
+  r = await api('POST', '/api/profiles', { name: 'helper', bereich: arbeit.id });
+  assert.equal((await api('PATCH', `/api/bereiche/${arbeit.id}`, { lead: 'nobody' })).status, 400);
+  assert.equal((await api('PATCH', `/api/bereiche/${arbeit.id}`, { lead: 'work' })).status, 200);
+
+  r = await api('POST', '/api/bereiche/active', { id: arbeit.id });
+  assert.equal(r.status, 200);
+  assert.equal((await api('GET', '/api/profiles')).body.active, 'work', 'the lead leads');
+  await until(async () => (await api('GET', '/api/agents')).body.agents.every((a) => a.connected));
+  r = await api('GET', '/api/sessions');
+  assert.ok(!r.body.sessions.some((s) => s.id === 'old-1'), 'only the chats of this Bereich');
+
+  r = await api('POST', '/api/agents/helper/bot-chat');
+  const bot = r.body.id;
+  assert.ok(bot);
+  assert.equal((await api('POST', '/api/agents/helper/bot-chat')).body.id, bot, 'one Bot Chat per agent');
+  assert.equal(gw.calls.find((c) => c.method === 'session.create' && c.params.title === 'Bot Chat').profile, 'helper');
+  assert.equal((await api('GET', '/api/agents')).body.agents.find((a) => a.name === 'helper').botChat, bot);
+  assert.equal((await api('POST', '/api/agents/default/bot-chat')).status, 404, 'not an agent of this Bereich');
+
+  r = await api('POST', '/api/agents/helper/routines', { name: 'Daily', schedule: '0 9 * * *', prompt: 'Plan the day', botChat: true });
+  assert.equal(r.status, 200);
+  const job = r.body.job_id;
+  r = await api('GET', '/api/agents/helper/routines');
+  assert.equal(r.body.jobs[0].deliver, 'bot-chat');
+  assert.equal((await api('GET', '/api/agents/work/routines')).body.jobs.length, 0, 'routines are per agent');
+  await api('POST', `/api/agents/helper/routines/${job}`, { action: 'pause' });
+  assert.equal((await api('GET', '/api/agents/helper/routines')).body.jobs[0].enabled, false);
+  await api('DELETE', `/api/agents/helper/routines/${job}`);
+  assert.equal((await api('GET', '/api/agents/helper/routines')).body.jobs.length, 0);
+
+  assert.equal((await api('POST', '/api/groups', { members: ['work', 'notes'] })).status, 400, 'members from another Bereich');
+  r = await api('POST', '/api/groups', { name: 'Team', members: ['work', 'helper'] });
+  assert.equal(r.status, 200);
+  const room = r.body.room.room_id;
+  assert.deepEqual((await api('GET', '/api/groups')).body.rooms.map((x) => x.name), ['Team']);
+  await api('POST', `/api/groups/${room}/messages`, { text: '@helper hi' });
+  r = await api('GET', `/api/groups/${room}?since=0`);
+  assert.deepEqual(r.body.events.map((e) => e.kind), ['message.user', 'message.member'], 'only the mentioned agent answers');
+  assert.equal(r.body.events[1].actor.profile, 'helper');
+  await api('PATCH', `/api/groups/${room}`, { name: 'Kernteam' });
+  assert.equal((await api('GET', '/api/groups')).body.rooms[0].name, 'Kernteam');
+  await api('DELETE', `/api/groups/${room}`);
+  assert.equal((await api('GET', '/api/groups')).body.rooms.length, 0);
+
+  assert.equal((await api('PATCH', `/api/bereiche/${arbeit.id}`, { name: 'Job' })).status, 200);
+  r = await api('GET', '/api/profiles');
+  assert.ok(r.body.profiles.filter((p) => p.bereich === arbeit.id).length === 2);
+  assert.equal((await api('GET', '/api/agents')).body.bereich.name, 'Job');
+
+  assert.equal((await api('DELETE', '/api/bereiche/general')).status, 400);
+  assert.equal((await api('DELETE', `/api/bereiche/${arbeit.id}`)).status, 200);
+  r = await api('GET', '/api/bereiche');
+  assert.deepEqual(r.body.bereiche.map((b) => b.id), ['general'], 'its agents went back to Allgemein');
+  assert.ok((await api('GET', '/api/sessions')).body.sessions.some((s) => s.id === 'old-1'));
+  await api('POST', '/api/profiles/active', { name: 'default' });
+});
+
+test('agents: guided setup starts a chat in the new agent', async () => {
   const r = await api('POST', '/api/profiles', { name: 'research', description: 'Papers', setup: true });
   assert.equal(r.status, 200);
   assert.ok(r.body.sessionId);
-  assert.equal((await api('GET', '/api/profiles')).body.active, 'research');
+  assert.equal((await api('GET', '/api/profiles')).body.active, 'default', 'it joins the Bereich, the lead stays');
   const thread = await until(async () => { const t = await api('GET', `/api/sessions/${r.body.sessionId}`); return t.body.messages?.length ? t.body : null; });
   assert.match(thread.messages[0].text, /research/);
   assert.match(thread.messages[0].text, /SOUL\.md/);
-  await api('POST', '/api/profiles/active', { name: 'default' });
+  assert.equal(gw.calls.find((c) => c.method === 'prompt.submit' && c.params.session_id === r.body.sessionId).profile, 'research');
 });
 
 test('projects: a profile the gateway does not serve is refused, nothing switches', async () => {

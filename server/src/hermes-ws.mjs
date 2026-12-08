@@ -94,6 +94,16 @@ export class HermesGateway extends EventEmitter {
     return opened;
   }
 
+  /** For good: no reconnect (an agent that left the Bereich). */
+  close() {
+    this.closed = true;
+    clearTimeout(this.reconnectTimer);
+    const ws = this.ws;
+    this.ws = null;
+    if (ws) { ws.onclose = null; ws.onmessage = null; ws.close(); }
+    this.#onClose({ reconnect: false });
+  }
+
   async ticket(purpose, scope) {
     const res = await control(this.controlSocket, 'session-ticket', {
       profile_id: this.profileId,
@@ -140,6 +150,7 @@ export class HermesGateway extends EventEmitter {
   }
 
   #scheduleReconnect() {
+    if (this.closed) return;
     clearTimeout(this.reconnectTimer);
     this.reconnectTimer = setTimeout(() => this.connect(), this.backoff);
     this.backoff = Math.min(this.backoff * 2, 30000);

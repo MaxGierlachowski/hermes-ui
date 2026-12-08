@@ -34,11 +34,19 @@ export function labelOfRow(row, projects) {
 const isUnsupported = (err) => err?.code === -32601 || /method not found|unknown method/i.test(err?.message || '');
 const badRequest = (msg) => Object.assign(new Error(msg), { status: 400 });
 
+const sameName = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+const listProjects = async (call) => ((await call('projects.list', {}, 15000))?.projects || []).filter((p) => p && !p.archived && p.id);
+
 export class Labels {
-  /** `dir()`: where new labels get their folder (`<projects dir>/<profile>/<slug>`). */
-  constructor({ gateway, dir, onChange = () => {} }) {
+  /**
+   * `dir()`: where new labels get their folder (`<projects dir>/<Bereich>/<slug>`). `peers()`: the other
+   * agents of the Bereich (ADR 0025); every label exists in each of them as a Hermes project of the same
+   * name and folder, the lead agent's project id is the label's id.
+   */
+  constructor({ gateway, dir, peers = () => [], onChange = () => {} }) {
     this.gateway = gateway;
     this.dir = dir;
+    this.peers = peers;
     this.onChange = onChange;
     this.reset();
   }
@@ -47,25 +55,70 @@ export class Labels {
   reset() {
     this.supported = false;
     this.projects = [];
+    this.peerProjects = new Map(); // agent -> its projects
     this.sig = '';
   }
 
-  /** Re-reads the active profile's projects from Hermes; `onChange` when the set changed. */
+  #peerCall(agent) { return (m, p, ms) => this.gateway.callAs(agent, m, p, ms); }
+  #livePeers() { return this.peers().filter((a) => this.gateway.of?.(a)?.connected); }
+
+  /** Re-reads the projects of every agent from Hermes, brings each the labels it lacks; `onChange` when the set changed. */
   async refresh() {
     if (!this.gateway.connected) return;
     let projects = [];
     let supported = true;
     try {
-      const r = await this.gateway.call('projects.list', {}, 15000);
-      projects = (r?.projects || []).filter((p) => p && !p.archived && p.id);
+      projects = await listProjects((m, p, ms) => this.gateway.call(m, p, ms));
     } catch (err) {
       if (!isUnsupported(err)) return; // keep what we have (connection trouble)
       supported = false;
     }
     this.supported = supported;
     this.projects = projects;
-    const sig = JSON.stringify(projects.map((p) => [p.id, p.name, p.color, p.primary_path, (p.folders || []).map((f) => f.path)]));
+    if (supported) await this.#syncPeers();
+    const sig = JSON.stringify(this.projects.map((p) => [p.id, p.name, p.color, p.primary_path, (p.folders || []).map((f) => f.path)]));
     if (sig !== this.sig) { this.sig = sig; this.onChange(); }
+  }
+
+  // Labels are per Bereich: what one agent has, the others get too (same name, folder and colour).
+  async #syncPeers() {
+    for (const name of [...this.peerProjects.keys()]) if (!this.peers().includes(name)) this.peerProjects.delete(name);
+    const all = [{ call: (m, p, ms) => this.gateway.call(m, p, ms), lead: true }, ...this.#livePeers().map((a) => ({ agent: a, call: this.#peerCall(a) }))];
+    for (const a of all) {
+      if (a.lead) { a.projects = this.projects; continue; }
+      try { a.projects = await listProjects(a.call); } catch { a.projects = null; }
+    }
+    const known = all.filter((a) => a.projects);
+    for (const a of known) {
+      for (const b of known) {
+        if (a === b) continue;
+        for (const p of b.projects) {
+          if (a.projects.some((q) => sameName(q.name, p.name))) continue;
+          const folders = (p.folders || []).map((f) => f.path);
+          const primary = p.primary_path || folders[0];
+          try {
+            const r = await a.call('projects.create', { name: p.name, folders: folders.length ? folders : [primary], primary_path: primary, color: p.color || LABEL_COLORS.gray }, 15000);
+            if (r?.project) a.projects.push(r.project);
+          } catch (err) { console.warn(`label ${p.name} for ${a.agent || 'lead'}: ${err.message}`); }
+        }
+      }
+    }
+    for (const a of known) if (a.agent) this.peerProjects.set(a.agent, a.projects);
+  }
+
+  /** The project behind a label in one agent (its own id), or null. */
+  projectFor(id, agent) {
+    const lead = this.byId(id);
+    if (!lead || !agent || !this.peerProjects.has(agent)) return lead;
+    return this.peerProjects.get(agent).find((p) => sameName(p.name, lead.name)) || null;
+  }
+
+  // The same change in every other agent that has a project of that name.
+  async #eachPeer(name, fn) {
+    for (const a of this.#livePeers()) {
+      const p = (this.peerProjects.get(a) || []).find((q) => sameName(q.name, name));
+      if (p) await fn(this.#peerCall(a), p).catch((err) => console.warn(`label ${name} for ${a}: ${err.message}`));
+    }
   }
 
   view(p) {
@@ -81,7 +134,11 @@ export class Labels {
   }
 
   labelOf(row) {
-    return this.supported ? labelOfRow(row, this.projects) : DEFAULT_LABEL;
+    if (!this.supported) return DEFAULT_LABEL;
+    const own = row?.agent && this.peerProjects.get(row.agent);
+    if (!own) return labelOfRow(row, this.projects);
+    const p = own.find((q) => q.id === labelOfRow(row, own));
+    return (p && this.projects.find((q) => sameName(q.name, p.name))?.id) || DEFAULT_LABEL;
   }
 
   /** Chats per label over the whole database (not only what a client has loaded). */
@@ -130,7 +187,9 @@ export class Labels {
       if (!isLabelColor(color)) throw badRequest('unknown color');
       patch.color = LABEL_COLORS[color];
     }
+    const old = this.byId(id).name;
     const r = await this.gateway.call('projects.update', patch, 15000);
+    await this.#eachPeer(old, (call, p) => call('projects.update', { ...patch, id: p.id }, 15000));
     await this.refresh();
     return r?.project ? this.view(r.project) : null;
   }
@@ -139,7 +198,9 @@ export class Labels {
   async remove(id) {
     if (id === DEFAULT_LABEL) throw badRequest('the Default label cannot be deleted');
     if (!this.byId(id)) throw Object.assign(new Error('label not found'), { status: 404 });
+    const name = this.byId(id).name;
     await this.gateway.call('projects.delete', { id }, 15000);
+    await this.#eachPeer(name, (call, p) => call('projects.delete', { id: p.id }, 15000));
     await this.refresh();
   }
 }

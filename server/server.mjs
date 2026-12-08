@@ -14,10 +14,9 @@ import { loadConfig } from './src/config.mjs';
 import { needsBasePath, renderIndex, withBasePath } from './src/page.mjs';
 import { IrohGateway } from './src/iroh.mjs';
 import { t, setLang } from './src/i18n.mjs';
-import { Store } from './src/store.mjs';
+import { MultiStore, MultiGateway, bereicheOf, sectionOf, stateDbOf, BOTS_KEY, GENERAL } from './src/agents.mjs';
 import { sessionPage } from './src/session-page.mjs';
 import { Board } from './src/board.mjs';
-import { HermesGateway } from './src/hermes-ws.mjs';
 import { Remote } from './src/remote.mjs';
 import { Devices } from './src/devices.mjs';
 import { Paseo } from './src/paseo.mjs';
@@ -46,7 +45,7 @@ import { handleLibrary } from './src/library/routes.mjs';
 import { createPluginHost } from './src/plugins/host.mjs';
 import { QuickChats, parseFeedCursor, threadSummary } from './src/quick-chat.mjs';
 import { ActiveProfile, PROFILE_NAME, dataDirOf, decodeDataUrl, hermesRoot, homeOf, profileEntry, profileOf } from './src/profiles.mjs';
-import { Labels } from './src/labels.mjs';
+import { Labels, slugify } from './src/labels.mjs';
 import { DEFAULT_LABEL } from '../shared/labels.ts';
 import { LiveStream, buildReader } from './src/live.mjs';
 import QRCode from 'qrcode';
@@ -81,7 +80,9 @@ const SYSTEM_SOURCES = new Set(['cron', 'tool', 'subagent', 'oneshot', 'webhook'
 
 const WEB_DIST = cfg.uiDir;
 
-const store = new Store(path.join(profileHome, 'state.db'));
+// Bereiche and agents (ADR 0025): the active profile leads its Bereich; the other agents of it are served
+// alongside (src/agents.mjs), each with its own state.db and gateway connection.
+const store = new MultiStore(activeProfile.name, stateDbOf(profileHome));
 // Hermes' own child agents (delegate_task, terminal `hermes chat`), shown like Paseo agents.
 let hermesAgents = new HermesAgents({ store, hermesHome: HERMES_ROOT });
 // Paseo is optional: HERMES_UI_PASEO=off, or simply no daemon running (it then stays disconnected quietly).
@@ -120,10 +121,17 @@ const library = cfg.library.enabled
   ? new Library({ dataDir: cfg.dataDir, hermesHome: HERMES_HOME, paseoHome: cfg.paseoHome, env: cfg.library.env, hermesBin: cfg.library.hermesBin, intervalS: cfg.library.intervalS })
   : null;
 const outbox = new Outbox(board);
-const gateway = new HermesGateway({ hermesHome: HERMES_HOME, profileHome });
-// Labels = the active profile's Hermes projects (src/labels.mjs); every change reaches the clients.
-const labelList = () => ({ supported: labels.supported, labels: labels.list(), profile: activeProfile.name });
-const labels = new Labels({ gateway, dir: () => path.join(cfg.projectsDir, activeProfile.name), onChange: () => broadcast('labels', labelList()) });
+const gateway = new MultiGateway({ hermesHome: HERMES_HOME, profileHome, lead: activeProfile.name, store });
+// Labels = the Bereich's Hermes projects, the same in each of its agents (src/labels.mjs); every change reaches the clients.
+const labelList = () => ({ supported: labels.supported, labels: labels.list(), profile: activeProfile.name, bereich: bereich.id });
+const labels = new Labels({
+  gateway,
+  dir: () => path.join(cfg.projectsDir, slugify(bereich.name)),
+  peers: () => store.agents.filter((a) => a !== store.lead),
+  onChange: () => broadcast('labels', labelList()),
+});
+// The active Bereich ({ id, name, lead, agents }); set from the profiles Hermes lists (syncBereich).
+let bereich = { id: GENERAL, name: 'Allgemein', lead: activeProfile.name, agents: [activeProfile.name] };
 
 // ---------- live state from gateway events ----------
 const live = new Map(); // sessionId -> { running, activity, prompts: Map<prompt_id, prompt>, generation, at }
@@ -565,6 +573,7 @@ function toCard(row) {
     test: !!board.data.test[row.id] || /^TEST\b/.test(row.title || ''),
     pending,
     label: labels.labelOf(row),
+    agent: row.agent || store.ownerOf(row.id),
     ...(quick.has(row.id) ? { quick: true } : {}),
   };
 }
@@ -588,6 +597,7 @@ function draftCard(d) {
     test: !!d.test,
     ...(d.model ? { model: d.model } : {}),
     label: d.label && (d.label === DEFAULT_LABEL || labels.byId(d.label)) ? d.label : DEFAULT_LABEL,
+    agent: agentChoice(d.agent),
     pending: [],
     paseo: [],
     paseoNote: '',
@@ -630,14 +640,21 @@ function pushCard(id, now = false) {
 gateway.on('status', (ok) => {
   console.log(`gateway ${ok ? 'connected' : 'disconnected'}`);
   broadcast('gateway', { connected: ok });
+  if (ok) syncBereich().catch((err) => console.warn(`bereich: ${err.message}`)).finally(() => labels.refresh());
+});
+// Another agent of the Bereich connected: its labels are brought in line, its chats reach the board.
+gateway.on('peer', (name, ok) => {
+  console.log(`agent ${name} ${ok ? 'connected' : 'disconnected'}`);
+  broadcast('agents', {});
   if (ok) labels.refresh();
 });
-// Labels changed in Hermes itself (the desktop app, `hermes project …`) show up within half a minute.
-setInterval(() => labels.refresh(), 30000);
+// Labels and Bereiche changed in Hermes itself (the desktop app, `hermes project …`) show up within half a minute.
+setInterval(() => syncBereich().catch(() => {}).finally(() => labels.refresh()), 30000);
 gateway.on('log', (m) => console.log(m));
 gateway.on('event', (ev) => {
   const id = ev.session_id;
   if (ev.type === 'sessions.changed') { poll(); return; }
+  if (ev.type === 'groups.changed') { broadcast('groups', { roomIds: ev.payload?.room_ids || null }); return; }
   if (!id) return;
   const lv = getLive(id);
   const p = ev.payload || {};
@@ -723,7 +740,7 @@ function follow(id) {
   followed.push(id);
   while (followed.length > 60) {
     const old = followed.shift();
-    if (old !== openFollow) { gateway.subscribed.delete(old); gateway.call('session.detach', { session_id: old }).catch(() => {}); }
+    if (old !== openFollow) { gateway.subscribed.delete(old); gateway.detach(old).catch(() => {}); }
   }
 }
 let openFollow = null;
@@ -735,8 +752,8 @@ function poll() {
   try {
     const mark = store.watermark();
     if (mark === lastMark) return;
-    const changed = store.changedSince(lastIds.msg, lastIds.act);
-    const prevMsg = lastIds.msg;
+    const changed = store.changedSince(lastIds.msg, lastIds.act, lastIds);
+    const prevIds = lastIds;
     lastMark = mark;
     lastIds = store.maxIds();
     if (PASEO_ON) for (const sid of scanPaseoRefs()) changed.push(sid);
@@ -751,7 +768,7 @@ function poll() {
       if (row && (row.admitted || row.leased) && !SYSTEM_SOURCES.has(row.source)) follow(id);
       reconcileOutbox(id);
       pushCard(id);
-      broadcast('reload', { id, final: false, sinceMsg: prevMsg });
+      broadcast('reload', { id, final: false, sinceMsg: store.cursorFor(id, prevIds) });
     }
   } catch (err) { console.error('poll', err.message); }
 }
@@ -973,7 +990,7 @@ async function sendPrompt(id, { text = '', images = [], audio = null }) {
   const media = (board.data.media[id] ||= []);
   for (const img of images) {
     media.push({ afterMsgId, kind: 'image', url: board.saveMedia(id, img) });
-    attachments.push(await gateway.uploadImage(img));
+    attachments.push(await gateway.uploadImage(img, id));
   }
   let body = text;
   let voice = null; // what happened to the voice message, reported back to the client
@@ -1061,20 +1078,23 @@ function labelChoice(label) {
   if (!labels.byId(label)) throw Object.assign(new Error('unknown label'), { status: 400 });
   return label;
 }
-// The folder a chat of this label runs in, which links it to the Hermes project for good.
-function labelPlace(label) {
-  const project = label === DEFAULT_LABEL ? null : labels.byId(label);
+// The agent a new chat goes to: one of the Bereich, else its lead.
+const agentChoice = (agent) => (agent && store.agents.includes(agent) ? agent : store.lead);
+// The folder a chat of this label runs in, which links it to the Hermes project (of its agent) for good.
+function labelPlace(label, agent) {
+  const project = label === DEFAULT_LABEL ? null : labels.projectFor(label, agent);
   const cwd = project ? (project.primary_path || project.folders?.[0]?.path) : null;
   if (cwd) fs.mkdirSync(cwd, { recursive: true });
   return project ? { cwd, projectId: project.id } : {};
 }
 
-async function startSession({ title, text, images = [], audio = null, test = false, model, provider, label }) {
-  const place = labelPlace(labelChoice(label));
+async function startSession({ title, text, images = [], audio = null, test = false, model, provider, label, agent }) {
+  agent = agentChoice(agent);
+  const place = labelPlace(labelChoice(label), agent);
   const stamp = new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   const base = clip(String(title || text || t('voiceTitle')).replace(/^TEST\b\s*[·:]?\s*/i, ''), 40);
   const finalTitle = test ? `TEST · ${base} · ${stamp}` : title || undefined;
-  const { id } = await gateway.createSession({ title: finalTitle, ...modelChoice({ model, provider }), ...place });
+  const { id } = await gateway.createSession({ title: finalTitle, ...(agent === store.lead ? modelChoice({ model, provider }) : {}), ...place, agent });
   board.data.created[id] = Date.now();
   if (test) board.data.test[id] = true;
   board.save();
@@ -1090,9 +1110,9 @@ async function startSession({ title, text, images = [], audio = null, test = fal
 
 // A chat that is only created (New Task): it starts when the user sends it. Also what plugins get
 // (ctx.hermes.chat), so text built from outside content reaches an agent only after the user saw it.
-function createDraft({ title = '', text = '', test = false, images = [], audio = null, model, provider, label }) {
+function createDraft({ title = '', text = '', test = false, images = [], audio = null, model, provider, label, agent }) {
   const id = `draft:${crypto.randomUUID()}`;
-  const d = { id, title, text, test, ...modelChoice({ model, provider }), label: labelChoice(label), createdAt: Date.now() / 1000, images: [], audio: null };
+  const d = { id, title, text, test, ...modelChoice({ model, provider }), label: labelChoice(label), agent: agentChoice(agent), createdAt: Date.now() / 1000, images: [], audio: null };
   for (const img of images) d.images.push({ type: img.type, name: img.name, url: board.saveMedia(id, img) });
   if (audio) d.audio = { type: audio.type, name: 'voice', url: board.saveMedia(id, { ...audio, name: 'voice' }) };
   board.data.drafts[id] = d;
@@ -1143,7 +1163,7 @@ async function startDraft(draftId) {
   const d = board.data.drafts[draftId];
   if (!d) throw new Error('draft not found');
   const loadMedia = (m) => m && { type: m.type, name: m.name, data: fs.readFileSync(board.mediaPath(...m.url.split('/').slice(-2).map(decodeURIComponent))).toString('base64') };
-  const id = await startSession({ title: d.title, text: d.text, test: d.test, ...modelChoice(d), label: d.label && labels.byId(d.label) ? d.label : DEFAULT_LABEL, images: (d.images || []).map(loadMedia), audio: loadMedia(d.audio) });
+  const id = await startSession({ title: d.title, text: d.text, test: d.test, ...modelChoice(d), label: d.label && labels.byId(d.label) ? d.label : DEFAULT_LABEL, agent: d.agent, images: (d.images || []).map(loadMedia), audio: loadMedia(d.audio) });
   delete board.data.drafts[draftId];
   board.save();
   broadcast('removed', { id: draftId });
@@ -1358,7 +1378,10 @@ const needGateway = () => { if (!gateway.connected) throw httpError(503, 'Hermes
 const checkProfileName = (name) => { if (!PROFILE_NAME.test(String(name || ''))) throw httpError(400, 'profile names are lowercase letters, digits, - and _'); return String(name); };
 
 // Every profile Hermes knows (profiles.list); without the gateway (or on an older one) the homes on disk.
-async function profileList() {
+// The rows (with their ui_meta) are kept: they decide the Bereiche (ADR 0025).
+let profileRows = [];
+let profilesSupported = false;
+async function loadProfileRows() {
   let rows = null;
   let supported = true;
   if (gateway.connected) {
@@ -1366,12 +1389,142 @@ async function profileList() {
     catch (err) { if (unsupported(err)) supported = false; }
   }
   if (!rows) {
+    if (supported && profileRows.length) return profileRows; // connection trouble: keep what we know
     let names = [];
     try { names = fs.readdirSync(path.join(HERMES_ROOT, 'profiles')).filter((n) => PROFILE_NAME.test(n) && fs.existsSync(path.join(HERMES_ROOT, 'profiles', n))); } catch { /* none */ }
     rows = ['default', ...names].map((name) => ({ name, is_default: name === 'default' }));
   }
   if (!supported) rows = rows.filter((r) => r.name === activeProfile.name);
-  return { supported, active: activeProfile.name, profiles: rows.map((r) => profileEntry(r, activeProfile.name)) };
+  profilesSupported = supported;
+  profileRows = rows;
+  return rows;
+}
+
+async function profileList() {
+  const rows = await loadProfileRows();
+  return {
+    supported: profilesSupported,
+    active: activeProfile.name,
+    bereich: bereich.id,
+    profiles: rows.map((r) => ({ ...profileEntry(r, activeProfile.name), bereich: sectionOf(r)?.id || GENERAL })),
+  };
+}
+
+// ---------- Bereiche (ADR 0025) ----------
+// A Bereich is a Hermes Desktop bot section (ui_meta['hermes-bots'].sectionId/sectionName on each profile).
+// Hermes UI keeps its own list too (data/bereiche.json): names of Bereiche without agents yet, and the lead.
+const BEREICHE_FILE = path.join(cfg.dataDir, 'bereiche.json');
+const savedBereiche = (() => { try { return JSON.parse(fs.readFileSync(BEREICHE_FILE, 'utf8')); } catch { return {}; } })();
+const saveBereiche = () => { fs.writeFileSync(`${BEREICHE_FILE}.tmp`, JSON.stringify(savedBereiche, null, 2)); fs.renameSync(`${BEREICHE_FILE}.tmp`, BEREICHE_FILE); };
+const bereichList = () => bereicheOf(profilesSupported ? profileRows : [{ name: activeProfile.name }], savedBereiche);
+const bereichById = (id) => bereichList().find((b) => b.id === id) || null;
+
+/**
+ * Serves every agent of the active profile's Bereich: their state.db and gateway connections join the
+ * lead's (src/agents.mjs). Labels follow; clients start over when the set of agents changed.
+ */
+async function syncBereich({ reload = true } = {}) {
+  if (reload) await loadProfileRows();
+  const b = bereichList().find((x) => x.agents.includes(activeProfile.name)) || { id: GENERAL, name: 'Allgemein', agents: [activeProfile.name] };
+  const agents = [activeProfile.name, ...b.agents.filter((a) => a !== activeProfile.name && fs.existsSync(profileHomeOf(a)))];
+  const changed = agents.join(',') !== store.agents.join(',') || b.id !== bereich.id || b.name !== bereich.name;
+  bereich = { id: b.id, name: b.name, lead: activeProfile.name, agents };
+  if (!changed) return;
+  const peers = agents.slice(1);
+  store.setPeers(new Map(peers.map((a) => [a, stateDbOf(profileHomeOf(a))])));
+  gateway.setPeers(new Map(peers.map((a) => [a, profileHomeOf(a)])));
+  lastMark = store.watermark();
+  lastIds = store.maxIds();
+  console.log(`bereich: ${b.name} (${agents.join(', ')})`);
+  await labels.refresh();
+  broadcast('profile', { active: activeProfile.name, bereich: b.id });
+  markBots().then(loadProfileRows, () => {});
+}
+
+// A peer's connection comes up a moment after it joined the Bereich.
+async function agentReady(name, ms = 10000) {
+  for (const end = Date.now() + ms; !gateway.of(name)?.connected; await new Promise((r) => setTimeout(r, 100))) {
+    if (Date.now() > end) throw httpError(503, `agent ${name} not connected`);
+  }
+}
+
+// A profile's hermes-bots block with a change, written with Hermes' per-key revision check.
+async function writeBotMeta(name, change) {
+  const row = profileRows.find((r) => r.name === name);
+  const meta = { ...(row?.ui_meta?.[BOTS_KEY] || {}), ...change };
+  for (const k of Object.keys(meta)) if (meta[k] === undefined) delete meta[k];
+  const rev = row?.ui_meta_revisions?.[BOTS_KEY];
+  const r = await gateway.call('profiles.configure', { name, ui_meta: { [BOTS_KEY]: meta }, ...(rev != null ? { ui_meta_expected_revisions: { [BOTS_KEY]: rev } } : {}) }, 30000);
+  if (r?.applied?.ui_meta_conflicts) throw httpError(409, 'the agent was changed elsewhere, try again');
+}
+
+/** Files an agent into a Bereich (GENERAL: none). The hermes-bots block stays: it turns on message_agent. */
+async function assignBereich(name, id) {
+  const target = id === GENERAL ? null : bereichById(id);
+  if (id !== GENERAL && !target) throw httpError(404, 'Bereich not found');
+  await loadProfileRows();
+  await writeBotMeta(name, target ? { sectionId: target.id, sectionName: target.name } : { sectionId: undefined, sectionName: undefined });
+  await syncBereich();
+  broadcast('profiles', {});
+}
+
+// Agents that work together need Hermes' bot mode: a hermes-bots block on each (it enables message_agent).
+async function markBots() {
+  if (bereich.agents.length < 2 || !profilesSupported) return;
+  for (const name of bereich.agents) {
+    const row = profileRows.find((r) => r.name === name);
+    if (row && !row.ui_meta?.[BOTS_KEY]) await writeBotMeta(name, { title: profileEntry(row, '').label }).catch((err) => console.warn(`bot mode ${name}: ${err.message}`));
+  }
+}
+
+async function createBereich({ name }) {
+  const n = String(name || '').trim().slice(0, 40);
+  if (!n) throw httpError(400, 'name required');
+  if (bereichList().some((b) => b.name.toLowerCase() === n.toLowerCase())) throw httpError(400, 'a Bereich with this name exists');
+  const id = `sec-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
+  savedBereiche[id] = { name: n };
+  saveBereiche();
+  broadcast('profiles', {});
+  return { id, name: n, agents: [], lead: null };
+}
+
+async function updateBereich(id, { name, lead }) {
+  const b = bereichById(id);
+  if (!b) throw httpError(404, 'Bereich not found');
+  const entry = (savedBereiche[id] ||= { name: b.name });
+  if (lead !== undefined) {
+    if (!b.agents.includes(lead)) throw httpError(400, 'the lead must be an agent of the Bereich');
+    entry.lead = lead;
+  }
+  if (name !== undefined && id !== GENERAL) {
+    const n = String(name).trim().slice(0, 40);
+    if (!n) throw httpError(400, 'name required');
+    entry.name = n;
+    for (const a of b.agents) await writeBotMeta(a, { sectionId: id, sectionName: n });
+  }
+  saveBereiche();
+  await syncBereich();
+  broadcast('profiles', {});
+}
+
+/** Its agents go back to Allgemein; their chats and labels stay with them. */
+async function deleteBereich(id) {
+  const b = bereichById(id);
+  if (!b || id === GENERAL) throw httpError(id === GENERAL ? 400 : 404, id === GENERAL ? 'Allgemein cannot be deleted' : 'Bereich not found');
+  for (const a of b.agents) await writeBotMeta(a, { sectionId: undefined, sectionName: undefined });
+  delete savedBereiche[id];
+  saveBereiche();
+  await syncBereich();
+  broadcast('profiles', {});
+}
+
+/** The switcher: work in another Bereich, led by its lead agent. */
+async function activateBereich(id) {
+  const b = bereichById(id);
+  if (!b) throw httpError(404, 'Bereich not found');
+  if (!b.lead) throw httpError(409, 'the Bereich has no agents yet');
+  if (b.lead !== activeProfile.name) await activateProfile(b.lead);
+  else await syncBereich({ reload: false });
 }
 
 /**
@@ -1396,7 +1549,7 @@ async function activateProfile(name) {
   profileHome = home;
   imageRoots[0] = path.join(home, 'cache');
   const dir = profileData(name);
-  store.use(path.join(home, 'state.db'));
+  store.use(name, stateDbOf(home));
   for (const part of [board, quick, inbox, limitStore]) part.use(dir);
   hermesAgents = new HermesAgents({ store, hermesHome: HERMES_ROOT });
   hermesPool = new HermesPool({ hermesHome: home });
@@ -1407,27 +1560,33 @@ async function activateProfile(name) {
   labels.reset();
   activeProfile.set(name);
   console.log(`profile: ${name} (${home})`);
-  await gateway.setProfileHome(home);
+  await gateway.setProfileHome(home, name);
   hermesAgents.scan();
   if (PASEO_ON) scanPaseoRefs();
-  await labels.refresh();
-  broadcast('profile', { active: name });
+  bereich = { id: '', name: '', lead: name, agents: [name] };
+  await syncBereich();
   pushInbox();
 }
 
 /** A new profile as a new project: name, optional description and logo; `setup` starts the guided setup chat in it. */
-async function createProfile({ name, description = '', avatar = null, setup = false }) {
+async function createProfile({ name, description = '', avatar = null, setup = false, bereich: into = bereich.id }) {
   needGateway();
   checkProfileName(name);
   if (fs.existsSync(homeOf(HERMES_ROOT, name)) || name === 'default') throw httpError(409, `profile ${name} exists`);
   await gateway.call('profiles.create', { name, ...(String(description).trim() ? { description: String(description).trim() } : {}) }, 120000)
     .catch((err) => { throw Object.assign(err, { status: err.code === 4062 || err.code === 4061 ? 400 : 502 }); });
   if (avatar) await gateway.call('profiles.set_asset', { name, asset: 'avatar', data: avatar }, 30000).catch((err) => console.warn(`avatar ${name}: ${err.message}`));
+  // A new agent joins the Bereich it was made in, and gets its labels there.
+  await gateway.serves(homeOf(HERMES_ROOT, name));
+  await loadProfileRows();
+  if (into && into !== GENERAL && bereichById(into)) await writeBotMeta(name, { sectionId: into, sectionName: bereichById(into).name });
+  await syncBereich();
   broadcast('profiles', {});
   if (!setup) return { name };
-  await activateProfile(name);
+  if (!bereich.agents.includes(name)) await activateProfile(name);
+  else await agentReady(name);
   const about = String(description).trim() ? t('setupAbout', { text: String(description).trim() }) : '';
-  const sessionId = await startSession({ title: t('setupTitle', { name }), text: t('setupPrompt', { name, about }) });
+  const sessionId = await startSession({ title: t('setupTitle', { name }), text: t('setupPrompt', { name, about }), agent: name });
   return { name, sessionId };
 }
 
@@ -1800,10 +1959,12 @@ const server = http.createServer(async (req, res) => {
       const drafts = Object.values(board.data.drafts).map(draftCard);
       let page;
       // Chat-tab sessions are never board cards (ADR 0022): left out in SQL, before the LIMIT.
-      const only = url.searchParams.get('labels');
-      const wanted = only ? new Set(only.split(',')) : null;
-      const labelFilter = wanted && { labels: wanted, ids: store.labelRows().filter((r) => wanted.has(labels.labelOf(r))).map((r) => r.id) };
-      try { page = sessionPage(url.searchParams, { store, systemSources: SYSTEM_SOURCES, pinnedIds, excludeIds: quick.ids(), drafts, toCard, isEmptyShell, labelFilter }); }
+      // The chip bars (ADR 0024, 0025): labels and agents, OR within a bar, AND between them.
+      const set = (k) => (url.searchParams.get(k) ? new Set(url.searchParams.get(k).split(',')) : null);
+      const [wantLabels, wantAgents] = [set('labels'), set('agents')];
+      const keep = (c) => (!wantLabels || wantLabels.has(c.label)) && (!wantAgents || wantAgents.has(c.agent));
+      const filter = (wantLabels || wantAgents) && { keep, ids: store.labelRows().filter((r) => keep({ label: labels.labelOf(r), agent: r.agent })).map((r) => r.id) };
+      try { page = sessionPage(url.searchParams, { store, systemSources: SYSTEM_SOURCES, pinnedIds, excludeIds: quick.ids(), drafts, toCard, isEmptyShell, filter }); }
       catch (err) { if (err.status === 400) return send(res, 400, { error: err.message }); throw err; }
       return send(res, 200, { ...page, gateway: gateway.connected });
     }
@@ -1837,7 +1998,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/profiles' && req.method === 'GET') return send(res, 200, await profileList());
     if (p === '/api/profiles' && req.method === 'POST') {
       const body = await readJson(req);
-      return send(res, 200, await createProfile({ name: body.name, description: body.description, avatar: body.avatar || null, setup: !!body.setup }));
+      return send(res, 200, await createProfile({ name: body.name, description: body.description, avatar: body.avatar || null, setup: !!body.setup, ...(body.bereich ? { bereich: String(body.bereich) } : {}) }));
     }
     if (p === '/api/profiles/active' && req.method === 'POST') {
       const { name } = await readJson(req);
@@ -1858,7 +2019,8 @@ const server = http.createServer(async (req, res) => {
         const patch = { name };
         if (typeof body.description === 'string') patch.description = body.description.slice(0, 500);
         if (typeof body.soul === 'string') patch.soul = body.soul.slice(0, 200000);
-        const r = await gateway.call('profiles.configure', patch, 30000);
+        if (typeof body.bereich === 'string') await assignBereich(name, body.bereich);
+        const r = Object.keys(patch).length > 1 ? await gateway.call('profiles.configure', patch, 30000) : { ok: true, applied: {} };
         broadcast('profiles', {});
         return send(res, 200, { ok: !!r?.ok, applied: r?.applied || {} });
       }
@@ -1903,9 +2065,129 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { label: await labels.update(id, { name: body.name, color: body.color }) });
     }
 
+    // ---- Bereiche and their agents (ADR 0025) ----
+    if (p === '/api/bereiche' && req.method === 'GET') {
+      await loadProfileRows();
+      return send(res, 200, { active: bereich.id, bereiche: bereichList() });
+    }
+    if (p === '/api/bereiche' && req.method === 'POST') return send(res, 200, { bereich: await createBereich(await readJson(req)) });
+    if (p === '/api/bereiche/active' && req.method === 'POST') {
+      needGateway();
+      await activateBereich(String((await readJson(req)).id || ''));
+      return send(res, 200, { active: bereich.id });
+    }
+    if ((m = p.match(/^\/api\/bereiche\/([^/]+)$/)) && (req.method === 'PATCH' || req.method === 'DELETE')) {
+      needGateway();
+      const id = decodeURIComponent(m[1]);
+      if (req.method === 'DELETE') await deleteBereich(id);
+      else await updateBereich(id, await readJson(req));
+      return send(res, 200, { ok: true });
+    }
+    if (p === '/api/agents' && req.method === 'GET') {
+      return send(res, 200, {
+        bereich: { id: bereich.id, name: bereich.name },
+        lead: store.lead,
+        agents: bereich.agents.map((name) => ({ name, connected: !!gateway.of(name)?.connected, botChat: store.botChat(name), lead: name === store.lead })),
+      });
+    }
+    if ((m = p.match(/^\/api\/agents\/([^/]+)\/(bot-chat|routines)(?:\/([^/]+))?$/))) {
+      const agent = decodeURIComponent(m[1]);
+      if (!bereich.agents.includes(agent)) return send(res, 404, { error: 'agent not in this Bereich' });
+      // The chat titled "Bot Chat" (where other agents reach this one with message_agent), made on first use.
+      if (m[2] === 'bot-chat' && req.method === 'POST') {
+        let id = store.botChat(agent);
+        if (!id) {
+          await agentReady(agent);
+          id = (await gateway.createSession({ title: 'Bot Chat', agent })).id;
+          board.data.created[id] = Date.now();
+          board.save();
+          pushCard(id, true);
+        }
+        return send(res, 200, { id });
+      }
+      // Routines: the agent's Hermes cron jobs (cron.manage on its own connection).
+      if (m[2] === 'routines') {
+        await agentReady(agent, 3000);
+        const cron = (params) => gateway.callAs(agent, 'cron.manage', params, 30000).catch((err) => {
+          throw Object.assign(err, { status: unsupported(err) ? 501 : (err.status || 400) });
+        });
+        if (!m[3] && req.method === 'GET') {
+          const r = await cron({ action: 'list', include_disabled: true });
+          return send(res, 200, { jobs: r?.jobs || [] });
+        }
+        if (!m[3] && req.method === 'POST') {
+          const b = await readJson(req);
+          if (!String(b.schedule || '').trim() || !String(b.prompt || '').trim()) return send(res, 400, { error: 'schedule and prompt required' });
+          const r = await cron({ action: 'add', name: String(b.name || '').trim(), schedule: String(b.schedule).trim(), prompt: String(b.prompt), deliver: b.botChat ? 'bot-chat' : undefined });
+          if (r?.success === false) return send(res, 400, { error: r.error || 'refused' });
+          return send(res, 200, r || {});
+        }
+        if (m[3] && req.method === 'POST') {
+          const action = String((await readJson(req)).action || '');
+          if (!['pause', 'resume'].includes(action)) return send(res, 400, { error: 'action is pause or resume' });
+          return send(res, 200, await cron({ action, name: decodeURIComponent(m[3]) }) || {});
+        }
+        if (m[3] && req.method === 'DELETE') return send(res, 200, await cron({ action: 'remove', name: decodeURIComponent(m[3]) }) || {});
+      }
+    }
+
+    // ---- Group chats (Hermes hosted rooms, groups.*): rooms whose members are all agents of the Bereich ----
+    if (p === '/api/groups' && req.method === 'GET') {
+      if (!gateway.connected) return send(res, 200, { supported: false, rooms: [] });
+      try {
+        const r = await gateway.call('groups.list', { limit: 100, offset: 0 }, 15000);
+        const mine = (room) => (room.members || []).every((mb) => bereich.agents.includes(mb.profile));
+        return send(res, 200, { supported: true, rooms: (r?.rooms || []).filter((room) => !room.disbanded_at && mine(room)) });
+      } catch (err) {
+        if (unsupported(err)) return send(res, 200, { supported: false, rooms: [] });
+        throw err;
+      }
+    }
+    if (p === '/api/groups' && req.method === 'POST') {
+      needGateway();
+      const b = await readJson(req);
+      const members = [...new Set(b.members || [])];
+      if (!members.every((a) => bereich.agents.includes(a))) return send(res, 400, { error: 'members must be agents of this Bereich' });
+      if (members.length < 2 || members.length > 6) return send(res, 400, { error: 'a group chat has 2 to 6 agents' });
+      const name = String(b.name || '').trim() || members.join(', ');
+      const roster = members.map((a) => ({ member_id: a, profile: a, handle: a, target: { kind: 'local', profile: a }, display_name: profileEntry(profileRows.find((r) => r.name === a) || { name: a }, '').label }));
+      const r = await gateway.call('groups.create', { room_id: `room-${crypto.randomUUID()}`, name, members: roster }, 30000)
+        .catch((err) => { throw Object.assign(err, { status: 400 }); });
+      broadcast('groups', {});
+      return send(res, 200, { room: r?.room });
+    }
+    if ((m = p.match(/^\/api\/groups\/([^/]+)(?:\/(messages|stop))?$/))) {
+      needGateway();
+      const room = decodeURIComponent(m[1]);
+      const call = (method, params) => gateway.call(method, { room_id: room, ...params }, 30000).catch((err) => { throw Object.assign(err, { status: err.status || 400 }); });
+      if (!m[2] && req.method === 'GET') {
+        const since = Math.max(0, Number(url.searchParams.get('since')) || 0);
+        return send(res, 200, await call('groups.log', { since_seq: since, limit: 200 }));
+      }
+      if (m[2] === 'messages' && req.method === 'POST') {
+        const text = String((await readJson(req)).text || '').trim();
+        if (!text) return send(res, 400, { error: 'text required' });
+        const eventId = crypto.randomUUID();
+        return send(res, 200, await call('groups.send', { event_id: eventId, payload: { text, thread_id: eventId } }));
+      }
+      if (m[2] === 'stop' && req.method === 'POST') return send(res, 200, await call('groups.stop', {}));
+      if (!m[2] && req.method === 'PATCH') {
+        const name = String((await readJson(req)).name || '').trim();
+        if (!name) return send(res, 400, { error: 'name required' });
+        await call('groups.rename', { event_id: crypto.randomUUID(), name });
+        broadcast('groups', {});
+        return send(res, 200, { ok: true });
+      }
+      if (!m[2] && req.method === 'DELETE') {
+        await call('groups.disband', {});
+        broadcast('groups', {});
+        return send(res, 200, { ok: true });
+      }
+    }
+
     if (p === '/api/sessions' && req.method === 'POST') {
       const body = await readJson(req);
-      if (body.draft) return send(res, 200, { session: createDraft({ title: body.title || '', text: body.text || '', test: !!body.test, images: body.images || [], audio: body.audio || null, ...modelChoice(body), label: body.label }) });
+      if (body.draft) return send(res, 200, { session: createDraft({ title: body.title || '', text: body.text || '', test: !!body.test, images: body.images || [], audio: body.audio || null, ...modelChoice(body), label: body.label, agent: body.agent }) });
       const id = await startSession(body);
       return send(res, 200, { session: cardById(id) });
     }
