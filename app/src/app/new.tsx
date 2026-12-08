@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { Composer, fileUpload, type Picked } from '@/components/Composer'
 import { ModelPicker, useModelOptions } from '@/components/ModelPicker'
-import { LabelPicker } from '@/components/labels'
+import { AgentPicker, LabelPicker, useLeadAgent } from '@/components/labels'
 import { DEFAULT_LABEL } from '@shared/labels'
 import { createChat, toast } from '@/lib/store'
 import { DEFAULT_MODEL, decodeChoice } from '@/lib/models'
@@ -23,6 +23,8 @@ export default function NewChat() {
   // The screen unmounts when it closes: a choice made without sending is gone the next time (default again).
   const [model, setModel] = useState(DEFAULT_MODEL)
   const [label, setLabel] = useState(DEFAULT_LABEL)
+  const lead = useLeadAgent()
+  const [agent, setAgent] = useState('')
   const models = useModelOptions()
   useEffect(() => {
     const d = takeSharedDraft()
@@ -43,6 +45,7 @@ export default function NewChat() {
       </View>
       <View className="flex-1 justify-end gap-3 p-4">
         <Text className="text-sm text-muted-foreground">{t('Hermes startet eine neue Session. Text, Bilder oder eine Sprachnachricht.')}</Text>
+        <AgentPicker value={agent || lead} onChange={setAgent} />
         <LabelPicker value={label} onChange={setLabel} />
         {models && <ModelPicker wide={false} options={models} value={model} onChange={setModel} />}
       </View>
@@ -52,7 +55,7 @@ export default function NewChat() {
           initial={initial}
           placeholder={t('Worum geht es?')}
           onSend={async (msg) => {
-            const s = await createChat({ ...msg, label, ...decodeChoice(model) }).catch((e) => { toast(e instanceof Error ? e.message : String(e), 'error'); return null })
+            const s = await createChat({ ...msg, label, agent: agent || lead || undefined, ...decodeChoice(model) }).catch((e) => { toast(e instanceof Error ? e.message : String(e), 'error'); return null })
             if (!s) return false
             showThread(s.id, { replace: true })
           }}

@@ -6,7 +6,7 @@
 import { File } from 'expo-file-system'
 import type { InboxItem, ModelOptions, OpenItem, PaseoAgent, PaseoChip, PaseoItem, PendingPrompt, QuickChat, Session, ThreadMessage } from '@shared/types'
 import { threadSummary } from '@shared/quick-chat'
-import { DEFAULT_LABEL, isLabelColor, type Label, type ProjectProfile } from '@shared/labels'
+import { DEFAULT_LABEL, GENERAL_BEREICH, isLabelColor, type GroupEvent, type GroupRoom, type Label, type ProjectProfile, type Routine } from '@shared/labels'
 import type { Backend } from './connection'
 import { lang } from './i18n'
 import { DEMO_IMAGE_URI } from './demo-image'
@@ -387,16 +387,33 @@ export class DemoBackend implements Backend {
     { id: 'p_home', name: L('Home', 'Privat'), color: 'green', path: '~/hermes-projects/default/home', isDefault: false },
   ]
   private projects: ProjectProfile[] = [
-    { name: 'default', label: 'Default', description: '', isDefault: true, active: true, hasAvatar: false },
-    { name: 'client-x', label: 'client-x', description: L('A client project with its own soul', 'Ein Kundenprojekt mit eigener Persönlichkeit'), isDefault: false, active: false, hasAvatar: false },
+    { name: 'default', label: 'Hermes', description: '', isDefault: true, active: true, hasAvatar: false, bereich: GENERAL_BEREICH },
+    { name: 'research', label: L('Research', 'Recherche'), description: L('Reads papers and sources', 'Liest Paper und Quellen'), isDefault: false, active: false, hasAvatar: false, bereich: GENERAL_BEREICH },
+    { name: 'client-x', label: 'client-x', description: L('A client agent with its own soul', 'Ein Kundenagent mit eigener Persönlichkeit'), isDefault: false, active: false, hasAvatar: false, bereich: 'sec-work' },
   ]
+  /** Bereiche and agents (ADR 0025): Allgemein with two agents, Arbeit with one; a demo routine and group chat. */
+  private bereiche = [{ id: GENERAL_BEREICH, name: L('General', 'Allgemein') }, { id: 'sec-work', name: L('Work', 'Arbeit') }]
+  private activeBereich = GENERAL_BEREICH
+  private routines: Record<string, Routine[]> = { default: [{ job_id: 'job_demo', name: L('Morning plan', 'Morgenplan'), schedule: '0 8 * * *', prompt_preview: L('Plan my day from calendar and inbox', 'Plane meinen Tag aus Kalender und Posteingang'), enabled: true, deliver: 'bot-chat' }] }
+  private rooms: { room: GroupRoom; events: GroupEvent[] }[] = [{
+    room: { room_id: 'room-demo', name: L('Weekly review', 'Wochenrückblick'), latest_seq: 2, updated_at: now(), members: [{ member_id: 'default', profile: 'default', handle: 'default', display_name: 'Hermes' }, { member_id: 'research', profile: 'research', handle: 'research', display_name: L('Research', 'Recherche') }] },
+    events: [
+      { seq: 1, event_id: 'e1', kind: 'message.user', actor: { kind: 'user', id: 'user' }, payload: { text: L('@all what did we finish this week?', '@all was haben wir diese Woche geschafft?') }, created_at: now() - 600 },
+      { seq: 2, event_id: 'e2', kind: 'message.member', actor: { kind: 'member', id: 'research', profile: 'research' }, payload: { text: L('Three summaries are done, the fourth is waiting for your notes.', 'Drei Zusammenfassungen sind fertig, die vierte wartet auf deine Notizen.') }, created_at: now() - 590 },
+    ],
+  }]
+  private agentsOfBereich() { return this.projects.filter((p) => p.bereich === this.activeBereich).map((p) => p.name) }
+  private agentOf(s: Session) {
+    const agents = this.agentsOfBereich()
+    return s.agent && agents.includes(s.agent) ? s.agent : agents[[...s.id].reduce((a, c) => a + c.charCodeAt(0), 0) % agents.length]
+  }
   /** Every third demo chat is Work, every third Home (by id, so it stays put). */
   private labelOf(s: Session) {
     if (s.label) return s.label
     const n = [...s.id].reduce((a, c) => a + c.charCodeAt(0), 0) % 3
     return n === 1 ? 'p_work' : n === 2 ? 'p_home' : DEFAULT_LABEL
   }
-  private labelList() { return { supported: true, labels: this.labels, profile: this.projects.find((p) => p.active)!.name } }
+  private labelList() { return { supported: true, labels: this.labels, profile: this.projects.find((p) => p.active)!.name, bereich: this.activeBereich } }
 
   /**
    * `longThread`: adds a chat with that many messages (/demo?long=450); `board`: that many chats in Done (/demo?board=250);
@@ -490,7 +507,9 @@ export class DemoBackend implements Backend {
     if (fileText) return reply(fileText.status, fileText.body)
     if (p === '/api/sessions' && method === 'GET') {
       const only = params.get('labels')?.split(',')
-      const sessions = [...d.sessions.values()].filter((s) => !s.quick).map((s) => ({ ...s, label: this.labelOf(s) })).filter((s) => !only || only.includes(s.label))
+      const agents = params.get('agents')?.split(',')
+      const sessions = [...d.sessions.values()].filter((s) => !s.quick).map((s) => ({ ...s, label: this.labelOf(s), agent: this.agentOf(s) }))
+        .filter((s) => (!only || only.includes(s.label)) && (!agents || agents.includes(s.agent)))
       return reply(200, { sessions, gateway: true })
     }
     if (p === '/api/labels' && method === 'GET') {
@@ -517,7 +536,75 @@ export class DemoBackend implements Backend {
       this.emit('labels', this.labelList())
       return reply(200, method === 'DELETE' ? { ok: true } : { label })
     }
-    if (p === '/api/profiles' && method === 'GET') return reply(200, { supported: true, active: this.labelList().profile, profiles: this.projects })
+    if (p === '/api/profiles' && method === 'GET') return reply(200, { supported: true, active: this.labelList().profile, bereich: this.activeBereich, profiles: this.projects })
+    if (p === '/api/bereiche' && method === 'GET') {
+      const bereiche = this.bereiche.map((b) => { const agents = this.projects.filter((x) => x.bereich === b.id).map((x) => x.name); return { ...b, agents, lead: agents[0] ?? null } })
+      return reply(200, { active: this.activeBereich, bereiche })
+    }
+    if (p === '/api/bereiche' && method === 'POST') {
+      const b = { id: `sec-${this.nextId++}`, name: String(body.name || '').trim() }
+      this.bereiche.push(b)
+      this.emit('profiles', {})
+      return reply(200, { bereich: { ...b, agents: [], lead: null } })
+    }
+    if (p === '/api/bereiche/active' && method === 'POST') {
+      this.activeBereich = String(body.id || GENERAL_BEREICH)
+      const lead = this.agentsOfBereich()[0]
+      for (const x of this.projects) x.active = x.name === lead
+      this.emit('profile', { active: lead, bereich: this.activeBereich })
+      return reply(200, { active: this.activeBereich })
+    }
+    if ((m = p.match(/^\/api\/bereiche\/([^/]+)$/))) {
+      const id = decodeURIComponent(m[1])
+      if (method === 'DELETE') { this.bereiche = this.bereiche.filter((b) => b.id !== id || b.id === GENERAL_BEREICH); for (const x of this.projects) if (x.bereich === id) x.bereich = GENERAL_BEREICH }
+      else { const b = this.bereiche.find((x) => x.id === id); if (b && body.name) b.name = String(body.name) }
+      this.emit('profiles', {})
+      return reply(200, { ok: true })
+    }
+    if (p === '/api/agents' && method === 'GET') {
+      const lead = this.agentsOfBereich()[0]
+      return reply(200, { bereich: this.bereiche.find((b) => b.id === this.activeBereich), lead, agents: this.agentsOfBereich().map((name) => ({ name, connected: true, botChat: null, lead: name === lead })) })
+    }
+    if ((m = p.match(/^\/api\/agents\/([^/]+)\/(bot-chat|routines)(?:\/([^/]+))?$/))) {
+      const agent = decodeURIComponent(m[1])
+      if (m[2] === 'bot-chat') return reply(200, { id: [...d.sessions.keys()][0] })
+      const jobs = (this.routines[agent] ||= [])
+      if (!m[3] && method === 'GET') return reply(200, { jobs })
+      if (!m[3]) { jobs.push({ job_id: `job_${this.nextId++}`, name: String(body.name || 'job'), schedule: String(body.schedule), prompt_preview: String(body.prompt).slice(0, 80), enabled: true, deliver: body.botChat ? 'bot-chat' : 'origin' }); return reply(200, { success: true }) }
+      const job = jobs.find((j) => j.job_id === decodeURIComponent(m![3]))
+      if (job && method === 'DELETE') jobs.splice(jobs.indexOf(job), 1)
+      else if (job) job.enabled = body.action === 'resume'
+      return reply(200, { success: !!job })
+    }
+    if (p === '/api/groups' && method === 'GET') {
+      const agents = this.agentsOfBereich()
+      return reply(200, { supported: true, rooms: this.rooms.map((r) => r.room).filter((r) => r.members.every((x) => agents.includes(x.profile))) })
+    }
+    if (p === '/api/groups' && method === 'POST') {
+      const members = (body.members as string[] || []).map((a) => ({ member_id: a, profile: a, handle: a }))
+      const room = { room_id: `room-${this.nextId++}`, name: String(body.name || '') || members.map((x) => x.handle).join(', '), latest_seq: 0, updated_at: now(), members }
+      this.rooms.push({ room, events: [] })
+      return reply(200, { room })
+    }
+    if ((m = p.match(/^\/api\/groups\/([^/]+)(?:\/(messages|stop))?$/))) {
+      const r = this.rooms.find((x) => x.room.room_id === decodeURIComponent(m![1]))
+      if (!r) return reply(404, { error: 'unknown room' })
+      if (!m[2] && method === 'GET') return reply(200, { events: r.events.filter((e) => e.seq > Number(params.get('since') || 0)), latest_seq: r.room.latest_seq })
+      if (m[2] === 'messages') {
+        const text = String(body.text || '')
+        const add = (kind: string, actor: GroupEvent['actor'], t: string) => r.events.push({ seq: ++r.room.latest_seq, event_id: `e${this.nextId++}`, kind, actor, payload: { text: t }, created_at: now() })
+        add('message.user', { kind: 'user', id: 'user' }, text)
+        const named = r.room.members.filter((x) => text.includes(`@${x.handle}`))
+        setTimeout(() => {
+          for (const x of named.length ? named : r.room.members.slice(0, 1)) add('message.member', { kind: 'member', id: x.member_id, profile: x.profile }, L('Noted, I will take care of it.', 'Notiert, ich kümmere mich darum.'))
+          this.emit('groups', {})
+        }, 1200)
+        return reply(200, { accepted: true })
+      }
+      if (method === 'PATCH') r.room.name = String(body.name || r.room.name)
+      if (method === 'DELETE') this.rooms = this.rooms.filter((x) => x !== r)
+      return reply(200, { ok: true })
+    }
     if (p === '/api/profiles' && method === 'POST') {
       const name = String(body.name || '')
       if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(name) || this.projects.some((x) => x.name === name)) return reply(400, { error: L('Invalid or existing name', 'Name ungültig oder schon vergeben') })
@@ -536,6 +623,7 @@ export class DemoBackend implements Backend {
       const project = this.projects.find((x) => x.name === decodeURIComponent(m![1]))
       if (!project) return reply(404, { error: 'unknown project' })
       if (method === 'PATCH' && typeof body.description === 'string') project.description = body.description
+      if (method === 'PATCH' && typeof body.bereich === 'string') { project.bereich = body.bereich; this.emit('profile', { active: this.labelList().profile, bereich: this.activeBereich }) }
       return reply(200, { name: project.name, description: project.description, soul: L('You are Hermes, helpful and brief.', 'Du bist Hermes, hilfsbereit und knapp.'), model: { provider: '', default: '' } })
     }
     // The Chat tab's feed: only its own sessions (ADR 0022).
@@ -567,7 +655,7 @@ export class DemoBackend implements Backend {
       // A draft keeps its model + provider pair (both or neither, like the backend) and its card shows the model.
       const model = draft && typeof body.model === 'string' && body.model && typeof body.provider === 'string' && body.provider ? body.model : undefined
       const session: Session = {
-        ...[...d.sessions.values()][0], id, label: typeof body.label === 'string' ? body.label : DEFAULT_LABEL, title: String(body.title || '') || text.slice(0, 60), source: 'kanban', column: draft ? 'new' : 'doing', autoColumn: draft ? 'new' : 'doing',
+        ...[...d.sessions.values()][0], id, label: typeof body.label === 'string' ? body.label : DEFAULT_LABEL, agent: typeof body.agent === 'string' ? body.agent : this.agentsOfBereich()[0], title: String(body.title || '') || text.slice(0, 60), source: 'kanban', column: draft ? 'new' : 'doing', autoColumn: draft ? 'new' : 'doing',
         running: !draft, draft, activity: '', initialPrompt: text, createdAt: now(), updatedAt: now(), messageCount: 1, pending: [], paseo: [], override: false,
         ...(model ? { model } : {}),
       }

@@ -30,6 +30,7 @@ supersedes it and says so.
 | [0022](0022-chat-tab-apart-from-the-board.md) | The Chat tab: one session per message, apart from the board | Accepted |
 | [0023](0023-web-app-is-the-expo-export.md) | The web app is the Expo export; `web/` removed; development on `main` | Accepted |
 | [0024](0024-projects-and-labels.md) | Projects are Hermes profiles, labels are Hermes projects | Accepted |
+| [0025](0025-bereiche-and-agents.md) | Areas (Bereiche) hold several agents that work at once | Accepted |
 
 ## Adding a record
 

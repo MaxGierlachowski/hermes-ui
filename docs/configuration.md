@@ -28,7 +28,7 @@ Settings come from CLI flags, then environment variables, then `.env`, then the 
 | `HERMES_UI_FILE_DOWNLOAD_MB` | `--file-download-mb` | `200` | Largest file (and video) served for download. |
 | `PASEO_HOME` | `--paseo-home` | `~/.paseo` | Paseo home, allowed as an image root. |
 | `HERMES_HOME` | `--hermes-home` | `~/.hermes` | Hermes data dir: `state.db`, `gateway.sock`. The board stays empty until `state.db` exists. |
-| `HERMES_UI_PROJECTS_DIR` | `--projects-dir` | `~/hermes-projects` | Where a new label gets its folder: `<dir>/<project>/<label>` ([ADR 0024](decisions/0024-projects-and-labels.md)). |
+| `HERMES_UI_PROJECTS_DIR` | `--projects-dir` | `~/hermes-projects` | Where a new label gets its folder: `<dir>/<area>/<label>`, the same in every agent of the area ([ADR 0025](decisions/0025-bereiche-and-agents.md)). |
 | `HERMES_UI_PASEO` | `--paseo` | `auto` | `off` disables the Paseo integration. |
 | `HERMES_UI_PASEO_SOURCE` | `--paseo-source` | `auto` | `mcp` (paseo-mcp ≥ 0.4.0 events), `daemon` (direct connection) or `auto` (mcp when available, otherwise daemon). |
 | `PASEO_MCP_COMMAND` | `--paseo-mcp-command` | `paseo-mcp` if it is on `PATH` | stdio command for paseo-mcp. The event subscription runs with `PASEO_MCP_READONLY=1`; only an answer to a permission from the inbox starts a second, short-lived client without it. |

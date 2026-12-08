@@ -106,6 +106,8 @@ export type Session = {
   model?: string
   /** The chat's label (a Hermes project of the active profile, or `default`), fixed when it was created. Older backends: none. */
   label?: string
+  /** The agent (Hermes profile) the chat runs in, ADR 0025. */
+  agent?: string
 }
 
 /**
@@ -179,7 +181,7 @@ export type Device = { id: string; name: string; via: string; remote: boolean; i
 
 export type Upload = { name?: string; type: string; data: string }
 /** `model` + `provider` (both or neither) pin a NEW chat's model; omitted, the gateway's default applies. */
-export type OutgoingMessage = { text: string; title?: string; test?: boolean; draft?: boolean; model?: string; provider?: string; label?: string; images: Upload[]; audio: Upload | null }
+export type OutgoingMessage = { text: string; title?: string; test?: boolean; draft?: boolean; model?: string; provider?: string; label?: string; agent?: string; images: Upload[]; audio: Upload | null }
 
 /** GET /api/models: what the "new chat" picker offers (Hermes' `model.options` of this backend's profile, usable providers only). */
 export type ModelChoice = { model: string; provider: string }

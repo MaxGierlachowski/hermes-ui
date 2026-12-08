@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, FlatList, Pressable, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { ArrowLeft, Blocks, Bot, FolderKanban, Inbox, LayoutGrid, MessagesSquare, Plus, Search as SearchIcon, Settings, Tag, type LucideIcon } from 'lucide-react-native'
+import { ArrowLeft, Blocks, Bot, FolderKanban, Inbox, LayoutGrid, MessagesSquare, Plus, Search as SearchIcon, Settings, Tag, type LucideIcon, Users } from 'lucide-react-native'
 import { COLUMNS } from '@shared/types'
 import { Input } from '@/components/ui/input'
 import { Text } from '@/components/ui/text'
@@ -13,6 +13,7 @@ import { Icon } from '@/components/ui/icon'
 import { COLUMN_COLOR, StatusDot, sourceIcon } from '@/components/status'
 import { Kbd } from '@/components/ui/kbd'
 import { searchChats, useStore, type SearchHit } from '@/lib/store'
+import { bereichName } from './labels'
 import { pluginTabs } from '@/lib/tabs'
 import { relTime, t } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
@@ -107,15 +108,20 @@ export function SearchPanel({ palette = false, onClose, onPick, onCommand }: { p
   const plugins = useStore((st) => st.plugins)
   // Plugin tabs join the actions (⌘5 … ⌘9 in the order of the header).
   const commands = useMemo(() => [...PALETTE_COMMANDS.slice(0, 4), ...pluginTabs(plugins).map((tb, i) => ({ id: tb.id, label: tb.label, icon: tb.icon, hint: i < 5 ? `⌘${i + 5}` : undefined })), ...PALETTE_COMMANDS.slice(4)], [plugins])
-  // Projects and labels (ADR 0024): filter the board by a label, switch the project, manage both. Found by name too.
+  // Bereiche, agents and labels (ADR 0024, 0025): filter the board, switch the Bereich, manage them. Found by name too.
   const labels = useStore((st) => st.labels)
+  const bereiche = useStore((st) => st.bereiche)
+  const agents = useStore((st) => st.agents)
   const profiles = useStore((st) => st.profiles)
   const projectCmds = useMemo<Command[]>(() => [
     ...(labels.supported ? labels.labels.filter((l) => !l.isDefault).map((l) => ({ id: `label:${l.id}`, label: t('Nach Label filtern: {name}', { name: l.name }), icon: Tag })) : []),
-    ...(profiles?.profiles.filter((p) => !p.active).map((p) => ({ id: `project:${p.name}`, label: t('Projekt wechseln: {name}', { name: p.label || p.name }), icon: FolderKanban })) ?? []),
+    ...((agents?.agents.length ?? 0) > 1 ? agents!.agents.map((a) => ({ id: `agent:${a.name}`, label: t('Nach Agent filtern: {name}', { name: profiles?.profiles.find((p) => p.name === a.name)?.label || a.name }), icon: Bot })) : []),
+    ...(bereiche?.bereiche.filter((b) => b.id !== bereiche.active && b.lead).map((b) => ({ id: `bereich:${b.id}`, label: t('Bereich wechseln: {name}', { name: bereichName(b) }), icon: FolderKanban })) ?? []),
+    ...(agents ? [{ id: 'agents', label: t('Agenten und Gruppen'), icon: Users }] : []),
     ...(labels.supported ? [{ id: 'labels', label: t('Labels verwalten'), icon: Tag }] : []),
-    { id: 'projects', label: t('Projekte verwalten'), icon: FolderKanban },
-  ], [labels, profiles])
+    ...(bereiche ? [{ id: 'bereiche', label: t('Bereiche verwalten'), icon: FolderKanban }] : []),
+    { id: 'projects', label: t('Agenten verwalten'), icon: Bot },
+  ], [labels, bereiche, agents, profiles])
   const recent = useMemo(() => (palette ? Object.values(sessions).filter((x) => !x.system).sort((x, y) => y.updatedAt - x.updatedAt).slice(0, 5) : []), [sessions, palette])
   const groups: Item[] = []
   if (palette && q.trim().length < 2) {
@@ -125,7 +131,7 @@ export function SearchPanel({ palette = false, onClose, onPick, onCommand }: { p
     if (cmds.length) groups.push({ kind: 'group', label: t('Aktionen') }, ...cmds.map((cmd) => ({ kind: 'cmd' as const, cmd })))
   } else {
     const named = palette && onCommand ? projectCmds.filter((c) => c.label.toLowerCase().includes(q.trim().toLowerCase())) : []
-    if (named.length) groups.push({ kind: 'group', label: t('Projekte & Labels') }, ...named.map((cmd) => ({ kind: 'cmd' as const, cmd })))
+    if (named.length) groups.push({ kind: 'group', label: t('Bereiche, Agenten & Labels') }, ...named.map((cmd) => ({ kind: 'cmd' as const, cmd })))
     for (const g of ['title', 'content'] as const) {
       const list = hits.filter((h) => h.group === g)
       if (list.length) groups.push(...(palette ? [{ kind: 'group' as const, label: t(g === 'title' ? 'Titel' : 'Inhalt') }] : []), ...list.map((hit) => ({ kind: 'hit' as const, hit })))

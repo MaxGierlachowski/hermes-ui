@@ -6,7 +6,7 @@ import { router } from 'expo-router'
 import { useColorScheme } from 'nativewind'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import Constants from 'expo-constants'
-import { Bell, Blocks, FolderKanban, Info, LayoutGrid, Palette, Smartphone, Tag, type LucideIcon } from 'lucide-react-native'
+import { Bell, Blocks, Bot, FolderKanban, Info, LayoutGrid, Palette, Smartphone, Tag, type LucideIcon } from 'lucide-react-native'
 import type { Device } from '@shared/types'
 import { Text } from '@/components/ui/text'
 import { Button } from '@/components/ui/button'
@@ -29,12 +29,14 @@ import { isWebDesktop as D } from '@/lib/web-input'
 import { InfoRow, SectionHead, SettingRow, SettingsGroup } from './parts'
 import { PluginsSection } from './PluginsSection'
 import { ProjectsSection } from './ProjectsSection'
+import { BereicheSection } from './BereicheSection'
 import { LabelsSection } from './LabelsSection'
 
 export const SECTION_META: Record<SettingsSection, { label: string; description: string; icon: LucideIcon }> = {
   general: { label: 'Allgemein', description: 'Darstellung dieser App', icon: Palette },
-  projects: { label: 'Projekte', description: 'Hermes-Profile: eigene Persönlichkeit, Erinnerung und Chats', icon: FolderKanban },
-  labels: { label: 'Labels', description: 'Labels der Chats im aktiven Projekt', icon: Tag },
+  bereiche: { label: 'Bereiche', description: 'Lebensbereiche: welche Agenten zusammen arbeiten', icon: FolderKanban },
+  projects: { label: 'Agenten', description: 'Hermes-Profile: eigene Persönlichkeit, Erinnerung und Chats', icon: Bot },
+  labels: { label: 'Labels', description: 'Labels der Chats im aktiven Bereich', icon: Tag },
   board: { label: 'Board', description: 'Welche Chats das Board zeigt', icon: LayoutGrid },
   notifications: { label: 'Benachrichtigungen', description: 'Was auf diesem Gerät meldet', icon: Bell },
   connection: { label: 'Verbindung & Geräte', description: 'Backend, Verbindungsweg und gekoppelte Geräte', icon: Smartphone },
@@ -250,6 +252,7 @@ export function SectionContent({ section }: { section: SettingsSection }) {
     <View className="gap-6" testID={`settings-section-${section}`}>
       {D && <SectionHead title={t(meta.label)} description={t(meta.description)} />}
       {section === 'general' && <GeneralSection />}
+      {section === 'bereiche' && <BereicheSection />}
       {section === 'projects' && <ProjectsSection />}
       {section === 'labels' && <LabelsSection />}
       {section === 'board' && <BoardSection />}

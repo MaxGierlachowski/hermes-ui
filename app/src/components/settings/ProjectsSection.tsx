@@ -1,12 +1,12 @@
-// Settings → Projects: the Hermes profiles this backend can serve (ADR 0024). Each project has its own soul,
-// memory, skills and chats; switching changes the profile Hermes UI talks to, on every device. A new
-// project takes a name, an optional description and logo, and can start a guided chat that writes its SOUL.md.
+// Settings → Agents: the Hermes profiles this backend can serve (ADR 0024, 0025). Each agent has its own soul,
+// memory, skills and chats and belongs to one Bereich, whose agents work side by side. A new agent takes a
+// name, an optional description and logo, and can start a guided chat that writes its SOUL.md.
 import { useEffect, useState } from 'react'
 import { View } from 'react-native'
 import * as ImagePicker from 'expo-image-picker'
 import { Image } from 'expo-image'
 import { ImagePlus, Info, Pencil } from 'lucide-react-native'
-import type { ProjectProfile } from '@shared/labels'
+import { GENERAL_BEREICH, type ProjectProfile } from '@shared/labels'
 import { Text } from '@/components/ui/text'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -16,7 +16,7 @@ import { Notice } from '@/components/ui/notice'
 import { Switch } from '@/components/ui/switch'
 import { Spinner } from '@/components/ui/spinner'
 import { ProjectLogo } from '@/components/labels'
-import { createProject, profileDetail, setProjectAvatar, switchProject, toast, updateProject, useStore } from '@/lib/store'
+import { createProject, profileDetail, setProjectAvatar, toast, updateProject, useStore } from '@/lib/store'
 import { showThread } from '@/lib/nav'
 import { cn } from '@/lib/utils'
 import { t } from '@/lib/i18n'
@@ -47,14 +47,37 @@ function LogoButton({ onPick }: { onPick: (data: string) => void }) {
   )
 }
 
+/** Which Bereich an agent belongs to: one chip per Bereich. */
+function BereichPicker({ value, onChange }: { value: string; onChange: (id: string) => void }) {
+  const bereiche = useStore((s) => s.bereiche)
+  if (!bereiche || bereiche.bereiche.length < 2) return null
+  return (
+    <View className="gap-1.5" testID="bereich-picker">
+      <Text className="text-xs text-muted-foreground">{t('Bereich')}</Text>
+      <View className="flex-row flex-wrap gap-1.5">
+        {bereiche.bereiche.map((b) => (
+          <Button key={b.id} variant={value === b.id ? 'secondary' : 'outline'} size="sm" onPress={() => onChange(b.id)} accessibilityState={{ selected: value === b.id }} testID={`bereich-pick-${b.id}`}>
+            <Text>{b.id === GENERAL_BEREICH ? t('Allgemein') : b.name}</Text>
+          </Button>
+        ))}
+      </View>
+    </View>
+  )
+}
+
 function ProjectEditor({ project, onDone }: { project: ProjectProfile; onDone: () => void }) {
   const [form, setForm] = useState<{ description: string; soul: string } | null>(null)
+  const [bereich, setBereich] = useState(project.bereich || GENERAL_BEREICH)
   const [busy, setBusy] = useState(false)
   useEffect(() => { profileDetail(project.name).then((d) => setForm({ description: d.description, soul: d.soul }), (err) => { failed(err); onDone() }) }, [project.name])
   if (!form) return <View className="items-center py-4"><Spinner /></View>
   const save = async () => {
     setBusy(true)
-    try { await updateProject(project.name, form); toast(t('Projekt gespeichert'), 'success'); onDone() } catch (err) { failed(err) } finally { setBusy(false) }
+    try {
+      await updateProject(project.name, { ...form, ...(bereich !== (project.bereich || GENERAL_BEREICH) ? { bereich } : {}) })
+      toast(t('Agent gespeichert'), 'success')
+      onDone()
+    } catch (err) { failed(err) } finally { setBusy(false) }
   }
   const logo = async (data: string | null) => { try { await setProjectAvatar(project.name, data) } catch (err) { failed(err) } }
   return (
@@ -65,7 +88,8 @@ function ProjectEditor({ project, onDone }: { project: ProjectProfile; onDone: (
         {project.hasAvatar && <Button variant="ghost" size="sm" onPress={() => logo(null)}><Text>{t('Logo entfernen')}</Text></Button>}
       </View>
       <Input value={form.description} onChangeText={(description) => setForm({ ...form, description })} placeholder={t('Beschreibung')} maxLength={500} testID="project-description" />
-      <Text className="text-xs text-muted-foreground">{t('SOUL.md: wer Hermes in diesem Projekt ist')}</Text>
+      <BereichPicker value={bereich} onChange={setBereich} />
+      <Text className="text-xs text-muted-foreground">{t('SOUL.md: wer dieser Agent ist')}</Text>
       <Input value={form.soul} onChangeText={(soul) => setForm({ ...form, soul })} multiline textAlignVertical="top" className={cn('font-mono', D ? 'min-h-40 py-2 text-xs' : 'min-h-48 py-3 text-sm')} testID="project-soul" />
       <View className="flex-row justify-end gap-2">
         <Button variant="ghost" size="sm" onPress={onDone}><Text>{t('Abbrechen')}</Text></Button>
@@ -80,19 +104,21 @@ function NewProject() {
   const [description, setDescription] = useState('')
   const [avatar, setAvatar] = useState<string | null>(null)
   const [setup, setSetup] = useState(true)
+  const active = useStore((s) => s.bereiche?.active || GENERAL_BEREICH)
+  const [bereich, setBereich] = useState('')
   const [busy, setBusy] = useState(false)
   const id = slug(name)
   const create = async () => {
     setBusy(true)
     try {
-      const r = await createProject({ name: id, description: description.trim(), avatar, setup })
-      toast(t('Projekt {name} angelegt', { name: r.name }), 'success')
+      const r = await createProject({ name: id, description: description.trim(), avatar, setup, bereich: bereich || active })
+      toast(t('Agent {name} angelegt', { name: r.name }), 'success')
       setName(''); setDescription(''); setAvatar(null)
       if (r.sessionId) showThread(r.sessionId)
     } catch (err) { failed(err) } finally { setBusy(false) }
   }
   return (
-    <SettingsGroup title={t('Neues Projekt')} description={t('Ein eigenes Hermes-Profil: eigene Persönlichkeit, Erinnerung, Skills und Chats.')} testID="project-new">
+    <SettingsGroup title={t('Neuer Agent')} description={t('Ein eigenes Hermes-Profil: eigene Persönlichkeit, Erinnerung, Skills und Chats.')} testID="project-new">
       <View className="gap-3 px-4 py-3">
         <Input value={name} onChangeText={setName} placeholder={t('Name, z. B. kunde-x')} autoCapitalize="none" autoCorrect={false} testID="project-name" />
         {!!name && id !== name && <Text className="text-xs text-muted-foreground">{t('Wird angelegt als {id}', { id: id || '…' })}</Text>}
@@ -101,12 +127,13 @@ function NewProject() {
           {avatar && <Image source={{ uri: avatar }} style={{ width: 32, height: 32, borderRadius: 8 }} testID="project-logo-preview" />}
           <LogoButton onPick={setAvatar} />
         </View>
+        <BereichPicker value={bereich || active} onChange={setBereich} />
       </View>
-      <SettingRow label={t('Geführte Einrichtung')} description={t('Hermes stellt ein paar Fragen und schreibt daraus die SOUL.md des Projekts.')}>
+      <SettingRow label={t('Geführte Einrichtung')} description={t('Hermes stellt ein paar Fragen und schreibt daraus die SOUL.md des Agenten.')}>
         <Switch value={setup} onValueChange={setSetup} accessibilityLabel={t('Geführte Einrichtung')} testID="project-setup" />
       </SettingRow>
       <View className="flex-row justify-end px-4 py-3">
-        <Button size="sm" disabled={busy || !PROFILE_NAME.test(id)} onPress={create} testID="project-create"><Text>{t('Projekt anlegen')}</Text></Button>
+        <Button size="sm" disabled={busy || !PROFILE_NAME.test(id)} onPress={create} testID="project-create"><Text>{t('Agent anlegen')}</Text></Button>
       </View>
     </SettingsGroup>
   )
@@ -114,23 +141,24 @@ function NewProject() {
 
 export function ProjectsSection() {
   const profiles = useStore((s) => s.profiles)
+  const bereiche = useStore((s) => s.bereiche)
+  const bereichOf = (p: ProjectProfile) => bereiche?.bereiche.find((b) => b.id === (p.bereich || GENERAL_BEREICH))
   const [editing, setEditing] = useState<string | null>(null)
   if (!profiles) return <View className="items-center py-8"><Spinner /></View>
   return (
     <>
       {!profiles.supported && (
-        <Notice icon={Info} title={t('Projekte braucht ein neueres Hermes')} testID="projects-unsupported">
-          <Text className="text-sm text-muted-foreground">{t('Dieses Hermes-Gateway kennt keine Profile (profiles.*). Hermes UI arbeitet im Projekt Default.')}</Text>
+        <Notice icon={Info} title={t('Agenten braucht ein neueres Hermes')} testID="projects-unsupported">
+          <Text className="text-sm text-muted-foreground">{t('Dieses Hermes-Gateway kennt keine Profile (profiles.*). Hermes UI arbeitet mit dem Agenten Default.')}</Text>
         </Notice>
       )}
-      {profiles.profiles.length > 0 && <SettingsGroup title={t('Projekte')} description={t('Ein Wechsel gilt für alle Geräte dieses Backends.')} testID="projects-list">
+      {profiles.profiles.length > 0 && <SettingsGroup title={t('Agenten')} description={t('Die Agenten des aktiven Bereichs laufen gemeinsam. Ein Bereichswechsel gilt für alle Geräte dieses Backends.')} testID="projects-list">
         {profiles.profiles.map((p) => editing === p.name ? <ProjectEditor key={p.name} project={p} onDone={() => setEditing(null)} /> : (
           <SettingRow key={p.name} testID={`project-row-${p.name}`}
             label={<View className="flex-row items-center gap-2"><ProjectLogo profile={p} size={D ? 20 : 24} /><Text className={cn('font-medium', D ? 'text-dense' : 'text-touch')}>{p.label || p.name}</Text>{p.isDefault && <Badge variant="muted" size="sm"><Text>{t('Start')}</Text></Badge>}</View>}
             description={p.description || undefined}>
             {profiles.supported && <Button variant="ghost" size="icon-sm" onPress={() => setEditing(p.name)} accessibilityLabel={t('Bearbeiten')} testID={`project-edit-${p.name}`}><Icon as={Pencil} size={14} /></Button>}
-            {p.active ? <Badge variant="success"><Text>{t('Aktiv')}</Text></Badge>
-              : <Button variant="outline" size="sm" onPress={() => switchProject(p.name)} testID={`project-switch-${p.name}`}><Text>{t('Wechseln')}</Text></Button>}
+            {bereiche && <Badge variant={p.bereich === bereiche.active || (!p.bereich && bereiche.active === GENERAL_BEREICH) ? 'success' : 'muted'} testID={`project-bereich-${p.name}`}><Text>{bereichOf(p)?.id === GENERAL_BEREICH ? t('Allgemein') : bereichOf(p)?.name ?? t('Allgemein')}</Text></Badge>}
           </SettingRow>
         ))}
       </SettingsGroup>}

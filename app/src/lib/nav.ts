@@ -14,7 +14,7 @@ export const layoutFor = (width: number): Layout => (width >= 1024 ? 'desktop' :
 
 export type Pane = { kind: 'thread' } | { kind: 'paseo'; agent?: string } | { kind: 'plugin'; plugin: string; item: string }
 /** Settings' sections (components/settings/): the left column on the desktop, the list on a phone. */
-export const SETTINGS_SECTIONS = ['general', 'projects', 'labels', 'board', 'notifications', 'connection', 'plugins', 'about'] as const
+export const SETTINGS_SECTIONS = ['general', 'bereiche', 'projects', 'labels', 'board', 'notifications', 'connection', 'plugins', 'about'] as const
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]
 export const isSettingsSection = (s: unknown): s is SettingsSection => SETTINGS_SECTIONS.includes(s as SettingsSection)
 /** Settings open in the wide layout: a section, or one plugin's settings inside Plugins. */

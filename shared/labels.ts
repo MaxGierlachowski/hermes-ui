@@ -29,11 +29,24 @@ export const isLabelColor = (c: unknown): c is LabelColor => typeof c === 'strin
 /** A label as the app shows it. `path`: the folder chats of this label run in (none for Default). */
 export type Label = { id: string; name: string; color: LabelColor; path: string | null; isDefault: boolean }
 /** GET /api/labels. `supported`: the gateway has `projects.*`; without it there is only Default. */
-export type LabelList = { supported: boolean; labels: Label[]; profile: string }
+export type LabelList = { supported: boolean; labels: Label[]; profile: string; bereich?: string }
 
 /** A Hermes profile as a project of Hermes UI (GET /api/profiles). */
-export type ProjectProfile = { name: string; label: string; description: string; isDefault: boolean; active: boolean; hasAvatar: boolean }
-export type ProfileList = { supported: boolean; active: string; profiles: ProjectProfile[] }
+export type ProjectProfile = { name: string; label: string; description: string; isDefault: boolean; active: boolean; hasAvatar: boolean; bereich?: string }
+export type ProfileList = { supported: boolean; active: string; profiles: ProjectProfile[]; bereich?: string }
+
+// Bereiche and agents (ADR 0025): a Bereich is a Hermes Desktop bot section, its agents are Hermes profiles.
+export const GENERAL_BEREICH = 'general'
+export type Bereich = { id: string; name: string; lead: string | null; agents: string[] }
+export type BereichList = { active: string; bereiche: Bereich[] }
+export type AgentInfo = { name: string; connected: boolean; botChat: string | null; lead: boolean }
+export type AgentList = { bereich: { id: string; name: string }; lead: string; agents: AgentInfo[] }
+/** A Hermes cron job of one agent (cron.manage). */
+export type Routine = { job_id: string; name: string; prompt_preview?: string; schedule: string | { display?: string; expr?: string }; enabled?: boolean; deliver?: string; next_run_at?: string | null; last_status?: string | null }
+/** A Hermes hosted group room (groups.*) and one event of its log. */
+export type GroupMember = { member_id: string; profile: string; handle: string; display_name?: string }
+export type GroupRoom = { room_id: string; name: string; members: GroupMember[]; latest_seq: number; updated_at: number }
+export type GroupEvent = { seq: number; event_id: string; kind: string; actor: { kind: string; id: string; profile?: string; display_name?: string }; payload: { text?: string; [k: string]: unknown }; created_at: number }
 /** GET /api/profiles/<name>: what the project editor shows (`profiles.describe`). */
 export type ProfileDetail = { name: string; description: string; soul: string; model: { provider: string; default: string } }
 

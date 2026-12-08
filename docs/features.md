@@ -68,24 +68,36 @@ For a question that needs one answer, not a card ([ADR 0022](decisions/0022-chat
   `replies`, `lastReplyAt`, `participants`), `POST /api/quick` (text, images, audio like a chat message),
   SSE event `quick`. Marks live in `<data-dir>/quick-chat.json`.
 
-## Projects and labels
+## Areas, agents and labels
 
-Two levels of separation, both Hermes' own ([ADR 0024](decisions/0024-projects-and-labels.md)). Everything
-is set up in Settings.
+Three levels, all Hermes' own ([ADR 0024](decisions/0024-projects-and-labels.md),
+[ADR 0025](decisions/0025-bereiche-and-agents.md)). Everything is set up in Settings.
 
-- **Projects are Hermes profiles:** own personality (`SOUL.md`), memory, skills and chats. The switcher
-  sits next to the logo (desktop: a menu; phone: opens Settings → Projects). Settings → Projects lists
-  them, switches (for every device of the backend), creates one with a name, a description, a logo and an
-  optional guided setup chat that writes its `SOUL.md`, and edits description, logo and `SOUL.md`.
-- **Labels are Hermes projects inside the active project.** Every chat has exactly one, picked in the New
-  Chat dialog and fixed afterwards; Default is every chat without one and cannot be deleted. Settings →
-  Labels creates (name, colour from the palette, optional folder), renames, recolours and deletes them
-  (asking first, with the number of chats). A label's chats run in its folder.
-- **Board:** a chip bar above the columns filters by labels (OR, counts over all chats, reset with "All";
-  the gear opens Settings → Labels). Cards show their label unless it is Default. ⌘K: "Filter by label:
-  …", "Switch project: …", "Manage labels", "Manage projects".
-- With a Hermes that lacks `projects.*` there is only Default and no chip bar; without `profiles.*` only
-  the project the backend was started with.
+- **Areas (Bereiche) are Hermes Desktop bot sections**, for areas of life like work or private. The
+  switcher next to the logo switches the area for every device of the backend (desktop: a menu; phone:
+  opens Settings → Areas). Settings → Areas creates, renames and deletes areas and picks the lead agent.
+  Agents without a section are in General.
+- **Agents are Hermes profiles:** own personality (`SOUL.md`), memory, skills and chats. Settings → Agents
+  lists them, files them into an area, creates one (name, description, logo, area, optional guided setup
+  chat that writes its `SOUL.md`) and edits description, logo and `SOUL.md`.
+- **All agents of the active area work at once.** One board, every card shows its agent; New Chat has an
+  agent picker with the lead preselected. The agents screen (the people icon on the board, ⌘K "Agents and groups")
+  opens each agent's **Bot Chat** and its **routines** (Hermes cron: name, schedule, prompt; pause, resume,
+  delete).
+- **Group chats:** on the agents screen, pick 2 to 6 agents of the area and a name. The group chat shows
+  every agent's answer, mention chips put `@agent` or `@all` in front of the message; rename, stop and
+  disband sit in the header. Agents of an area with two or more agents run in Hermes' bot mode and can
+  message each other (`message_agent`).
+- **Labels are Hermes projects of the area.** Every chat has exactly one, picked in the New Chat dialog and
+  fixed afterwards; Default is every chat without one and cannot be deleted. A label exists in every agent
+  of the area with the same folder. Settings → Labels creates (name, colour from the palette, optional
+  folder), renames, recolours and deletes them (asking first, with the number of chats).
+- **Board:** a chip bar above the columns filters by agents and by labels (OR inside each, AND between
+  them; counts over all chats; "All" resets both). ⌘K: "Filter by agent: …", "Filter by label: …",
+  "Switch area: …", "Agents and groups", "Manage areas", "Manage agents", "Manage labels".
+- With a Hermes that lacks `projects.*` there is only Default and no label chips; without `profiles.*`
+  only the agent the backend was started with. The area boundary is kept by Hermes UI only, Hermes itself
+  lets bots of different sections talk to each other.
 
 ## Linking agents to chats
 

@@ -1,15 +1,17 @@
-// Projects and labels in the UI (ADR 0024): the label chip and its dot, the board's chip filter bar, the
-// label picker of the New Chat dialogs, a project's logo tile and the project switcher next to the brand.
+// Bereiche, agents and labels in the UI (ADR 0024, 0025): the label chip and its dot, the board's chip filter
+// bar (agents and labels), the pickers of the New Chat dialogs, an agent's logo tile and the Bereich switcher
+// next to the brand.
 import { useRef, type ComponentRef } from 'react'
 import { Pressable, ScrollView, View } from 'react-native'
-import { ChevronDown, Settings2, X } from 'lucide-react-native'
-import { DEFAULT_LABEL, type Label, type LabelColor, type ProjectProfile } from '@shared/labels'
+import { ChevronDown, Settings2, Users, X } from 'lucide-react-native'
+import { router } from 'expo-router'
+import { DEFAULT_LABEL, GENERAL_BEREICH, type Bereich, type Label, type LabelColor, type ProjectProfile } from '@shared/labels'
 import { Text } from '@/components/ui/text'
 import { Icon } from '@/components/ui/icon'
 import { Button } from '@/components/ui/button'
 import { useMediaFile } from '@/components/Media'
 import { Image } from 'expo-image'
-import { profileAvatarUrl, setLabelFilter, switchProject, toggleLabelFilter, useStore } from '@/lib/store'
+import { profileAvatarUrl, setAgentFilter, setLabelFilter, switchBereich, toggleAgentFilter, toggleLabelFilter, useStore } from '@/lib/store'
 import { openMenu } from '@/lib/menu'
 import { showSettings } from '@/lib/nav'
 import { cn } from '@/lib/utils'
@@ -32,6 +34,8 @@ const CHIP = D ? 'h-7 px-2.5' : 'h-11 px-3.5'
 const CHIP_TEXT = D ? 'text-xs' : 'text-dense'
 
 export const labelName = (l: Pick<Label, 'name' | 'isDefault'>) => (l.isDefault ? t('Default') : l.name)
+/** A Bereich's name; Allgemein (the backend's name for the agents without one) in the app's language. */
+export const bereichName = (b: Pick<Bereich, 'id' | 'name'>) => (b.id === GENERAL_BEREICH ? t('Allgemein') : b.name)
 /** The labels of the active project; Default first. */
 export const useLabels = () => useStore((s) => s.labels.labels)
 export function useLabel(id: string | undefined) {
@@ -82,17 +86,27 @@ export function LabelFilterBar() {
   const filter = useStore((s) => s.labelFilter)
   const counts = useStore((s) => s.labelCounts)
   const supported = useStore((s) => s.labels.supported)
-  if (!supported || labels.length < 2) return null
+  const agents = useBereichAgents()
+  const agentFilter = useStore((s) => s.agentFilter)
+  const showLabels = supported && labels.length > 1
+  if (!showLabels && agents.length < 2) return null
   return (
     <View className={cn('flex-row items-center border-b border-border bg-background', D ? 'h-11 pl-4 pr-2' : 'pl-2 pr-1')} testID="label-filter">
       <ScrollView horizontal showsHorizontalScrollIndicator={false} className="flex-1" contentContainerClassName={cn('items-center gap-1.5', D ? '' : 'py-1.5 pl-1')}>
-        {labels.map((l) => <LabelChip key={l.id} label={l} count={counts[l.id] ?? 0} selected={filter.includes(l.id)} onPress={() => toggleLabelFilter(l.id)} testID={`label-filter-${l.id}`} />)}
-        {filter.length > 0 && (
-          <Button variant="ghost" size="sm" onPress={() => setLabelFilter([])} accessibilityLabel={t('Filter zurücksetzen')} testID="label-filter-reset">
+        {agents.length > 1 && agents.map((a) => <AgentChip key={a.name} name={a.name} selected={agentFilter.includes(a.name)} onPress={() => toggleAgentFilter(a.name)} testID={`agent-filter-${a.name}`} />)}
+        {agents.length > 1 && showLabels && <View className="mx-1 h-5 w-px bg-border" />}
+        {showLabels && labels.map((l) => <LabelChip key={l.id} label={l} count={counts[l.id] ?? 0} selected={filter.includes(l.id)} onPress={() => toggleLabelFilter(l.id)} testID={`label-filter-${l.id}`} />)}
+        {filter.length + agentFilter.length > 0 && (
+          <Button variant="ghost" size="sm" onPress={() => { setLabelFilter([]); setAgentFilter([]) }} accessibilityLabel={t('Filter zurücksetzen')} testID="label-filter-reset">
             <Icon as={X} size={14} tone="muted-foreground" /><Text className="text-muted-foreground">{t('Alle')}</Text>
           </Button>
         )}
       </ScrollView>
+      {agents.length > 0 && (
+        <Button variant="ghost" size="icon-sm" onPress={() => router.push('/agents')} accessibilityLabel={t('Agenten und Gruppen')} testID="agents-open">
+          <Icon as={Users} size={16} tone="muted-foreground" />
+        </Button>
+      )}
       <Button variant="ghost" size="icon-sm" onPress={() => showSettings('labels')} accessibilityLabel={t('Labels verwalten')} testID="label-filter-settings">
         <Icon as={Settings2} size={16} tone="muted-foreground" />
       </Button>
@@ -134,35 +148,80 @@ function AvatarImage({ url, style, fallback }: { url: string; style: object; fal
 }
 
 export const useActiveProject = () => useStore((s) => s.profiles?.profiles.find((p) => p.active) ?? null)
+/** The agents of the active Bereich (ADR 0025); empty on an older backend. */
+export const useBereichAgents = () => useStore((s) => s.agents?.agents ?? NONE)
+const NONE: never[] = []
+/** An agent's profile row by name (label, logo). */
+export const useAgent = (name: string | undefined) => useStore((s) => s.profiles?.profiles.find((p) => p.name === name) ?? null)
+export const agentName = (p: Pick<ProjectProfile, 'label' | 'name'> | null, name = '') => p?.label || p?.name || name
+
+/** An agent as a filter chip: its logo and name. */
+export function AgentChip({ name, selected, onPress, testID }: { name: string; selected?: boolean; onPress?: () => void; testID?: string }) {
+  const p = useAgent(name)
+  return (
+    <Pressable onPress={onPress} disabled={!onPress} accessibilityRole={onPress ? 'button' : undefined} accessibilityState={onPress ? { selected: !!selected } : undefined}
+      accessibilityLabel={`${t('Agent')}: ${agentName(p, name)}`} testID={testID}
+      className={cn('flex-row items-center gap-1.5 rounded-full border web:transition-colors', CHIP, D ? 'pl-1' : 'pl-1.5', selected ? 'border-primary/40 bg-primary/10' : 'border-border bg-background web:hover:bg-muted active:bg-muted')}>
+      <ProjectLogo profile={p ?? { name, label: name, hasAvatar: false }} size={D ? 18 : 24} />
+      <Text className={cn(CHIP_TEXT, 'font-medium', !selected && 'text-muted-foreground')} numberOfLines={1}>{agentName(p, name)}</Text>
+    </Pressable>
+  )
+}
+
+/** On a card: the agent it runs in, when the Bereich has several. */
+export function CardAgent({ name }: { name?: string }) {
+  const several = useStore((s) => (s.agents?.agents.length ?? 0) > 1)
+  const p = useAgent(name)
+  if (!several || !name) return null
+  return <View accessibilityLabel={`${t('Agent')}: ${agentName(p, name)}`} testID="card-agent"><ProjectLogo profile={p ?? { name, label: name, hasAvatar: false }} size={D ? 14 : 16} /></View>
+}
+
+/** New Chat: the agent it runs in, the Bereich's lead preselected. Hidden with one agent. */
+export function AgentPicker({ value, onChange, className }: { value: string; onChange: (name: string) => void; className?: string }) {
+  const agents = useBereichAgents()
+  if (agents.length < 2) return null
+  return (
+    <View className={cn('gap-1.5', className)} testID="agent-picker">
+      <Text className={cn('text-muted-foreground', D ? 'text-xs' : 'text-sm')}>{t('Agent')}</Text>
+      <View className="flex-row flex-wrap gap-1.5">
+        {agents.map((a) => <AgentChip key={a.name} name={a.name} selected={value === a.name} onPress={() => onChange(a.name)} testID={`agent-pick-${a.name}`} />)}
+      </View>
+    </View>
+  )
+}
+/** The lead of the active Bereich: New Chat's default agent. */
+export const useLeadAgent = () => useStore((s) => s.agents?.lead ?? '')
 
 /**
- * The brand next to the logo: the active project, a menu of the others on the desktop. With one project
- * and nothing to switch to it reads "Hermes UI" like before.
+ * The brand next to the logo: the active Bereich with its lead's logo, a menu of the others. With one
+ * Bereich and one agent it reads "Hermes UI" like before.
  */
 export function ProjectSwitcher({ size = 24 }: { size?: number }) {
-  const profiles = useStore((s) => s.profiles)
-  const active = useActiveProject()
+  const bereiche = useStore((s) => s.bereiche)
+  const agents = useStore((s) => s.agents)
+  const lead = useAgent(agents?.lead)
   const ref = useRef<ComponentRef<typeof Pressable>>(null)
-  const several = !!profiles && profiles.profiles.length > 1
-  const named = !!active && (several || !active.isDefault)
-  const name = named ? active.label || active.name : 'Hermes UI'
+  const several = !!bereiche && bereiche.bereiche.length > 1
+  const active = bereiche?.bereiche.find((b) => b.id === bereiche.active)
+  const named = !!active && (several || (agents?.agents.length ?? 0) > 1)
+  const name = named ? bereichName(active) : 'Hermes UI'
   const open = () => {
-    if (!profiles?.supported || !D) { showSettings('projects'); return }
+    if (!bereiche || !D) { showSettings('bereiche'); return }
     const items = [
-      { id: 'h', text: t('Projekte'), header: true },
-      ...profiles.profiles.map((p) => ({ id: `p:${p.name}`, text: p.label || p.name, checked: p.active })),
+      { id: 'h', text: t('Bereiche'), header: true },
+      ...bereiche.bereiche.map((b) => ({ id: `b:${b.id}`, text: bereichName(b), checked: b.id === bereiche.active, enabled: !!b.lead })),
       '-' as const,
-      { id: 'new', text: t('Neues Projekt …') },
-      { id: 'manage', text: t('Projekte verwalten …') },
+      { id: 'manage', text: t('Bereiche verwalten …') },
+      { id: 'agents', text: t('Agenten verwalten …') },
     ]
     ref.current?.measureInWindow((x, y, _w, h) => openMenu(items, { x, y: y + h + 4, width: 240 }, (id) => {
-      if (id.startsWith('p:')) switchProject(id.slice(2))
-      else showSettings('projects')
+      if (id.startsWith('b:')) switchBereich(id.slice(2))
+      else showSettings(id === 'agents' ? 'projects' : 'bereiche')
     }))
   }
   return (
-    <Pressable ref={ref} onPress={open} accessibilityRole="button" accessibilityLabel={`${t('Projekt')}: ${name}`} testID="project-switcher" className="flex-row items-center gap-2 rounded-md web:hover:opacity-80">
-      <ProjectLogo profile={named ? active : null} size={size} />
+    <Pressable ref={ref} onPress={open} accessibilityRole="button" accessibilityLabel={`${t('Bereich')}: ${name}`} testID="project-switcher" className="flex-row items-center gap-2 rounded-md web:hover:opacity-80">
+      <ProjectLogo profile={named || (lead && !lead.isDefault) ? lead : null} size={size} />
       <Text className={cn('font-semibold tracking-tight', D ? 'text-sm' : 'text-title')} numberOfLines={1}>{name}</Text>
       {several && <Icon as={ChevronDown} size={D ? 14 : 16} tone="muted-foreground" />}
     </Pressable>

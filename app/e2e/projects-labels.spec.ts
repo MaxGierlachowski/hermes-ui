@@ -1,7 +1,8 @@
 /// <reference types="node" />
-// Projects and labels (ADR 0024) end to end: the web export behind the real server, which talks to a gateway
-// shaped after Hermes' contracts (server/test/helpers/fake-gateway.mjs: control socket, tickets per profile,
-// projects.*, profiles.*, session.create with cwd and project_id). Everything is set up in Settings.
+// Bereiche, agents and labels (ADR 0024, 0025) end to end: the web export behind the real server, which talks to
+// a gateway shaped after Hermes' contracts (server/test/helpers/fake-gateway.mjs: control socket, tickets per
+// profile, projects.*, profiles.* with ui_meta, cron.manage, groups.*, session.create with cwd and project_id).
+// Everything is set up in Settings and on the agents screen.
 // Needs the backend's dependencies (npm ci at the repository root) and a web export (npm run web:export).
 import fs from 'node:fs'
 import os from 'node:os'
@@ -76,7 +77,7 @@ test('labels: created in Settings, picked in New Chat, shown on the card, filter
   await expect(page.getByText(/Echo from default: Plan the launch/)).toBeVisible()
   const created = gw.calls.filter((c) => c.method === 'session.create').at(-1)!
   expect(created.params.project_id).toBe(work.id)
-  expect(created.params.cwd).toBe(path.join(tmp, 'projects', 'default', 'work'))
+  expect(created.params.cwd).toBe(path.join(tmp, 'projects', 'allgemein', 'work'))
 
   const card = page.getByTestId('card-label')
   await expect(card).toContainText('Work')
@@ -93,38 +94,98 @@ test('labels: created in Settings, picked in New Chat, shown on the card, filter
   await page.screenshot({ path: path.join(tmp, '..', 'hermes-ui-labels-board.png') })
 })
 
-test('projects: create one with a description in Settings, switch to it, back with ⌘K', async ({ page }) => {
+test('agents: a second one joins the Bereich, both on one board, filtered by agent, picked in New Chat', async ({ page }) => {
   await open(page)
   await settings(page, 'projects')
-  await expect(page.getByTestId('project-row-default')).toContainText('Active')
-  await page.getByTestId('project-name').fill('Client X')
-  await expect(page.getByText('Will be created as client-x')).toBeVisible()
-  await page.getByTestId('project-new-description').fill('Everything for client X')
+  await page.getByTestId('project-name').fill('Researcher')
+  await expect(page.getByText('Will be created as researcher')).toBeVisible()
+  await page.getByTestId('project-new-description').fill('Reads sources')
   await page.getByTestId('project-setup').click() // no guided setup this time
   await page.getByTestId('project-create').click()
-  await expect(page.getByTestId('project-row-client-x')).toContainText('Everything for client X')
+  await expect(page.getByTestId('project-row-researcher')).toContainText('Reads sources')
+  await expect(page.getByTestId('project-bereich-researcher')).toContainText('General')
 
-  await page.getByTestId('project-switch-client-x').click()
-  await expect(page.getByTestId('project-row-client-x')).toContainText('Active')
-  await expect(page.getByTestId('project-switcher')).toContainText('client-x')
   await page.getByTestId('tab-board').click()
-  await expect(page.getByText('An older chat')).toHaveCount(0)
-  // The new project has only Default: no chip bar.
-  await expect(page.getByTestId('label-filter')).toHaveCount(0)
+  await expect(page.getByTestId('agent-filter-researcher')).toBeVisible()
+  await expect(page.getByTestId('project-switcher')).toContainText('General')
+  // The work label of the first test exists in the new agent too.
+  await expect.poll(async () => (await gw.projectsOf('researcher')).map((p: { name: string }) => p.name)).toContain('Work')
 
   await page.getByRole('button', { name: 'New chat' }).click()
-  await page.getByPlaceholder('What is it about?').fill('Hello client')
+  await expect(page.getByTestId('agent-pick-default')).toHaveClass(/bg-primary\/10/) // the lead, preselected
+  await page.getByTestId('agent-pick-researcher').click()
+  await page.getByPlaceholder('What is it about?').fill('Find three sources')
   await page.keyboard.press('Enter')
-  await expect(page.getByText(/Echo from client-x: Hello client/)).toBeVisible()
+  await expect(page.getByText(/Echo from researcher: Find three sources/)).toBeVisible()
+  expect(gw.calls.filter((c) => c.method === 'session.create').at(-1)!.profile).toBe('researcher')
 
-  // ⌘K: "Switch project: Default".
-  await page.keyboard.press('Escape')
-  await page.keyboard.press('ControlOrMeta+k')
-  await page.keyboard.type('Switch project')
-  await page.getByText('Switch project: Default').click()
+  await page.getByTestId('agent-filter-researcher').click()
+  await expect(page.getByText('An older chat')).toHaveCount(0)
+  await expect(page.getByText('Find three sources').first()).toBeVisible()
+  await expect(page.getByTestId('card-agent').first()).toBeVisible()
+  await page.getByTestId('label-filter-reset').click()
   await expect(page.getByText('An older chat').first()).toBeVisible()
-  await expect(page.getByText('Hello client')).toHaveCount(0)
-  await expect(page.getByTestId('project-switcher')).toContainText('Default')
+})
+
+test('agents screen: Bot Chat, a routine, a group chat with an @mention', async ({ page }) => {
+  await open(page)
+  await page.getByTestId('agents-open').click()
+  await expect(page.getByTestId('agent-row-researcher')).toBeVisible()
+
+  await page.getByTestId('agent-routines-researcher').click()
+  await page.getByTestId('routine-name').fill('Morning')
+  await page.getByTestId('routine-schedule').fill('0 8 * * *')
+  await page.getByTestId('routine-prompt').fill('Collect the news')
+  await page.getByTestId('routine-add').click()
+  await expect(page.getByTestId('routines-researcher')).toContainText('Morning')
+  expect(gw.calls.find((c) => c.method === 'cron.manage' && c.params.action === 'add')).toMatchObject({ profile: 'researcher', params: { deliver: 'bot-chat', schedule: '0 8 * * *' } })
+
+  await page.getByTestId('group-name').fill('Team')
+  await page.getByTestId('group-member-default').click()
+  await page.getByTestId('group-member-researcher').click()
+  await page.getByTestId('group-create').click()
+  await expect(page.getByTestId('group-screen')).toBeVisible()
+  await page.getByTestId('group-mention-researcher').click()
+  await page.getByTestId('group-input').pressSequentially('what is new?')
+  await page.getByTestId('group-send').click()
+  await expect(page.getByText('researcher: @researcher what is new?')).toBeVisible()
+  await page.screenshot({ path: path.join(tmp, '..', 'hermes-ui-group-chat.png') })
+  await page.getByTestId('group-screen').getByTestId('settings-back').click()
+  await expect(page.getByTestId('groups-list')).toContainText('Team')
+
+  await page.getByTestId('agent-botchat-researcher').click()
+  await expect(page.getByText('Bot Chat').first()).toBeVisible()
+  expect(gw.calls.find((c) => c.method === 'session.create' && c.params.title === 'Bot Chat')!.profile).toBe('researcher')
+})
+
+test('Bereiche: created in Settings, an agent moved there, switched with ⌘K and back', async ({ page }) => {
+  await open(page)
+  await settings(page, 'bereiche')
+  await page.getByTestId('bereich-new-name').fill('Work')
+  await page.getByTestId('bereich-create').click()
+  await expect(page.getByTestId('bereiche-list')).toContainText('Work')
+
+  await page.getByTestId('settings-nav-projects').click()
+  await page.getByTestId('project-edit-researcher').click()
+  await page.getByTestId('project-editor-researcher').getByTestId('bereich-picker').getByText('Work').click()
+  await page.getByTestId('project-save').click()
+  await expect(page.getByTestId('project-bereich-researcher')).toContainText('Work')
+
+  await page.getByTestId('tab-board').click()
+  await expect(page.getByText('Find three sources')).toHaveCount(0)
+  await expect(page.getByTestId('agent-filter-researcher')).toHaveCount(0)
+
+  await page.keyboard.press('ControlOrMeta+k')
+  await page.keyboard.type('Switch area')
+  await page.getByText('Switch area: Work').click()
+  await expect(page.getByText('Find three sources').first()).toBeVisible()
+  await expect(page.getByText('An older chat')).toHaveCount(0)
+  await expect(page.getByTestId('project-switcher')).toContainText('Work')
+
+  await page.keyboard.press('ControlOrMeta+k')
+  await page.keyboard.type('Switch area')
+  await page.getByText('Switch area: General').click()
+  await expect(page.getByText('An older chat').first()).toBeVisible()
 })
 
 test('labels: deleting one asks first, its chats count as Default afterwards', async ({ page }) => {

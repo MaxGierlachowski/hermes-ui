@@ -1,4 +1,4 @@
-// Settings → Labels: the labels of the active project (Hermes projects, ADR 0024). Default is fixed; every
+// Settings → Labels: the labels of the active Bereich (Hermes projects in each of its agents, ADR 0024, 0025). Default is fixed; every
 // other label can be renamed, recoloured and deleted. A new label gets its own folder for its chats.
 import { useState } from 'react'
 import { Pressable, View } from 'react-native'
@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Icon } from '@/components/ui/icon'
 import { Notice } from '@/components/ui/notice'
-import { LabelDot, labelName, useActiveProject, useLabels } from '@/components/labels'
+import { LabelDot, bereichName, labelName, useLabels } from '@/components/labels'
 import { createLabel, deleteLabel, toast, updateLabel, useStore } from '@/lib/store'
 import { confirm } from '@/lib/confirm'
 import { cn } from '@/lib/utils'
@@ -64,7 +64,7 @@ export function LabelsSection() {
   const labels = useLabels()
   const supported = useStore((s) => s.labels.supported)
   const counts = useStore((s) => s.labelCounts)
-  const project = useActiveProject()
+  const bereich = useStore((s) => s.agents?.bereich)
   const [editing, setEditing] = useState<string | null>(null)
   const remove = async (l: Label) => {
     const n = counts[l.id] ?? 0
@@ -81,7 +81,7 @@ export function LabelsSection() {
   }
   return (
     <>
-      <SettingsGroup title={t('Labels')} description={t('Im Projekt {name}. Jeder Chat trägt genau ein Label, gewählt beim Anlegen.', { name: project?.label || project?.name || 'Default' })} testID="labels-list">
+      <SettingsGroup title={t('Labels')} description={t('Im Bereich {name}, in jedem seiner Agenten. Jeder Chat trägt genau ein Label, gewählt beim Anlegen.', { name: bereich ? bereichName(bereich) : t('Allgemein') })} testID="labels-list">
         {labels.map((l) => editing === l.id ? <LabelEditor key={l.id} label={l} onDone={() => setEditing(null)} /> : (
           <SettingRow key={l.id} testID={`label-row-${l.id}`}
             label={<View className="flex-row items-center gap-2"><LabelDot color={l.color} /><Text className={cn('font-medium', D ? 'text-dense' : 'text-touch')}>{labelName(l)}</Text></View>}

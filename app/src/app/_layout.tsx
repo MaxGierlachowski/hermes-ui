@@ -98,6 +98,8 @@ export default function RootLayout() {
                 <Stack.Screen name="settings/index" />
                 <Stack.Screen name="settings/plugins/[id]" />
                 <Stack.Screen name="search" options={{ animation: 'fade' }} />
+                <Stack.Screen name="agents" />
+                <Stack.Screen name="group/[id]" />
                 <Stack.Screen name="paseo/[id]" />
                 <Stack.Screen name="plugin/[id]/[item]" />
                 <Stack.Screen name="plugins/[id]" />

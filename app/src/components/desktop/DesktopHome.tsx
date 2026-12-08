@@ -30,8 +30,8 @@ import { PaseoPane } from '@/components/paseo/PaseoPane'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { QuickChat } from '@/components/chat/QuickChat'
 import { BoardColumns, cardMenu } from './BoardColumns'
-import { badgeCount, createChat, exitDemo, isQuick, switchProject, toast, toggleLabelFilter, useBoardSessions, useStore, type Tab as TabId } from '@/lib/store'
-import { LabelFilterBar, LabelPicker, ProjectSwitcher } from '@/components/labels'
+import { badgeCount, createChat, exitDemo, isQuick, switchBereich, toast, toggleAgentFilter, toggleLabelFilter, useBoardSessions, useStore, type Tab as TabId } from '@/lib/store'
+import { AgentPicker, LabelFilterBar, LabelPicker, ProjectSwitcher, useLeadAgent } from '@/components/labels'
 import { DEFAULT_LABEL } from '@shared/labels'
 import { useTabs, type TabDef } from '@/lib/tabs'
 import { PluginTab } from '@/components/plugins/PluginTab'
@@ -105,6 +105,8 @@ function NewChatDialog() {
   // The dialog unmounts when it closes: a choice made without sending is gone the next time (default again).
   const [model, setModel] = useState(DEFAULT_MODEL)
   const [label, setLabel] = useState(DEFAULT_LABEL)
+  const lead = useLeadAgent()
+  const [agent, setAgent] = useState('')
   const models = useModelOptions()
   return (
     // The web UI's dialog: popover surface, hairline ring, 16 px padding, title 16 px medium.
@@ -113,6 +115,7 @@ function NewChatDialog() {
       <View className="px-4 pt-3">
         <Input value={title} onChangeText={setTitle} placeholder={t('Titel (optional)')} className="min-h-9" />
       </View>
+      <AgentPicker value={agent || lead} onChange={setAgent} className="px-4 pt-3" />
       <LabelPicker value={label} onChange={setLabel} className="px-4 pt-3" />
       <Composer
         autoFocus
@@ -120,7 +123,7 @@ function NewChatDialog() {
         draftKey="new-chat"
         placeholder={t('Worum geht es?')}
         onSend={async (msg) => {
-          const s = await createChat({ ...msg, title: title.trim() || undefined, draft, label, ...decodeChoice(model) }).catch((e) => { toast(e instanceof Error ? e.message : String(e), 'error'); return null })
+          const s = await createChat({ ...msg, title: title.trim() || undefined, draft, label, agent: agent || lead || undefined, ...decodeChoice(model) }).catch((e) => { toast(e instanceof Error ? e.message : String(e), 'error'); return null })
           if (!s) return false
           showThread(s.id)
         }}
@@ -154,9 +157,11 @@ function Overlay() {
               if (id === 'new-chat') showNewChat()
               else if (id === 'board' || id === 'chat' || id === 'inbox' || id === 'library' || id.startsWith('plugin:')) showTab(id as TabId)
               else if (id === 'settings') showSettings()
-              else if (id === 'projects' || id === 'labels') showSettings(id)
+              else if (id === 'projects' || id === 'labels' || id === 'bereiche') showSettings(id)
+              else if (id === 'agents') router.push('/agents')
               else if (id.startsWith('label:')) { showTab('board'); toggleLabelFilter(id.slice(6)) }
-              else if (id.startsWith('project:')) switchProject(id.slice(8))
+              else if (id.startsWith('agent:')) { showTab('board'); toggleAgentFilter(id.slice(6)) }
+              else if (id.startsWith('bereich:')) switchBereich(id.slice(8))
             }}
           />
         </View>

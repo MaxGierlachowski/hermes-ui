@@ -5,7 +5,7 @@ import { AppState } from 'react-native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import type { Column, InboxItem, ModelOptions, OpenItem, OutgoingMessage, PaseoAgent, PaseoItem, QuickChat, QuickProfile, Session, Tab as TabId, ThreadMessage } from '@shared/types'
 import type { PluginInfo, PluginList } from '@shared/plugins'
-import { DEFAULT_LABEL, type Label, type LabelColor, type LabelList, type ProfileDetail, type ProfileList } from '@shared/labels'
+import { DEFAULT_LABEL, type AgentList, type BereichList, type GroupEvent, type GroupRoom, type Label, type LabelColor, type LabelList, type ProfileDetail, type ProfileList, type Routine } from '@shared/labels'
 import { parsePairingLink } from '@shared/pairing'
 import { activeTarget, api, ApiError, clearMedia, connect, currentTarget, deviceName, forgetGateway, getBackend, isNetworkError, pruneMedia, rememberGateway, setDemoBackend, Unauthorized, type Target } from './connection'
 import { DemoBackend } from './demo'
@@ -78,8 +78,17 @@ type State = {
   labelCounts: Record<string, number>
   /** The board's chip filter: the labels shown (OR), empty for all. Kept per project. */
   labelFilter: string[]
-  /** Projects (Hermes profiles); null until loaded. */
+  /** Agents (Hermes profiles); null until loaded. */
   profiles: ProfileList | null
+  /** Bereiche (ADR 0025) and the agents of the active one; null until loaded or on an older backend. */
+  bereiche: BereichList | null
+  agents: AgentList | null
+  /** The board's agent chips (OR), empty for all. */
+  agentFilter: string[]
+  /** Group chats of the active Bereich (Hermes hosted rooms). */
+  groups: { supported: boolean; rooms: GroupRoom[] }
+  /** Bumped by every `groups` event: an open room reads its log again. */
+  groupsRev: number
   avatarRev: number
 }
 type QuickState = { items: Record<string, QuickChat>; cards: Record<string, Session>; nextCursor: string | null; loaded: boolean; loadingMore: boolean; profile: QuickProfile | null }
@@ -120,6 +129,11 @@ let state: State = {
   labelCounts: {},
   labelFilter: [],
   profiles: null,
+  bereiche: null,
+  agents: null,
+  agentFilter: [],
+  groups: { supported: false, rooms: [] },
+  groupsRev: 0,
   avatarRev: 0,
 }
 const listeners = new Set<() => void>()
@@ -321,6 +335,7 @@ async function start() {
   loadPlugins()
   loadLabels()
   loadProfiles()
+  loadBereiche()
   setTimeout(pruneMedia, 5000)
 }
 
@@ -330,7 +345,7 @@ async function start() {
 // refreshes never drop them and no row between the pages goes missing. A filter change starts over.
 type Page = { sessions: Session[]; nextCursor?: string | null; gateway: boolean }
 const PAGE = 50
-const sessionsUrl = (before?: string) => `/api/sessions?limit=${PAGE}&system=${state.system ? 1 : 0}${state.days ? `&days=${state.days}` : ''}${state.labelFilter.length ? `&labels=${state.labelFilter.map(encodeURIComponent).join(',')}` : ''}${before ? `&before=${encodeURIComponent(before)}` : ''}`
+const sessionsUrl = (before?: string) => `/api/sessions?limit=${PAGE}&system=${state.system ? 1 : 0}${state.days ? `&days=${state.days}` : ''}${state.labelFilter.length ? `&labels=${state.labelFilter.map(encodeURIComponent).join(',')}` : ''}${state.agentFilter.length ? `&agents=${state.agentFilter.map(encodeURIComponent).join(',')}` : ''}${before ? `&before=${encodeURIComponent(before)}` : ''}`
 let paged = false // a later page was loaded since the last reset
 let generation = 0 // bumped by a filter change: answers to older requests are dropped
 
@@ -612,6 +627,7 @@ const e2eTest = __DEV__ && process.env.EXPO_PUBLIC_E2E_TEST === '1'
 export async function createChat(msg: OutgoingMessage) {
   const { session } = await api<{ session: Session }>('/api/sessions', { method: 'POST', json: e2eTest ? { ...msg, test: true } : msg, timeoutMs: 120_000 })
   upsert(session)
+  countsSoon() // its label's chip counts it (the live event may come after this answer)
   if (!msg.draft) set({ pendingFirst: { id: session.id, text: msg.text || (msg.audio ? '🎙 Sprachnachricht …' : ''), ts: Date.now() / 1000 } })
   return session
 }
@@ -739,24 +755,28 @@ export function inboxItemLabel(item: InboxItem) {
 // A project is a Hermes profile: switching it is backend-wide (every device follows the `profile` event).
 // A label is a Hermes project inside it; the board's chip bar filters by labels (OR), on the server, so a
 // filtered column also finds older chats that are not loaded yet.
-const filterKey = (profile: string) => `hk_labels:${profile || 'default'}`
-export const inFilter = (s: Pick<Session, 'label'>, filter = state.labelFilter) => !filter.length || filter.includes(s.label || DEFAULT_LABEL)
-/** The board's cards under the chip filter (at once, before the filtered reload is back). */
+// Labels are kept per Bereich (ADR 0025), so is the board's label filter.
+const scopeOf = (l: Pick<LabelList, 'profile' | 'bereich'>) => `${l.profile || 'default'}${l.bereich ? `|${l.bereich}` : ''}`
+const filterKey = (scope: string) => `hk_labels:${scope}`
+export const inFilter = (s: Pick<Session, 'label' | 'agent'>, filter = state.labelFilter, agents = state.agentFilter) =>
+  (!filter.length || filter.includes(s.label || DEFAULT_LABEL)) && (!agents.length || !s.agent || agents.includes(s.agent))
+/** The board's cards under the chip filters (at once, before the filtered reload is back). */
 export function useBoardSessions() {
   const sessions = useStore((s) => s.sessions)
   const filter = useStore((s) => s.labelFilter)
-  return useMemo(() => (filter.length ? Object.fromEntries(Object.entries(sessions).filter(([, x]) => inFilter(x, filter))) : sessions), [sessions, filter])
+  const agents = useStore((s) => s.agentFilter)
+  return useMemo(() => (filter.length || agents.length ? Object.fromEntries(Object.entries(sessions).filter(([, x]) => inFilter(x, filter, agents))) : sessions), [sessions, filter, agents])
 }
 
 export async function loadLabels() {
   try {
     const r = await api<Partial<LabelList> & { counts?: Record<string, number> }>('/api/labels?counts=1')
     // An older backend without labels answers {}: only Default then, nothing to filter.
-    const list: LabelList = { supported: !!r.supported && Array.isArray(r.labels), labels: Array.isArray(r.labels) ? r.labels : [], profile: r.profile || '' }
+    const list: LabelList = { supported: !!r.supported && Array.isArray(r.labels), labels: Array.isArray(r.labels) ? r.labels : [], profile: r.profile || '', bereich: r.bereich }
     const counts = r.counts || {}
-    const switched = list.profile !== state.labels.profile
+    const switched = scopeOf(list) !== scopeOf(state.labels)
     set({ labels: list, labelCounts: counts })
-    if (switched) await restoreFilter(list.profile)
+    if (switched) await restoreFilter(scopeOf(list))
     // A deleted label leaves the filter (here or on another device): drop it and show the rest.
     else if (state.labelFilter.some((id) => !list.labels.some((l) => l.id === id))) setLabelFilter(state.labelFilter.filter((id) => list.labels.some((l) => l.id === id)))
   } catch (err) { handle(err, true) }
@@ -764,8 +784,8 @@ export async function loadLabels() {
 let countsTimer: ReturnType<typeof setTimeout> | undefined
 const countsSoon = () => { clearTimeout(countsTimer); countsTimer = setTimeout(loadLabels, 1500) }
 
-async function restoreFilter(profile: string) {
-  const saved = JSON.parse((await AsyncStorage.getItem(filterKey(profile))) || '[]') as string[]
+async function restoreFilter(scope: string) {
+  const saved = JSON.parse((await AsyncStorage.getItem(filterKey(scope))) || '[]') as string[]
   const filter = saved.filter((id) => state.labels.labels.some((l) => l.id === id))
   if (filter.join() === state.labelFilter.join()) return
   set({ labelFilter: filter })
@@ -773,10 +793,15 @@ async function restoreFilter(profile: string) {
 }
 export function setLabelFilter(ids: string[]) {
   set({ labelFilter: ids, nextCursor: null, loadingMore: false })
-  AsyncStorage.setItem(filterKey(state.labels.profile), JSON.stringify(ids))
+  AsyncStorage.setItem(filterKey(scopeOf(state.labels)), JSON.stringify(ids))
   loadSessions(false, true)
 }
 export const toggleLabelFilter = (id: string) => setLabelFilter(state.labelFilter.includes(id) ? state.labelFilter.filter((x) => x !== id) : [...state.labelFilter, id])
+export function setAgentFilter(names: string[]) {
+  set({ agentFilter: names, nextCursor: null, loadingMore: false })
+  loadSessions(false, true)
+}
+export const toggleAgentFilter = (name: string) => setAgentFilter(state.agentFilter.includes(name) ? state.agentFilter.filter((x) => x !== name) : [...state.agentFilter, name])
 
 export async function createLabel(body: { name: string; color: LabelColor; folder?: string }) {
   const { label } = await api<{ label: Label }>('/api/labels', { method: 'POST', json: body, timeoutMs: 30_000 })
@@ -796,7 +821,7 @@ export async function loadProfiles() {
   try {
     const r = await api<Partial<ProfileList>>('/api/profiles', { timeoutMs: 30_000 })
     // An older backend without projects answers {}: shown as "needs a newer Hermes" in Settings.
-    const profiles: ProfileList = Array.isArray(r.profiles) ? { supported: !!r.supported, active: r.active || '', profiles: r.profiles } : { supported: false, active: '', profiles: [] }
+    const profiles: ProfileList = Array.isArray(r.profiles) ? { supported: !!r.supported, active: r.active || '', profiles: r.profiles, bereich: r.bereich } : { supported: false, active: '', profiles: [] }
     set((st) => ({ profiles, avatarRev: st.avatarRev + 1 }))
   } catch (err) { handle(err, true) }
 }
@@ -804,14 +829,13 @@ export async function loadProfiles() {
 export const profileAvatarUrl = (name: string, v: number) => `/api/profiles/${encodeURIComponent(name)}/avatar?v=${v}`
 export const profileDetail = (name: string) => api<ProfileDetail>(`/api/profiles/${encodeURIComponent(name)}`, { timeoutMs: 30_000 })
 
-/** A new project (Hermes profile). setup: switch to it and start the guided chat that writes its SOUL.md. */
-export async function createProject(body: { name: string; description?: string; avatar?: string | null; setup?: boolean }) {
+/** A new agent (Hermes profile) in a Bereich. setup: start the guided chat that writes its SOUL.md. */
+export async function createProject(body: { name: string; description?: string; avatar?: string | null; setup?: boolean; bereich?: string }) {
   const r = await api<{ name: string; sessionId?: string }>('/api/profiles', { method: 'POST', json: body, timeoutMs: 120_000 })
-  await loadProfiles()
-  if (r.sessionId) await onProjectSwitched(r.name)
+  await Promise.all([loadProfiles(), loadBereiche()])
   return r
 }
-export async function updateProject(name: string, patch: { description?: string; soul?: string }) {
+export async function updateProject(name: string, patch: { description?: string; soul?: string; bereich?: string }) {
   await api(`/api/profiles/${encodeURIComponent(name)}`, { method: 'PATCH', json: patch, timeoutMs: 30_000 })
   await loadProfiles()
 }
@@ -827,22 +851,85 @@ export async function switchProject(name: string) {
     await onProjectSwitched(name)
   } catch (err) { handle(err) }
 }
-// The backend now serves another profile: nothing of the old one may stay on screen.
+// The backend now serves another Bereich (or lead agent): nothing of the old one may stay on screen.
 let switchedTo = ''
-async function onProjectSwitched(name: string) {
-  if (switchedTo === name) return
-  switchedTo = name
+async function onProjectSwitched(name: string, bereich = '') {
+  const key = `${name}|${bereich}`
+  if (switchedTo === key) return
+  switchedTo = key
   set((st) => ({
-    sessions: {}, nextCursor: null, openId: null, messages: [], streaming: null, pendingFirst: null, labelCounts: {},
-    inbox: { ...st.inbox, open: [], items: [], unread: 0 }, quick: NO_QUICK,
+    sessions: {}, nextCursor: null, openId: null, messages: [], streaming: null, pendingFirst: null, labelCounts: {}, agentFilter: [],
+    inbox: { ...st.inbox, open: [], items: [], unread: 0 }, quick: NO_QUICK, groups: { supported: st.groups.supported, rooms: [] },
     profiles: st.profiles && { ...st.profiles, active: name, profiles: st.profiles.profiles.map((p) => ({ ...p, active: p.name === name })) },
   }))
-  await Promise.all([loadLabels(), loadProfiles()])
+  await Promise.all([loadLabels(), loadProfiles(), loadBereiche()])
   await resync()
   switchedTo = ''
-  const p = state.profiles?.profiles.find((x) => x.name === name)
-  toast(`${t('Projekt')}: ${p?.label || name}`, 'success')
+  toast(`${t('Bereich')}: ${state.agents ? (state.agents.bereich.id === 'general' ? t('Allgemein') : state.agents.bereich.name) : name}`, 'success')
 }
+
+// ---------- Bereiche, agents, routines, group chats (ADR 0025) ----------
+const json = (method: string, body?: unknown) => ({ method, ...(body ? { json: body } : {}), timeoutMs: 60_000 })
+export async function loadBereiche() {
+  try {
+    const [b, a] = await Promise.all([
+      api<Partial<BereichList>>('/api/bereiche', { timeoutMs: 30_000 }),
+      api<Partial<AgentList>>('/api/agents', { timeoutMs: 30_000 }),
+    ])
+    // An older backend answers {} (or 404): no Bereiche, the app works with the one profile it serves.
+    set({ bereiche: Array.isArray(b.bereiche) ? { active: b.active || '', bereiche: b.bereiche } : null, agents: Array.isArray(a.agents) ? (a as AgentList) : null })
+    if (Array.isArray(a.agents)) loadGroups()
+  } catch { set({ bereiche: null, agents: null }) }
+}
+export async function switchBereich(id: string) {
+  if (id === state.bereiche?.active) return
+  try {
+    await track(api('/api/bereiche/active', json('POST', { id })))
+    await onProjectSwitched(state.profiles?.active || '', id)
+  } catch (err) { handle(err) }
+}
+export async function createBereich(name: string) {
+  const r = await api<{ bereich: { id: string } }>('/api/bereiche', json('POST', { name }))
+  await loadBereiche()
+  return r.bereich
+}
+export async function updateBereich(id: string, patch: { name?: string; lead?: string }) {
+  await api(`/api/bereiche/${encodeURIComponent(id)}`, json('PATCH', patch))
+  await Promise.all([loadBereiche(), loadProfiles()])
+}
+export async function deleteBereich(id: string) {
+  await api(`/api/bereiche/${encodeURIComponent(id)}`, json('DELETE'))
+  await Promise.all([loadBereiche(), loadProfiles()])
+}
+/** An agent's "Bot Chat" (where other agents reach it with message_agent), made on first use. */
+export async function openBotChat(agent: string) {
+  const { id } = await api<{ id: string }>(`/api/agents/${encodeURIComponent(agent)}/bot-chat`, json('POST'))
+  loadBereiche()
+  return id
+}
+const routinesUrl = (agent: string, job?: string) => `/api/agents/${encodeURIComponent(agent)}/routines${job ? `/${encodeURIComponent(job)}` : ''}`
+export const loadRoutines = (agent: string) => api<{ jobs: Routine[] }>(routinesUrl(agent), { timeoutMs: 30_000 }).then((r) => r.jobs)
+export const addRoutine = (agent: string, body: { name: string; schedule: string; prompt: string; botChat: boolean }) => api(routinesUrl(agent), json('POST', body))
+export const setRoutine = (agent: string, job: string, action: 'pause' | 'resume') => api(routinesUrl(agent, job), json('POST', { action }))
+export const removeRoutine = (agent: string, job: string) => api(routinesUrl(agent, job), json('DELETE'))
+
+export async function loadGroups() {
+  try {
+    const r = await api<{ supported?: boolean; rooms?: GroupRoom[] }>('/api/groups', { timeoutMs: 30_000 })
+    set({ groups: { supported: !!r.supported, rooms: Array.isArray(r.rooms) ? r.rooms : [] } })
+  } catch { set({ groups: { supported: false, rooms: [] } }) }
+}
+export async function createGroup(body: { name: string; members: string[] }) {
+  const r = await api<{ room: GroupRoom }>('/api/groups', json('POST', body))
+  await loadGroups()
+  return r.room
+}
+const groupUrl = (id: string, sub = '') => `/api/groups/${encodeURIComponent(id)}${sub}`
+export const groupLog = (id: string, since: number) => api<{ events: GroupEvent[]; latest_seq: number }>(`${groupUrl(id)}?since=${since}`, { timeoutMs: 30_000 })
+export const sendGroup = (id: string, text: string) => api(groupUrl(id, '/messages'), json('POST', { text }))
+export const stopGroup = (id: string) => api(groupUrl(id, '/stop'), json('POST'))
+export async function renameGroup(id: string, name: string) { await api(groupUrl(id), json('PATCH', { name })); await loadGroups() }
+export async function disbandGroup(id: string) { await api(groupUrl(id), json('DELETE')); await loadGroups() }
 
 // ---------- live events ----------
 // The stream itself (heartbeat watchdog, jittered reconnects) is shared/live-stream.ts inside the
@@ -908,8 +995,14 @@ export function connectEvents() {
       case 'plugins': loadPlugins(); break
       // Projects and labels (ADR 0024): another device or Hermes changed them, or the project switched.
       case 'labels': loadLabels(); break
-      case 'profiles': loadProfiles(); break
-      case 'profile': if (d.active !== state.labels.profile) onProjectSwitched(d.active); break
+      case 'profiles': loadProfiles(); loadBereiche(); break
+      // Another Bereich or lead: start over. The same one with other agents: their chats join the board.
+      case 'profile':
+        if (scopeOf({ profile: d.active, bereich: d.bereich }) !== scopeOf(state.labels)) onProjectSwitched(d.active, d.bereich)
+        else { loadBereiche(); loadSessions(false, false, true) }
+        break
+      case 'agents': loadBereiche(); break
+      case 'groups': loadGroups(); set((st) => ({ groupsRev: st.groupsRev + 1 })); break
       case 'plugin':
         if (typeof d?.plugin !== 'string') return
         bumpPlugin(d.plugin)
