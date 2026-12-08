@@ -83,6 +83,18 @@ test('sending: a new message is its own chat, Hermes answers in its thread, the 
   await expect(shown(page, 'Thread')).toBeVisible()
 })
 
+test('"Als Karte aufs Board" turns a thread into a board card: it leaves the feed, the thread stays open', async ({ page }) => {
+  await open(page)
+  await page.getByTestId('quick-demo-q-branch').click()
+  await page.getByRole('button', { name: 'Als Karte aufs Board' }).click()
+  await expect(page.getByTestId('quick-chat').filter({ visible: true })).toHaveCount(0)
+  await expect(page.getByLabel('Breite ändern')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Spalte' })).toBeVisible()
+  await expect(shown(page, 'Git-Branch umbenennen').first()).toBeVisible()
+  await page.getByTestId('tab-chat').click()
+  await expect(page.getByTestId('quick-demo-q-branch')).toHaveCount(0)
+})
+
 test('empty: a short hint what the tab is for', async ({ page }) => {
   await open(page, 'tab=chat&quick=0')
   await expect(page.getByTestId('quick-empty')).toBeVisible()

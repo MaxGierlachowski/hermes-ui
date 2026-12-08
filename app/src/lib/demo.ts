@@ -488,6 +488,11 @@ export class DemoBackend implements Backend {
       this.play(id)
       return reply(200, { item: quickItem(d.sessions.get(id)!, d.messages.get(id)!) })
     }
+    if ((m = p.match(/^\/api\/quick\/([^/]+)\/card$/)) && method === 'POST') {
+      const id = decodeURIComponent(m[1])
+      if (!d.sessions.get(id)?.quick) return reply(404, { error: 'not a Chat-tab session' })
+      return reply(200, { session: this.update(id, { quick: undefined, source: 'kanban' }) })
+    }
     // The "new chat" model picker: two providers, one model rate-limited for the next hour.
     if (p === '/api/models' && method === 'GET') {
       if (!this.models) return reply(503, { error: 'Hermes gateway not connected' })

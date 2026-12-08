@@ -5,6 +5,16 @@ tagged `vX.Y.Z` (backend tarball, web app zip, desktop DMG; [docs/releasing.md](
 store builds of the phone app `app-vX.Y.Z` (version and build number in `app/version.json`; up to 0.3.0:
 `mobile-app-vX.Y.Z`). Desktop pre-releases before 0.4.0 were tagged `desktop-spike-N`.
 
+## Unreleased
+
+- **Fewer cards from notifications:** a session that only carries Paseo agent updates
+  (`[Paseo agent update]`, e.g. hermes-paseo-bridge's home channel fallback for an agent started by hand
+  in Paseo) is no board card any more; it sits behind the "Cron/system" filter, in Done, until someone
+  writes there. Such updates show as events in the thread, titled by the agent line, and an agent's
+  inbox entries never name such a session as its chat.
+- **Chat tab → board:** a board icon in a Chat-tab thread's header turns the thread into a board card
+  (`POST /api/quick/<id>/card`).
+
 ## App 0.6.0 (build 9) – 2026-12-04
 
 Phone app (Android/iOS) build from `main` after the one-codebase merge (0.4.0). Everything the app

@@ -88,3 +88,10 @@ test('the continuation Hermes UI sends after a usage limit is an event, not the 
   assert.equal(p.type, 'event');
   assert.deepEqual(p.event, { source: 'limit', title: 'Hermes UI: usage limit over' });
 });
+
+test('a hermes-paseo-bridge update is an event titled by its first agent line', () => {
+  const text = '[Paseo agent update] Automatic notice from the hermes-paseo-bridge plugin, not typed by the user.\n'
+    + 'Summary for the home channel: these agents have no Hermes session to report to (no session).\n'
+    + '- Agent "Fix login" (0b5c9f2e-1111-2222-3333-444455556666) finished its turn.\n  Working directory: /w';
+  assert.deepEqual(previewOf(text), { event: true, text: 'Agent "Fix login" (0b5c9f2e-1111-2222-3333-444455556666) finished its turn.', source: 'paseo', route: undefined });
+});

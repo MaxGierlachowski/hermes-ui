@@ -169,7 +169,7 @@ function columnFor(row, lv, src) {
     return 'done';
   }
   if (!row.last_msg_id) return 'new';
-  if (isCronMirror(row)) return 'done';
+  if (isCronMirror(row) || row.notice_only) return 'done';
   // Interactive sessions never go to Done by themselves: only the user moves them there.
   return 'waiting';
 }
@@ -532,7 +532,7 @@ function toCard(row) {
     id: row.id,
     title: row.title || clip(prompt, 70) || t('newSession'),
     source: src,
-    system: (SYSTEM_SOURCES.has(row.source) || isCronMirror(row)) && !board.data.created[row.id],
+    system: (SYSTEM_SOURCES.has(row.source) || isCronMirror(row) || !!row.notice_only) && !board.data.created[row.id],
     column,
     autoColumn,
     override: !!overridden,
@@ -1123,6 +1123,8 @@ const sessionTitle = (sid) => {
 function chatOfAgent(agentId) {
   let best = null;
   for (const sid of sessionsOfAgent(agentId)) {
+    // A session of Paseo agent updates only is no chat to name: the agent's real chat, or none.
+    if (store.getSession(sid)?.notice_only) continue;
     for (const [ref, link] of sessionAgents.get(sid) || []) {
       if (ref !== agentId && !agentId.startsWith(ref)) continue;
       const rel = linkRel(link, paseo.view(agentId).createdAt);
@@ -1701,6 +1703,20 @@ const server = http.createServer(async (req, res) => {
       const item = quickItem(card);
       broadcast('quick', item);
       return send(res, 200, { item });
+    }
+
+    // A Chat-tab thread becomes a board card: it leaves the feed and stays on the board like a card
+    // started there (pinned, source kanban).
+    if ((m = p.match(/^\/api\/quick\/([^/]+)\/card$/)) && req.method === 'POST') {
+      const id = decodeURIComponent(m[1]);
+      if (!quick.has(id)) return send(res, 404, { error: 'not a Chat-tab session' });
+      quick.remove(id);
+      for (const x of inbox.items) if (x.sessionId === id && x.quick) inbox.update(x.id, { quick: false });
+      board.data.created[id] = Date.now();
+      board.save();
+      const card = cardById(id);
+      if (card) broadcast('session', card);
+      return send(res, 200, { session: card });
     }
 
     // The "new chat" model picker: Hermes' model.options for this backend's profile (models.mjs).

@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } 
 import { ActivityIndicator, KeyboardAvoidingView, Pressable, View } from 'react-native'
 import { useNavigation } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { ArrowLeft, Bot, Check, Columns3, MessagesSquare, X } from 'lucide-react-native'
+import { ArrowLeft, Bot, Check, Columns3, LayoutGrid, MessagesSquare, X } from 'lucide-react-native'
 import { COLUMNS, type Column, type FileInfo, type OutgoingMessage, type PaseoChip, type ThreadMessage } from '@shared/types'
 import { stripMediaTags } from '@shared/media-tags'
 import { threadSummary } from '@shared/quick-chat'
@@ -27,8 +27,8 @@ import { COLUMN_COLOR, StatusDot, agentBusy, sourceIcon } from '@/components/sta
 import { ThreadList, type OlderPages, type Row } from './ThreadList'
 import { LimitBanner, LimitHeaderChip } from '@/components/LimitIndicator'
 import { SUMMARY_PILL_SPACE, SummaryPill, useSummaryPill } from './SummaryPill'
-import { clearHighlight, getState, interrupt, isQuick, loadOlderMessages, openThread, sendMessage, sessionOf, setColumn, useStore } from '@/lib/store'
-import { closeThread, showPaseo, showThread } from '@/lib/nav'
+import { clearHighlight, getState, interrupt, isQuick, loadOlderMessages, makeCard, openThread, sendMessage, sessionOf, setColumn, useStore } from '@/lib/store'
+import { closeThread, showPaseo, showTab, showThread } from '@/lib/nav'
 import { openMenu } from '@/lib/menu'
 import { cn } from '@/lib/utils'
 import { clock, t } from '@/lib/i18n'
@@ -143,6 +143,14 @@ export function ThreadPane({ sessionId, embedded = false }: { sessionId: string;
     })
   }
 
+  // Chat tab → board: the thread becomes a card and stays open, now on the board.
+  const toCard = async () => {
+    if (!(await makeCard(sessionId))) return
+    haptic('success')
+    showTab('board')
+    if (embedded) showThread(sessionId)
+  }
+
   const openImage = useCallback((uri: string, source: string) => setLightbox({ uri, source }), [])
   const openFile = useCallback((f: FileInfo) => setFile(f), [])
   // The composer's send path, also used by the Summary pill.
@@ -196,6 +204,11 @@ export function ThreadPane({ sessionId, embedded = false }: { sessionId: string;
           <Button variant="ghost" size="sm" onPress={() => showPaseo(sessionId)} accessibilityLabel={t('Agents')} {...({ dataSet: { tip: agentsRunning ? t('Agents ({n} laufen)', { n: agentsRunning }) : t('Agents') } } as object)}>
             <Icon as={Bot} size={embedded ? 16 : 18} /><Text className="text-sm tabular-nums">{agents}</Text>
             {agentsRunning > 0 && <View className="h-1.5 w-1.5 rounded-full bg-info web:animate-pulse" />}
+          </Button>
+        )}
+        {quick && session && (
+          <Button variant="ghost" size={embedded ? 'icon-sm' : 'icon'} onPress={toCard} accessibilityLabel={t('Als Karte aufs Board')} {...({ dataSet: { tip: t('Als Karte aufs Board') } } as object)}>
+            <Icon as={LayoutGrid} size={embedded ? 16 : 20} />
           </Button>
         )}
         {!quick && (

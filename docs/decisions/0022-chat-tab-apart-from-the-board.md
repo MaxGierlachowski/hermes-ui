@@ -34,7 +34,9 @@ A permanent **Chat** tab next to Board (⌘J; on the phone in the bottom bar):
 ## Consequences
 
 - The board stays the place for work; the Chat tab has no columns and no Done. A Chat-tab chat that turns
-  out to be work is continued in its thread (moving it onto the board is not done).
+  out to be work can move onto the board (2026-12-08): the board icon in the thread's header
+  (`POST /api/quick/<id>/card`) removes the mark and pins the session like a card started on the board.
+  There is no way back.
 - A session started for the Chat tab elsewhere (Slack, the desktop app, a script) is a board chat: only
   hermes-ui's own `POST /api/quick` marks one.
 - `data/quick-chat.json` is hermes-ui state. Without it (a new data dir) former Chat-tab sessions show on

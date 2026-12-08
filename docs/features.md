@@ -11,6 +11,7 @@ every platform (iOS, Android, the browser, the desktop app); platform difference
   - Waiting: the turn has finished and nothing of the session runs any more, or there is an open approval or clarify prompt.
   - Done: **only you** set it, and it sticks until you write in that session again.
   - Finished cron, webhook and one-shot runs go to Done; they are visible behind the "Cron/system" filter.
+  - Sessions that only carry Paseo agent updates (`[Paseo agent update]` from [hermes-paseo-bridge](https://github.com/MaxGierlachowski/hermes-paseo-bridge), e.g. its home channel fallback for an agent you started yourself in Paseo) are no cards either: they sit behind the same filter, in Done. Once you write in such a session it is a chat and gets its card. The agent's own inbox entries name the chat it belongs to, never such a session.
   - The board shows the newest chats first (50 per page plus pinned cards); scrolling to the end of a column loads older ones. Cron and system runs are filtered out before the page is cut, so they never crowd out real chats. An optional time window (1/3/7/30 days) narrows it further.
 - **Thread panel:**
   - Full transcript with tool calls (collapsible) and images, live streaming, stop button.
@@ -60,8 +61,11 @@ For a question that needs one answer, not a card ([ADR 0022](decisions/0022-chat
 - **The thread** opens on the right (desktop) or full screen (phone): the message on top, a line with the
   number of replies, the replies, the composer. Everything of a normal chat works there (streaming, images,
   voice, files, approvals, stop, agents).
-- **Apart from the board.** These chats never become board cards and board chats never show in the tab; a
-  Chat-tab thread shows in the pane only while the Chat tab is open. Inbox entries of these chats (done,
+- **Apart from the board.** These chats do not become board cards by themselves and board chats never show
+  in the tab; a Chat-tab thread shows in the pane only while the Chat tab is open. The board icon in the
+  thread's header (*Als Karte aufs Board*) turns the thread into a card when it grew into real work: it
+  leaves the feed, stays on the board like a card started there and keeps its whole conversation
+  (`POST /api/quick/<id>/card`). Inbox entries of these chats (done,
   error, questions) open the thread in the Chat tab; search finds them too.
 - **Profile:** the toolbar shows the Hermes profile the backend runs in ("Default" for the main home).
 - API: `GET /api/quick?limit=&before=` (newest first, keyset cursor; `profile`, `items` with `message`,

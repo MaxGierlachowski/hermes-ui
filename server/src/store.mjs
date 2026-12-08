@@ -11,9 +11,17 @@ const SESSION_COLS = `s.id, s.source, s.created_source, s.title, s.started_at, s
 const EFFECTIVE = 'COALESCE(s.last_activity_at, s.started_at)';
 const FIRST_PROMPT = `SELECT content FROM messages m WHERE m.session_id = s.id AND m.role = 'user' ORDER BY m.id LIMIT 1`;
 
+// A session that a Paseo agent update started (hermes-paseo-bridge's fallback for an agent no chat is
+// linked to, e.g. one started by hand in Paseo) and nobody wrote in since: a notification, not a chat.
+// The notice may follow a sender prefix (home channel on Slack), so it is looked for near the start.
+const PASEO_NOTICE = "'[Paseo agent update]'";
+const NOTICE_ONLY = `(instr(substr(COALESCE((${FIRST_PROMPT}), ''), 1, 300), ${PASEO_NOTICE}) > 0
+  AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.role = 'user' AND instr(m.content, ${PASEO_NOTICE}) = 0))`;
+
 // What a card needs besides the session row: first user prompt, last message, running turn.
 const CARD_FACTS = `
   (${FIRST_PROMPT}) AS first_prompt,
+  ${NOTICE_ONLY} AS notice_only,
   (SELECT role FROM messages m WHERE m.session_id = s.id AND m.active = 1 AND m.role IN ('user','assistant','tool') ORDER BY m.id DESC LIMIT 1) AS last_role,
   (SELECT content FROM messages m WHERE m.session_id = s.id AND m.role = 'assistant' AND m.content <> '' ORDER BY m.id DESC LIMIT 1) AS last_assistant,
   (SELECT max(m.id) FROM messages m WHERE m.session_id = s.id) AS last_msg_id,
@@ -54,7 +62,8 @@ export class Store {
   // One page of the board, newest activity first. Filters run in SQL before the LIMIT, so a busy cron
   // schedule can no longer push real chats out of the page. Keyset pagination on
   // (COALESCE(last_activity_at, started_at), id): `before` is the last row of the previous page.
-  //  - systemSources: left out unless `system` is set (as are cron deliveries mirrored into a chat)
+  //  - systemSources: left out unless `system` is set (as are cron deliveries mirrored into a chat and
+  //    sessions of Paseo agent updates only)
   //  - empty cron shells (no message, not ended, older than 90 s) are left out with `system` too
   //  - excludeIds: rows the caller serves separately (pinned cards), never paged
   listSessions({ limit = 50, before = null, sinceTs = null, system = false, systemSources = [], excludeIds = [], now = Date.now() / 1000 } = {}) {
@@ -65,7 +74,7 @@ export class Store {
     if (before) { where.push(`(${EFFECTIVE} < ? OR (${EFFECTIVE} = ? AND s.id < ?))`); params.push(before.ts, before.ts, before.id); }
     const sys = `COALESCE(s.source, '') IN (SELECT value FROM json_each(?))`;
     if (!system) {
-      where.push(`NOT ${sys}`, `COALESCE(substr((${FIRST_PROMPT}), 1, 14), '') <> '[Cron delivery'`);
+      where.push(`NOT ${sys}`, `COALESCE(substr((${FIRST_PROMPT}), 1, 14), '') <> '[Cron delivery'`, `NOT ${NOTICE_ONLY}`);
       params.push(JSON.stringify(systemSources));
     } else {
       where.push(`NOT (${sys} AND COALESCE(s.message_count, 0) = 0 AND s.ended_at IS NULL AND s.started_at <= ?)`);

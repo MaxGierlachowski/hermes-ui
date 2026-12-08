@@ -45,6 +45,7 @@ export const EN: Record<string, string> = {
   'Aufnahme stoppen': 'Stop recording',
   'Auswahl senden ({n})': 'Send selection ({n})',
   'Automatisch': 'Automatic',
+  'Als Karte aufs Board': 'Make it a board card',
   'Befehle': 'Commands',
   'Bild': 'Image',
   'Bild anhängen': 'Attach image',

@@ -24,6 +24,8 @@ const NOTICE_PREFIXES = [
   [/^\[IMPORTANT: You are running as a scheduled cron job/, 'scheduled'],
   // Hermes UI continues a chat whose usage limit is over (server.mjs continueWork, src/agent-limit.mjs).
   [/^\[Hermes UI: usage limit over/, 'limit'],
+  // hermes-paseo-bridge reports what a Paseo agent did (messages.py HEADER).
+  [/^\[Paseo agent update\]/, 'paseo'],
 ];
 
 const FILE_MARKERS = [
@@ -80,7 +82,9 @@ export function parseUserMessage(content, { kind = null, meta = null } = {}) {
   const noticeSource = NOTICE_KINDS[kind] || NOTICE_PREFIXES.find(([re]) => re.test(t))?.[1];
   if (noticeSource) {
     const m = parseMeta(meta);
-    const head = t.match(/^\[([^\]\n]+)\]?/)?.[1] || t;
+    // A Paseo update is titled by its first agent line ("Agent "x" (id) finished its turn.").
+    const agentLine = noticeSource === 'paseo' && t.match(/^- (Agent .+)$/m)?.[1];
+    const head = agentLine || t.match(/^\[([^\]\n]+)\]?/)?.[1] || t;
     const title = oneLine(m.display_text || head.replace(/^IMPORTANT:\s*/, ''), 120);
     return { ...out, type: 'event', text: t.trim(), event: { source: noticeSource, title } };
   }

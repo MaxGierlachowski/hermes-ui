@@ -164,3 +164,22 @@ test('cursor format: "<ts>:<id>", ids may contain colons; garbage is a 400', () 
     assert.deepEqual(page(store, ''), { sessions: [], nextCursor: null });
   } finally { cleanup(); }
 });
+
+test('a session of Paseo agent updates only is no card; once someone writes there, it is', () => {
+  const notice = '[Paseo agent update] Automatic notice from the hermes-paseo-bridge plugin, not typed by the user.\n- Agent "x" (id) finished its turn.';
+  const { store, cleanup } = fixture((add) => {
+    add('chat', 'local', NOW - 100);
+    add('notice', 'telegram', NOW - 200, { prompt: notice });
+    add('slack-notice', 'slack', NOW - 250, { prompt: `[Max | slack user <@U1>] ${notice}` });
+    add('answered', 'telegram', NOW - 300, { prompt: notice });
+  });
+  const db = new DatabaseSync(store.path);
+  db.prepare(`INSERT INTO messages (session_id, role, content, timestamp) VALUES ('answered', 'user', 'Merge it', ?)`).run(NOW - 290);
+  db.close();
+  try {
+    assert.deepEqual(page(store, 'limit=10').sessions.map((s) => s.id), ['chat', 'answered']);
+    assert.equal(store.getSession('notice').notice_only, 1);
+    assert.equal(store.getSession('answered').notice_only, 0);
+    assert.deepEqual(page(store, 'limit=10&system=1').sessions.map((s) => s.id), ['chat', 'notice', 'slack-notice', 'answered']);
+  } finally { cleanup(); }
+});

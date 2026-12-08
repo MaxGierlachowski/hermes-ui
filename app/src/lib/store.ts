@@ -431,6 +431,24 @@ function putQuick(s: Session | QuickChat) {
   persistQuick()
 }
 
+/** A Chat-tab thread becomes a board card (POST /api/quick/:id/card): it leaves the feed. */
+export async function makeCard(id: string) {
+  try {
+    const res = await api<{ session: Session | null }>(`/api/quick/${encodeURIComponent(id)}/card`, { method: 'POST' })
+    quickIds.delete(id)
+    set((st) => {
+      const items = { ...st.quick.items }
+      const cards = { ...st.quick.cards }
+      delete items[id]
+      delete cards[id]
+      return { quick: { ...st.quick, items, cards } }
+    })
+    persistQuick()
+    if (res.session) upsert(res.session)
+    return true
+  } catch (err) { handle(err); return false }
+}
+
 type QuickPage = { items: QuickChat[]; nextCursor: string | null; profile: QuickProfile; gateway: boolean }
 const QUICK_PAGE = 50
 let quickPaged = false // an older page of the feed was loaded
