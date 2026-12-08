@@ -72,6 +72,12 @@ values for icons in `app/src/lib/theme.ts`.
 | `neutral` | `#a1a1aa` | `#71717a` | New Task, idle, off (`neutral/50`: archived, unknown) |
 | `destructive` | see above | | Error, disconnected, removed diff lines, danger buttons |
 
+**Label colours.** Labels (ADR 0024) use a fixed palette of ten keys (`gray red orange amber green teal
+blue indigo purple pink`, `shared/labels.ts`), the tokens `label-<key>` in `global.css` and
+`tailwind.config.js`, the same in light and dark. A chip is the dot plus the name; selected, it gets
+`bg-label-<key>/15` and `border-label-<key>/40`. The class names are spelled out per key in
+`app/src/components/labels.tsx`, so Tailwind finds them.
+
 `app/src/components/ui/tone.ts` maps the plugin API's tones (`default info success warning danger
 muted`) to these classes: `TONE_DOT`, `TONE_SURFACE` (badge and notice border + tint), `TONE_TEXT`,
 `TONE_ICON`. Columns, agent chips, plugin cards, notices, inbox icons, toasts and Skills & MCPs all go

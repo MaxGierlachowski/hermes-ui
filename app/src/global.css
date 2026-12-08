@@ -34,6 +34,17 @@
     --info-foreground: 244.5 57.9% 50.6%;
     /* Idle / new: the grey status dot. */
     --neutral: 240.0 5.0% 64.9%;
+    /* Label palette (shared/labels.ts LABEL_COLORS): one fixed swatch per key, same in light and dark. */
+    --label-gray: 240.0 3.8% 46.1%;
+    --label-red: 0.0 84.2% 60.2%;
+    --label-orange: 24.6 95.0% 53.1%;
+    --label-amber: 37.7 92.1% 50.2%;
+    --label-green: 142.1 70.6% 45.3%;
+    --label-teal: 173.4 80.4% 40.0%;
+    --label-blue: 217.2 91.2% 59.8%;
+    --label-indigo: 238.7 83.5% 66.7%;
+    --label-purple: 270.7 91.0% 65.1%;
+    --label-pink: 330.4 81.2% 60.4%;
   }
 
   .dark:root {

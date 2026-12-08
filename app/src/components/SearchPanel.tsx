@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, FlatList, Pressable, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { ArrowLeft, Blocks, Bot, Inbox, LayoutGrid, MessagesSquare, Plus, Search as SearchIcon, Settings, type LucideIcon } from 'lucide-react-native'
+import { ArrowLeft, Blocks, Bot, FolderKanban, Inbox, LayoutGrid, MessagesSquare, Plus, Search as SearchIcon, Settings, Tag, type LucideIcon } from 'lucide-react-native'
 import { COLUMNS } from '@shared/types'
 import { Input } from '@/components/ui/input'
 import { Text } from '@/components/ui/text'
@@ -107,14 +107,25 @@ export function SearchPanel({ palette = false, onClose, onPick, onCommand }: { p
   const plugins = useStore((st) => st.plugins)
   // Plugin tabs join the actions (⌘5 … ⌘9 in the order of the header).
   const commands = useMemo(() => [...PALETTE_COMMANDS.slice(0, 4), ...pluginTabs(plugins).map((tb, i) => ({ id: tb.id, label: tb.label, icon: tb.icon, hint: i < 5 ? `⌘${i + 5}` : undefined })), ...PALETTE_COMMANDS.slice(4)], [plugins])
+  // Projects and labels (ADR 0024): filter the board by a label, switch the project, manage both. Found by name too.
+  const labels = useStore((st) => st.labels)
+  const profiles = useStore((st) => st.profiles)
+  const projectCmds = useMemo<Command[]>(() => [
+    ...(labels.supported ? labels.labels.filter((l) => !l.isDefault).map((l) => ({ id: `label:${l.id}`, label: t('Nach Label filtern: {name}', { name: l.name }), icon: Tag })) : []),
+    ...(profiles?.profiles.filter((p) => !p.active).map((p) => ({ id: `project:${p.name}`, label: t('Projekt wechseln: {name}', { name: p.label || p.name }), icon: FolderKanban })) ?? []),
+    ...(labels.supported ? [{ id: 'labels', label: t('Labels verwalten'), icon: Tag }] : []),
+    { id: 'projects', label: t('Projekte verwalten'), icon: FolderKanban },
+  ], [labels, profiles])
   const recent = useMemo(() => (palette ? Object.values(sessions).filter((x) => !x.system).sort((x, y) => y.updatedAt - x.updatedAt).slice(0, 5) : []), [sessions, palette])
   const groups: Item[] = []
   if (palette && q.trim().length < 2) {
     // Empty palette like the web UI: the most recently active chats, then the actions.
     if (!q.trim() && recent.length) groups.push({ kind: 'group', label: t('Zuletzt aktiv') }, ...recent.map((session) => ({ kind: 'hit' as const, hit: { session } })))
-    const cmds = commands.filter((c) => !q.trim() || t(c.label).toLowerCase().includes(q.trim().toLowerCase()))
+    const cmds = [...commands, ...(onCommand ? projectCmds : [])].filter((c) => !q.trim() || t(c.label).toLowerCase().includes(q.trim().toLowerCase()))
     if (cmds.length) groups.push({ kind: 'group', label: t('Aktionen') }, ...cmds.map((cmd) => ({ kind: 'cmd' as const, cmd })))
   } else {
+    const named = palette && onCommand ? projectCmds.filter((c) => c.label.toLowerCase().includes(q.trim().toLowerCase())) : []
+    if (named.length) groups.push({ kind: 'group', label: t('Projekte & Labels') }, ...named.map((cmd) => ({ kind: 'cmd' as const, cmd })))
     for (const g of ['title', 'content'] as const) {
       const list = hits.filter((h) => h.group === g)
       if (list.length) groups.push(...(palette ? [{ kind: 'group' as const, label: t(g === 'title' ? 'Titel' : 'Inhalt') }] : []), ...list.map((hit) => ({ kind: 'hit' as const, hit })))

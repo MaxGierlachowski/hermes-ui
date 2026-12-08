@@ -11,6 +11,11 @@ export { threadSummary } from '../../shared/quick-chat.ts';
 
 export class QuickChats {
   constructor(dir) {
+    this.use(dir);
+  }
+
+  /** Reads another data directory (a profile switch, src/profiles.mjs). */
+  use(dir) {
     this.file = path.join(dir, 'quick-chat.json');
     fs.mkdirSync(dir, { recursive: true });
     try {
@@ -66,8 +71,5 @@ export function parseFeedCursor(raw) {
   return i > 0 && Number.isFinite(ts) && id ? { ts, id } : null;
 }
 
-/** The Hermes profile this backend runs in (HERMES_HOME): "default", or the name under profiles/. */
-export function profileOf(hermesHome) {
-  const home = path.resolve(hermesHome);
-  return path.basename(path.dirname(home)) === 'profiles' ? path.basename(home) : 'default';
-}
+// The Hermes profile a home belongs to (src/profiles.mjs); kept here for older imports.
+export { profileOf } from './profiles.mjs';

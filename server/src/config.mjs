@@ -120,6 +120,8 @@ export function loadConfig(argv = []) {
     port: Number(get('HERMES_UI_PORT', 'port', 8787)),
     dataDir,
     hermesHome,
+    // Where a new label (a Hermes project) gets its folder: <projectsDir>/<profile>/<label>.
+    projectsDir: expand(get('HERMES_UI_PROJECTS_DIR', 'projects-dir', path.join(os.homedir(), 'hermes-projects'))),
     lang: get('HERMES_UI_LANG', 'lang', 'en'),
     // Extra directories whose images transcripts may show (path-delimiter separated, e.g. "~/Pictures:~/notes").
     // Always allowed: Hermes' image cache, the Paseo home and Paseo's attachment temp dirs.

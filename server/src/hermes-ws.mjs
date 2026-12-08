@@ -32,11 +32,17 @@ function control(socketPath, verb, params) {
   });
 }
 
+const samePath = (a, b) => !!a && !!b && path.resolve(a) === path.resolve(b);
+
 export class HermesGateway extends EventEmitter {
-  constructor({ hermesHome = process.env.HERMES_HOME || path.join(os.homedir(), '.hermes') } = {}) {
+  // `profileHome`: the Hermes profile this connection works in (its session ticket names it). One gateway
+  // serves every profile (gateway.multiplex_profiles), always through the launch home's control socket.
+  constructor({ hermesHome = process.env.HERMES_HOME || path.join(os.homedir(), '.hermes'), profileHome = hermesHome } = {}) {
     super();
     this.hermesHome = hermesHome;
+    this.profileHome = profileHome;
     this.controlSocket = path.join(hermesHome, 'gateway.sock');
+    this.createParams = null; // session.create parameters the gateway accepts (runtime.describe), null = unknown
     this.ws = null;
     this.nextId = 1;
     this.pending = new Map();
@@ -48,10 +54,44 @@ export class HermesGateway extends EventEmitter {
 
   async identify() {
     this.identity = await control(this.controlSocket, 'identify');
-    const profile = (this.identity.served_profiles || []).find((p) => p.profile_id === this.hermesHome) || this.identity.served_profiles?.[0];
-    this.profileId = profile?.profile_id || this.hermesHome;
+    const served = this.identity.served_profiles || [];
+    const own = served.find((p) => samePath(p.profile_id, this.profileHome));
+    // Another profile than the launch one must be served by name; the launch profile keeps the old fallback.
+    if (!own && !samePath(this.profileHome, this.hermesHome)) throw Object.assign(new Error(`the Hermes gateway does not serve the profile ${path.basename(this.profileHome)}`), { code: 'profile_not_served' });
+    this.profileId = (own || served[0])?.profile_id || this.profileHome;
     this.origin = this.identity.api_origin;
     return this.identity;
+  }
+
+  /**
+   * Whether the gateway serves `home` (a profile created a moment ago is served after a rescan, which the
+   * gateway also runs by itself every 30 s). Asks nothing of an older gateway that serves one profile only.
+   */
+  async serves(home) {
+    const served = async () => ((await control(this.controlSocket, 'identify')).served_profiles || []).some((p) => samePath(p.profile_id, home));
+    if (samePath(home, this.hermesHome) || await served()) return true;
+    await control(this.controlSocket, 'rescan-profiles').catch(() => {});
+    return served();
+  }
+
+  /** Works in another profile from now on: a new connection with that profile's ticket. */
+  async setProfileHome(home) {
+    this.profileHome = home;
+    this.subscribed.clear();
+    this.createParams = null;
+    const old = this.ws;
+    this.ws = null;
+    clearTimeout(this.reconnectTimer);
+    if (old) { old.onclose = null; old.onmessage = null; old.close(); }
+    this.#onClose({ reconnect: false });
+    this.backoff = 1000;
+    const opened = new Promise((resolve) => {
+      const done = (ok) => { clearTimeout(timer); this.off('status', done); resolve(ok); };
+      const timer = setTimeout(() => done(false), 10000);
+      this.on('status', done);
+    });
+    await this.connect();
+    return opened;
   }
 
   async ticket(purpose, scope) {
@@ -75,6 +115,8 @@ export class HermesGateway extends EventEmitter {
       ws.onopen = () => {
         this.connected = true;
         this.backoff = 1000;
+        // Which session.create parameters this gateway takes (project_id links a chat to its label).
+        this.call('runtime.describe', {}, 10000).then((d) => { this.createParams = new Set(d?.session_create?.parameters || []); }, () => {});
         this.emit('status', true);
         // Re-subscribe to sessions we were following before a reconnect.
         for (const id of this.subscribed) this.resume(id).catch(() => {});
@@ -88,13 +130,13 @@ export class HermesGateway extends EventEmitter {
     }
   }
 
-  #onClose() {
+  #onClose({ reconnect = true } = {}) {
     const wasConnected = this.connected;
     this.connected = false;
     for (const { reject } of this.pending.values()) reject(new Error('gateway connection closed'));
     this.pending.clear();
     if (wasConnected) this.emit('status', false);
-    this.#scheduleReconnect();
+    if (reconnect) this.#scheduleReconnect();
   }
 
   #scheduleReconnect() {
@@ -152,10 +194,14 @@ export class HermesGateway extends EventEmitter {
   // `model` + `provider` pin this one session (see models.mjs); omitted, the gateway's default applies.
   // A pair the gateway rejects (invalid params, e.g. a model the provider does not serve) is the
   // caller's mistake: status 400 with Hermes' message instead of a generic 500.
-  async createSession({ title, model, provider } = {}) {
+  // `cwd` + `projectId`: the chat's label (a Hermes project); the folder alone links it on gateways that do
+  // not take project_id yet.
+  async createSession({ title, model, provider, cwd, projectId } = {}) {
     const snap = await this.call('session.create', {
       source: 'gui',
-      cwd: os.homedir(),
+      cwd: cwd || os.homedir(),
+      ...(cwd ? { cwd_explicit: true } : {}),
+      ...(projectId && this.createParams?.has('project_id') ? { project_id: projectId } : {}),
       ...(title ? { title } : {}),
       ...(model && provider ? { model, provider } : {}),
       request_id: randomUUID(),

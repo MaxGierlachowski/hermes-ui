@@ -29,6 +29,7 @@ supersedes it and says so.
 | [0021](0021-limit-blocks-until-work-goes-on.md) | A usage limit blocks a chat until its work goes on; Hermes UI continues it once | Accepted |
 | [0022](0022-chat-tab-apart-from-the-board.md) | The Chat tab: one session per message, apart from the board | Accepted |
 | [0023](0023-web-app-is-the-expo-export.md) | The web app is the Expo export; `web/` removed; development on `main` | Accepted |
+| [0024](0024-projects-and-labels.md) | Projects are Hermes profiles, labels are Hermes projects | Accepted |
 
 ## Adding a record
 

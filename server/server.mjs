@@ -44,7 +44,10 @@ import { WakeState, wakePending } from './src/wake-state.mjs';
 import { Library } from './src/library/index.mjs';
 import { handleLibrary } from './src/library/routes.mjs';
 import { createPluginHost } from './src/plugins/host.mjs';
-import { QuickChats, parseFeedCursor, profileOf, threadSummary } from './src/quick-chat.mjs';
+import { QuickChats, parseFeedCursor, threadSummary } from './src/quick-chat.mjs';
+import { ActiveProfile, PROFILE_NAME, dataDirOf, decodeDataUrl, hermesRoot, homeOf, profileEntry, profileOf } from './src/profiles.mjs';
+import { Labels } from './src/labels.mjs';
+import { DEFAULT_LABEL } from '../shared/labels.ts';
 import { LiveStream, buildReader } from './src/live.mjs';
 import QRCode from 'qrcode';
 
@@ -54,10 +57,21 @@ const TOKEN = cfg.token;
 const PORT = cfg.port;
 const HOST = cfg.host;
 const HERMES_HOME = cfg.hermesHome;
+// Projects = Hermes profiles (ADR 0024): the backend works in one profile at a time, the launch profile until
+// the user picks another (data/profile.json). Everything that belongs to a profile follows activateProfile().
+const HERMES_ROOT = hermesRoot(HERMES_HOME);
+const LAUNCH_PROFILE = profileOf(HERMES_HOME);
+const activeProfile = new ActiveProfile(cfg.dataDir, LAUNCH_PROFILE);
+const profileHomeOf = (name) => (name === LAUNCH_PROFILE ? HERMES_HOME : homeOf(HERMES_ROOT, name));
+if (!fs.existsSync(profileHomeOf(activeProfile.name))) activeProfile.name = LAUNCH_PROFILE;
+let profileHome = profileHomeOf(activeProfile.name);
+const profileData = (name = activeProfile.name) => dataDirOf(cfg.dataDir, LAUNCH_PROFILE, name);
 // Real paths of files that stored assistant replies attached with MEDIA:<path>; filled by mapRows().
 const mediaFiles = new Set();
+// The first root follows the active profile (its image cache).
+const imageRoots = [path.join(profileHome, 'cache'), cfg.paseoHome, ...cfg.imageRoots];
 const resolveImage = createImageResolver({
-  roots: [path.join(HERMES_HOME, 'cache'), cfg.paseoHome, ...cfg.imageRoots],
+  roots: imageRoots,
   tempPrefixes: ['paseo-attachments-'],
   files: mediaFiles,
 });
@@ -67,16 +81,16 @@ const SYSTEM_SOURCES = new Set(['cron', 'tool', 'subagent', 'oneshot', 'webhook'
 
 const WEB_DIST = cfg.uiDir;
 
-const store = new Store(path.join(HERMES_HOME, 'state.db'));
+const store = new Store(path.join(profileHome, 'state.db'));
 // Hermes' own child agents (delegate_task, terminal `hermes chat`), shown like Paseo agents.
-const hermesAgents = new HermesAgents({ store, hermesHome: HERMES_HOME });
+let hermesAgents = new HermesAgents({ store, hermesHome: HERMES_ROOT });
 // Paseo is optional: HERMES_UI_PASEO=off, or simply no daemon running (it then stays disconnected quietly).
 const paseo = new Paseo({ url: cfg.paseo.url, opsLoopFile: cfg.paseo.opsLoopFile, source: cfg.paseo.source, mcp: cfg.paseo.mcp, respond: cfg.paseo.respond });
 const PASEO_ON = cfg.paseo.mode !== 'off';
 // The account pool for the usage-limit indicator (src/accounts.mjs); read only while a card shows a limit.
 const accounts = new Accounts({ command: PASEO_ON ? cfg.limits.accountsCmd : 'off', paseoHome: cfg.paseoHome });
 const devices = new Devices(cfg.dataDir);
-const inbox = new Inbox(cfg.dataDir, cfg.inbox);
+const inbox = new Inbox(profileData(), cfg.inbox);
 const push = cfg.push.enabled ? new Push(cfg.dataDir, { subject: cfg.push.subject || (/^https:/.test(cfg.uiUrl) ? cfg.uiUrl : ''), fcmServiceAccount: cfg.push.fcmServiceAccount }) : null;
 // Remote access (HERMES_UI_REMOTE). In proxy mode (HERMES_UI_AUTH=proxy) it is always off: the proxy in
 // front of us (agentbox) owns remote access and device pairing.
@@ -98,15 +112,18 @@ const syncIrohAccess = () => {
   remote.setAccess(devices.irohIds(), devices.pairingOpen());
 };
 setInterval(syncIrohAccess, 30000);
-const board = new Board(cfg.dataDir);
+const board = new Board(profileData());
 // The Chat tab's sessions (ADR 0022): marked when created, never board cards.
-const quick = new QuickChats(cfg.dataDir);
+const quick = new QuickChats(profileData());
 // Skills and MCP servers of every target; changes reach the clients as `library` events (they refetch).
 const library = cfg.library.enabled
   ? new Library({ dataDir: cfg.dataDir, hermesHome: HERMES_HOME, paseoHome: cfg.paseoHome, env: cfg.library.env, hermesBin: cfg.library.hermesBin, intervalS: cfg.library.intervalS })
   : null;
 const outbox = new Outbox(board);
-const gateway = new HermesGateway({ hermesHome: HERMES_HOME });
+const gateway = new HermesGateway({ hermesHome: HERMES_HOME, profileHome });
+// Labels = the active profile's Hermes projects (src/labels.mjs); every change reaches the clients.
+const labelList = () => ({ supported: labels.supported, labels: labels.list(), profile: activeProfile.name });
+const labels = new Labels({ gateway, dir: () => path.join(cfg.projectsDir, activeProfile.name), onChange: () => broadcast('labels', labelList()) });
 
 // ---------- live state from gateway events ----------
 const live = new Map(); // sessionId -> { running, activity, prompts: Map<prompt_id, prompt>, generation, at }
@@ -315,7 +332,7 @@ function paseoFor(sessionId) {
 // (at most every 250 ms: only a stat when nothing changed), after an agent update, and every 2 s; cards
 // whose answer changed are pushed. The agent's end and the plugin's entry arrive within milliseconds of
 // each other, so a card never shows Waiting in between.
-const wakeState = new WakeState({ hermesHome: HERMES_HOME });
+const wakeState = new WakeState({ hermesHome: HERMES_ROOT });
 let wakeByRoot = new Map();
 let wakeSig = '';
 function refreshWake() {
@@ -389,8 +406,8 @@ const isEmptyShell = (row) => SYSTEM_SOURCES.has(row.source) && !row.message_cou
 // ---------- usage limits (src/agent-limit.mjs, docs/features.md "Usage limits", ADR 0021) ----------
 const LIMIT_OPTS = { grace: cfg.limits.grace };
 // Hermes' own last-turn limits and the continuations sent (one per limit), across restarts.
-const limitStore = new LimitStore(cfg.dataDir);
-const hermesPool = new HermesPool({ hermesHome: HERMES_HOME });
+const limitStore = new LimitStore(profileData());
+let hermesPool = new HermesPool({ hermesHome: profileHome });
 // Limit text from the end of an agent's timeline, for agents whose lastError does not say it: only the
 // sentence naming the limit is kept (nothing else of the transcript). agentId -> { sig, text|null }
 const timelineLimits = new Map();
@@ -547,6 +564,7 @@ function toCard(row) {
     messageCount: row.message_count,
     test: !!board.data.test[row.id] || /^TEST\b/.test(row.title || ''),
     pending,
+    label: labels.labelOf(row),
     ...(quick.has(row.id) ? { quick: true } : {}),
   };
 }
@@ -569,6 +587,7 @@ function draftCard(d) {
     messageCount: 0,
     test: !!d.test,
     ...(d.model ? { model: d.model } : {}),
+    label: d.label && (d.label === DEFAULT_LABEL || labels.byId(d.label)) ? d.label : DEFAULT_LABEL,
     pending: [],
     paseo: [],
     paseoNote: '',
@@ -608,7 +627,13 @@ function pushCard(id, now = false) {
   if (!pushTimers.has(id)) pushTimers.set(id, setTimeout(send, 350));
 }
 
-gateway.on('status', (ok) => { console.log(`gateway ${ok ? 'connected' : 'disconnected'}`); broadcast('gateway', { connected: ok }); });
+gateway.on('status', (ok) => {
+  console.log(`gateway ${ok ? 'connected' : 'disconnected'}`);
+  broadcast('gateway', { connected: ok });
+  if (ok) labels.refresh();
+});
+// Labels changed in Hermes itself (the desktop app, `hermes project …`) show up within half a minute.
+setInterval(() => labels.refresh(), 30000);
 gateway.on('log', (m) => console.log(m));
 gateway.on('event', (ev) => {
   const id = ev.session_id;
@@ -691,7 +716,7 @@ gateway.on('snapshot', (id, snap) => {
 
 // Follow running interactive sessions so their approval/clarify prompts reach the board,
 // even when they were started in Slack or the desktop app. Bounded, oldest dropped first.
-const followed = [];
+let followed = [];
 function follow(id) {
   if (!gateway.connected || gateway.subscribed.has(id)) return;
   gateway.resume(id).catch((err) => console.warn(`resume ${id}: ${err.message}`));
@@ -1027,13 +1052,29 @@ setInterval(() => {
 
 // model.options probes providers and can take seconds: one answer serves every picker for 45 s, and
 // concurrent requests share one gateway call (models.mjs).
-const modelOptionsCached = cachedModelOptions(async () => pickerOptions(await gateway.modelOptions()));
+const newModelOptions = () => cachedModelOptions(async () => pickerOptions(await gateway.modelOptions()));
+let modelOptionsCached = newModelOptions();
 
-async function startSession({ title, text, images = [], audio = null, test = false, model, provider }) {
+// A new chat's label (ADR 0024): Default, or a Hermes project of the active profile; anything else is refused.
+function labelChoice(label) {
+  if (!label || label === DEFAULT_LABEL) return DEFAULT_LABEL;
+  if (!labels.byId(label)) throw Object.assign(new Error('unknown label'), { status: 400 });
+  return label;
+}
+// The folder a chat of this label runs in, which links it to the Hermes project for good.
+function labelPlace(label) {
+  const project = label === DEFAULT_LABEL ? null : labels.byId(label);
+  const cwd = project ? (project.primary_path || project.folders?.[0]?.path) : null;
+  if (cwd) fs.mkdirSync(cwd, { recursive: true });
+  return project ? { cwd, projectId: project.id } : {};
+}
+
+async function startSession({ title, text, images = [], audio = null, test = false, model, provider, label }) {
+  const place = labelPlace(labelChoice(label));
   const stamp = new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   const base = clip(String(title || text || t('voiceTitle')).replace(/^TEST\b\s*[·:]?\s*/i, ''), 40);
   const finalTitle = test ? `TEST · ${base} · ${stamp}` : title || undefined;
-  const { id } = await gateway.createSession({ title: finalTitle, ...modelChoice({ model, provider }) });
+  const { id } = await gateway.createSession({ title: finalTitle, ...modelChoice({ model, provider }), ...place });
   board.data.created[id] = Date.now();
   if (test) board.data.test[id] = true;
   board.save();
@@ -1049,9 +1090,9 @@ async function startSession({ title, text, images = [], audio = null, test = fal
 
 // A chat that is only created (New Task): it starts when the user sends it. Also what plugins get
 // (ctx.hermes.chat), so text built from outside content reaches an agent only after the user saw it.
-function createDraft({ title = '', text = '', test = false, images = [], audio = null, model, provider }) {
+function createDraft({ title = '', text = '', test = false, images = [], audio = null, model, provider, label }) {
   const id = `draft:${crypto.randomUUID()}`;
-  const d = { id, title, text, test, ...modelChoice({ model, provider }), createdAt: Date.now() / 1000, images: [], audio: null };
+  const d = { id, title, text, test, ...modelChoice({ model, provider }), label: labelChoice(label), createdAt: Date.now() / 1000, images: [], audio: null };
   for (const img of images) d.images.push({ type: img.type, name: img.name, url: board.saveMedia(id, img) });
   if (audio) d.audio = { type: audio.type, name: 'voice', url: board.saveMedia(id, { ...audio, name: 'voice' }) };
   board.data.drafts[id] = d;
@@ -1062,9 +1103,8 @@ function createDraft({ title = '', text = '', test = false, images = [], audio =
 }
 
 // ---------- Chat tab (ADR 0022) ----------
-// The profile the feed belongs to: this backend's HERMES_HOME (ADR 0020: one profile per hermes-ui).
-const PROFILE = profileOf(HERMES_HOME);
-const profileView = () => ({ id: PROFILE, label: PROFILE === 'default' ? 'Default' : PROFILE });
+// The profile the feed belongs to: the active one (ADR 0024).
+const profileView = () => ({ id: activeProfile.name, label: activeProfile.name === 'default' ? 'Default' : activeProfile.name });
 
 /** A feed entry (shared/types.ts QuickChat): the card, the first message and its thread line. */
 function quickItem(card) {
@@ -1103,7 +1143,7 @@ async function startDraft(draftId) {
   const d = board.data.drafts[draftId];
   if (!d) throw new Error('draft not found');
   const loadMedia = (m) => m && { type: m.type, name: m.name, data: fs.readFileSync(board.mediaPath(...m.url.split('/').slice(-2).map(decodeURIComponent))).toString('base64') };
-  const id = await startSession({ title: d.title, text: d.text, test: d.test, ...modelChoice(d), images: (d.images || []).map(loadMedia), audio: loadMedia(d.audio) });
+  const id = await startSession({ title: d.title, text: d.text, test: d.test, ...modelChoice(d), label: d.label && labels.byId(d.label) ? d.label : DEFAULT_LABEL, images: (d.images || []).map(loadMedia), audio: loadMedia(d.audio) });
   delete board.data.drafts[draftId];
   board.save();
   broadcast('removed', { id: draftId });
@@ -1199,9 +1239,10 @@ function notifyAutomation(item, { repeat = false } = {}) {
 }
 
 // Cron and webhook runs that reported something (read-only on Hermes' files, src/automations.mjs).
-const automations = cfg.automations.enabled
-  ? new Automations({ hermesHome: HERMES_HOME, dataDir: cfg.dataDir, store, inbox, backfillHours: cfg.automations.backfillHours, ignore: cfg.automations.ignore, onItem: notifyAutomation, log: (s) => console.warn(s) })
-  : null;
+const newAutomations = () => (cfg.automations.enabled
+  ? new Automations({ hermesHome: profileHome, dataDir: profileData(), store, inbox, backfillHours: cfg.automations.backfillHours, ignore: cfg.automations.ignore, onItem: notifyAutomation, log: (s) => console.warn(s) })
+  : null);
+let automations = newAutomations();
 if (automations) {
   const scan = () => { const n = automations.scan(); if (n) pushInbox(); };
   setTimeout(scan, 2000);
@@ -1310,6 +1351,86 @@ function observeAgent(id) {
   if (changed) pushInbox();
 }
 
+// ---------- projects = Hermes profiles (ADR 0024) ----------
+const unsupported = (err) => err?.code === -32601 || /method not found|unknown method/i.test(err?.message || '');
+const httpError = (status, message) => Object.assign(new Error(message), { status });
+const needGateway = () => { if (!gateway.connected) throw httpError(503, 'Hermes gateway not connected'); };
+const checkProfileName = (name) => { if (!PROFILE_NAME.test(String(name || ''))) throw httpError(400, 'profile names are lowercase letters, digits, - and _'); return String(name); };
+
+// Every profile Hermes knows (profiles.list); without the gateway (or on an older one) the homes on disk.
+async function profileList() {
+  let rows = null;
+  let supported = true;
+  if (gateway.connected) {
+    try { rows = (await gateway.call('profiles.list', { include_sessions: false }, 15000))?.profiles || []; }
+    catch (err) { if (unsupported(err)) supported = false; }
+  }
+  if (!rows) {
+    let names = [];
+    try { names = fs.readdirSync(path.join(HERMES_ROOT, 'profiles')).filter((n) => PROFILE_NAME.test(n) && fs.existsSync(path.join(HERMES_ROOT, 'profiles', n))); } catch { /* none */ }
+    rows = ['default', ...names].map((name) => ({ name, is_default: name === 'default' }));
+  }
+  if (!supported) rows = rows.filter((r) => r.name === activeProfile.name);
+  return { supported, active: activeProfile.name, profiles: rows.map((r) => profileEntry(r, activeProfile.name)) };
+}
+
+/**
+ * Switches the backend to another profile: its state.db, Hermes UI's own state for it (board, inbox, Chat
+ * tab, limits; src/profiles.mjs dataDirOf) and a gateway connection with that profile's ticket. Everything
+ * held in memory about the old profile's sessions is dropped; clients start over on the `profile` event.
+ */
+async function activateProfile(name) {
+  const home = profileHomeOf(name);
+  if (!fs.existsSync(home)) throw httpError(404, `profile ${name} not found`);
+  if (name === activeProfile.name) return;
+  if (!(await gateway.serves(home))) throw httpError(409, t('profileNotServed', { name }));
+  for (const timer of pushTimers.values()) clearTimeout(timer);
+  for (const m of [live, sessionAgents, agentSessions, pendingCreates, roots, agentRoots, labelSig, childWatch, timelineLimits, continuing, limitCards, pushTimers, timeWatch, sessionRefCache, busyState, agentPrev]) m.clear();
+  followed = [];
+  openFollow = null;
+  paseoScanned = 0;
+  links = { bySession: new Map(), predecessors: new Map(), missing: new Set() };
+  linksDirty = true;
+  wakeByRoot = new Map();
+  wakeSig = '';
+  profileHome = home;
+  imageRoots[0] = path.join(home, 'cache');
+  const dir = profileData(name);
+  store.use(path.join(home, 'state.db'));
+  for (const part of [board, quick, inbox, limitStore]) part.use(dir);
+  hermesAgents = new HermesAgents({ store, hermesHome: HERMES_ROOT });
+  hermesPool = new HermesPool({ hermesHome: home });
+  automations = newAutomations();
+  modelOptionsCached = newModelOptions();
+  lastMark = store.watermark();
+  lastIds = store.maxIds();
+  labels.reset();
+  activeProfile.set(name);
+  console.log(`profile: ${name} (${home})`);
+  await gateway.setProfileHome(home);
+  hermesAgents.scan();
+  if (PASEO_ON) scanPaseoRefs();
+  await labels.refresh();
+  broadcast('profile', { active: name });
+  pushInbox();
+}
+
+/** A new profile as a new project: name, optional description and logo; `setup` starts the guided setup chat in it. */
+async function createProfile({ name, description = '', avatar = null, setup = false }) {
+  needGateway();
+  checkProfileName(name);
+  if (fs.existsSync(homeOf(HERMES_ROOT, name)) || name === 'default') throw httpError(409, `profile ${name} exists`);
+  await gateway.call('profiles.create', { name, ...(String(description).trim() ? { description: String(description).trim() } : {}) }, 120000)
+    .catch((err) => { throw Object.assign(err, { status: err.code === 4062 || err.code === 4061 ? 400 : 502 }); });
+  if (avatar) await gateway.call('profiles.set_asset', { name, asset: 'avatar', data: avatar }, 30000).catch((err) => console.warn(`avatar ${name}: ${err.message}`));
+  broadcast('profiles', {});
+  if (!setup) return { name };
+  await activateProfile(name);
+  const about = String(description).trim() ? t('setupAbout', { text: String(description).trim() }) : '';
+  const sessionId = await startSession({ title: t('setupTitle', { name }), text: t('setupPrompt', { name, about }) });
+  return { name, sessionId };
+}
+
 // ---------- http ----------
 // CORS for the desktop app (its pages come from tauri://localhost) and HERMES_UI_CORS_ORIGINS. Only the
 // Bearer token works across origins: no credentials (the device cookie is SameSite=Strict anyway).
@@ -1320,7 +1441,7 @@ function cors(req, res) {
   res.setHeader('Access-Control-Allow-Origin', origin);
   res.setHeader('Vary', 'Origin');
   res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, accept');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
   res.setHeader('Access-Control-Max-Age', '600');
   return true;
 }
@@ -1679,7 +1800,10 @@ const server = http.createServer(async (req, res) => {
       const drafts = Object.values(board.data.drafts).map(draftCard);
       let page;
       // Chat-tab sessions are never board cards (ADR 0022): left out in SQL, before the LIMIT.
-      try { page = sessionPage(url.searchParams, { store, systemSources: SYSTEM_SOURCES, pinnedIds, excludeIds: quick.ids(), drafts, toCard, isEmptyShell }); }
+      const only = url.searchParams.get('labels');
+      const wanted = only ? new Set(only.split(',')) : null;
+      const labelFilter = wanted && { labels: wanted, ids: store.labelRows().filter((r) => wanted.has(labels.labelOf(r))).map((r) => r.id) };
+      try { page = sessionPage(url.searchParams, { store, systemSources: SYSTEM_SOURCES, pinnedIds, excludeIds: quick.ids(), drafts, toCard, isEmptyShell, labelFilter }); }
       catch (err) { if (err.status === 400) return send(res, 400, { error: err.message }); throw err; }
       return send(res, 200, { ...page, gateway: gateway.connected });
     }
@@ -1709,9 +1833,79 @@ const server = http.createServer(async (req, res) => {
       try { return send(res, 200, await modelOptionsCached()); } catch (err) { return send(res, 502, { error: err.message }); }
     }
 
+    // ---- projects (Hermes profiles) and labels (Hermes projects), ADR 0024 ----
+    if (p === '/api/profiles' && req.method === 'GET') return send(res, 200, await profileList());
+    if (p === '/api/profiles' && req.method === 'POST') {
+      const body = await readJson(req);
+      return send(res, 200, await createProfile({ name: body.name, description: body.description, avatar: body.avatar || null, setup: !!body.setup }));
+    }
+    if (p === '/api/profiles/active' && req.method === 'POST') {
+      const { name } = await readJson(req);
+      needGateway();
+      await activateProfile(checkProfileName(name));
+      return send(res, 200, { active: activeProfile.name });
+    }
+    if ((m = p.match(/^\/api\/profiles\/([^/]+)(\/avatar)?$/))) {
+      const name = checkProfileName(decodeURIComponent(m[1]));
+      if (!m[2] && req.method === 'GET') {
+        needGateway();
+        const d = await gateway.call('profiles.describe', { name }, 15000);
+        return send(res, 200, { name, description: d?.description || '', soul: d?.soul || '', model: d?.model || { provider: '', default: '' } });
+      }
+      if (!m[2] && req.method === 'PATCH') {
+        needGateway();
+        const body = await readJson(req);
+        const patch = { name };
+        if (typeof body.description === 'string') patch.description = body.description.slice(0, 500);
+        if (typeof body.soul === 'string') patch.soul = body.soul.slice(0, 200000);
+        const r = await gateway.call('profiles.configure', patch, 30000);
+        broadcast('profiles', {});
+        return send(res, 200, { ok: !!r?.ok, applied: r?.applied || {} });
+      }
+      if (m[2] && req.method === 'GET') {
+        needGateway();
+        const a = await gateway.call('profiles.get_asset', { name, asset: 'avatar' }, 15000);
+        const img = a?.found && decodeDataUrl(a.data);
+        if (!img) return send(res, 404, { error: 'no avatar' });
+        res.writeHead(200, { 'Content-Type': img.mime, 'Content-Length': img.bytes.length, 'Cache-Control': 'private, max-age=60' });
+        return res.end(img.bytes);
+      }
+      if (m[2] && req.method === 'PUT') {
+        needGateway();
+        const body = await readJson(req);
+        await gateway.call('profiles.set_asset', body.clear ? { name, asset: 'avatar', clear: true } : { name, asset: 'avatar', data: String(body.data || '') }, 30000);
+        broadcast('profiles', {});
+        return send(res, 200, { ok: true });
+      }
+    }
+    if (p === '/api/labels' && req.method === 'GET') {
+      if (!labels.supported && gateway.connected) await labels.refresh();
+      const counts = url.searchParams.get('counts') === '1' ? labels.counts(store.labelRows()) : undefined;
+      if (counts) for (const d of Object.values(board.data.drafts)) counts[d.label || DEFAULT_LABEL] = (counts[d.label || DEFAULT_LABEL] || 0) + 1;
+      return send(res, 200, { ...labelList(), ...(counts ? { counts } : {}) });
+    }
+    if (p === '/api/labels' && req.method === 'POST') {
+      needGateway();
+      const body = await readJson(req);
+      return send(res, 200, { label: await labels.create({ name: body.name, color: body.color, folder: body.folder || null }) });
+    }
+    if ((m = p.match(/^\/api\/labels\/([^/]+)$/)) && (req.method === 'PATCH' || req.method === 'DELETE')) {
+      needGateway();
+      const id = decodeURIComponent(m[1]);
+      if (req.method === 'DELETE') {
+        await labels.remove(id);
+        // Drafts of a deleted label start with Default; started chats follow Hermes (their folder stays).
+        for (const d of Object.values(board.data.drafts)) if (d.label === id) d.label = DEFAULT_LABEL;
+        board.save();
+        return send(res, 200, { ok: true });
+      }
+      const body = await readJson(req);
+      return send(res, 200, { label: await labels.update(id, { name: body.name, color: body.color }) });
+    }
+
     if (p === '/api/sessions' && req.method === 'POST') {
       const body = await readJson(req);
-      if (body.draft) return send(res, 200, { session: createDraft({ title: body.title || '', text: body.text || '', test: !!body.test, images: body.images || [], audio: body.audio || null, ...modelChoice(body) }) });
+      if (body.draft) return send(res, 200, { session: createDraft({ title: body.title || '', text: body.text || '', test: !!body.test, images: body.images || [], audio: body.audio || null, ...modelChoice(body), label: body.label }) });
       const id = await startSession(body);
       return send(res, 200, { session: cardById(id) });
     }

@@ -18,10 +18,10 @@ const norm = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 export class Outbox {
   constructor(board) {
     this.board = board;
-    board.data.outbox ||= [];
   }
 
-  get list() { return this.board.data.outbox; }
+  // Read through the board each time: a profile switch loads another board.json (Board.use()).
+  get list() { return (this.board.data.outbox ||= []); }
 
   forSession(sessionId) { return this.list.filter((e) => e.sessionId === sessionId); }
 

@@ -1,10 +1,11 @@
 // App state: one small external store fed by the REST API + the /api/events SSE stream, both over
 // iroh. Mirrors web/src/lib/store.ts (same endpoints, same events), without DOM APIs.
-import { useSyncExternalStore } from 'react'
+import { useMemo, useSyncExternalStore } from 'react'
 import { AppState } from 'react-native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import type { Column, InboxItem, ModelOptions, OpenItem, OutgoingMessage, PaseoAgent, PaseoItem, QuickChat, QuickProfile, Session, Tab as TabId, ThreadMessage } from '@shared/types'
 import type { PluginInfo, PluginList } from '@shared/plugins'
+import { DEFAULT_LABEL, type Label, type LabelColor, type LabelList, type ProfileDetail, type ProfileList } from '@shared/labels'
 import { parsePairingLink } from '@shared/pairing'
 import { activeTarget, api, ApiError, clearMedia, connect, currentTarget, deviceName, forgetGateway, getBackend, isNetworkError, pruneMedia, rememberGateway, setDemoBackend, Unauthorized, type Target } from './connection'
 import { DemoBackend } from './demo'
@@ -72,6 +73,14 @@ type State = {
   quick: QuickState
   /** Plain web served by the backend: the backend serves another UI build (components/NewVersionHint). */
   newBuild: string | null
+  /** Labels of the active project (Hermes projects, ADR 0024), chats per label over all cards. */
+  labels: LabelList
+  labelCounts: Record<string, number>
+  /** The board's chip filter: the labels shown (OR), empty for all. Kept per project. */
+  labelFilter: string[]
+  /** Projects (Hermes profiles); null until loaded. */
+  profiles: ProfileList | null
+  avatarRev: number
 }
 type QuickState = { items: Record<string, QuickChat>; cards: Record<string, Session>; nextCursor: string | null; loaded: boolean; loadingMore: boolean; profile: QuickProfile | null }
 const NO_QUICK: QuickState = { items: {}, cards: {}, nextCursor: null, loaded: false, loadingMore: false, profile: null }
@@ -107,6 +116,11 @@ let state: State = {
   pluginRev: {},
   quick: NO_QUICK,
   newBuild: null,
+  labels: { supported: false, labels: [], profile: '' },
+  labelCounts: {},
+  labelFilter: [],
+  profiles: null,
+  avatarRev: 0,
 }
 const listeners = new Set<() => void>()
 const set = (patch: Partial<State> | ((s: State) => Partial<State>)) => {
@@ -305,6 +319,8 @@ async function start() {
   connectEvents()
   loadInbox()
   loadPlugins()
+  loadLabels()
+  loadProfiles()
   setTimeout(pruneMedia, 5000)
 }
 
@@ -314,7 +330,7 @@ async function start() {
 // refreshes never drop them and no row between the pages goes missing. A filter change starts over.
 type Page = { sessions: Session[]; nextCursor?: string | null; gateway: boolean }
 const PAGE = 50
-const sessionsUrl = (before?: string) => `/api/sessions?limit=${PAGE}&system=${state.system ? 1 : 0}${state.days ? `&days=${state.days}` : ''}${before ? `&before=${encodeURIComponent(before)}` : ''}`
+const sessionsUrl = (before?: string) => `/api/sessions?limit=${PAGE}&system=${state.system ? 1 : 0}${state.days ? `&days=${state.days}` : ''}${state.labelFilter.length ? `&labels=${state.labelFilter.map(encodeURIComponent).join(',')}` : ''}${before ? `&before=${encodeURIComponent(before)}` : ''}`
 let paged = false // a later page was loaded since the last reset
 let generation = 0 // bumped by a filter change: answers to older requests are dropped
 
@@ -718,6 +734,116 @@ export function inboxItemLabel(item: InboxItem) {
   return { label: `${sourceLabel(item.source)} · ${item.group || item.title || ''}`.replace(/ · $/, ''), title: failed ? `${t('Fehler')}: ${item.title || item.text}` : item.title || item.text }
 }
 
+
+// ---------- projects and labels (ADR 0024) ----------
+// A project is a Hermes profile: switching it is backend-wide (every device follows the `profile` event).
+// A label is a Hermes project inside it; the board's chip bar filters by labels (OR), on the server, so a
+// filtered column also finds older chats that are not loaded yet.
+const filterKey = (profile: string) => `hk_labels:${profile || 'default'}`
+export const inFilter = (s: Pick<Session, 'label'>, filter = state.labelFilter) => !filter.length || filter.includes(s.label || DEFAULT_LABEL)
+/** The board's cards under the chip filter (at once, before the filtered reload is back). */
+export function useBoardSessions() {
+  const sessions = useStore((s) => s.sessions)
+  const filter = useStore((s) => s.labelFilter)
+  return useMemo(() => (filter.length ? Object.fromEntries(Object.entries(sessions).filter(([, x]) => inFilter(x, filter))) : sessions), [sessions, filter])
+}
+
+export async function loadLabels() {
+  try {
+    const r = await api<Partial<LabelList> & { counts?: Record<string, number> }>('/api/labels?counts=1')
+    // An older backend without labels answers {}: only Default then, nothing to filter.
+    const list: LabelList = { supported: !!r.supported && Array.isArray(r.labels), labels: Array.isArray(r.labels) ? r.labels : [], profile: r.profile || '' }
+    const counts = r.counts || {}
+    const switched = list.profile !== state.labels.profile
+    set({ labels: list, labelCounts: counts })
+    if (switched) await restoreFilter(list.profile)
+    // A deleted label leaves the filter (here or on another device): drop it and show the rest.
+    else if (state.labelFilter.some((id) => !list.labels.some((l) => l.id === id))) setLabelFilter(state.labelFilter.filter((id) => list.labels.some((l) => l.id === id)))
+  } catch (err) { handle(err, true) }
+}
+let countsTimer: ReturnType<typeof setTimeout> | undefined
+const countsSoon = () => { clearTimeout(countsTimer); countsTimer = setTimeout(loadLabels, 1500) }
+
+async function restoreFilter(profile: string) {
+  const saved = JSON.parse((await AsyncStorage.getItem(filterKey(profile))) || '[]') as string[]
+  const filter = saved.filter((id) => state.labels.labels.some((l) => l.id === id))
+  if (filter.join() === state.labelFilter.join()) return
+  set({ labelFilter: filter })
+  loadSessions(false, true, true)
+}
+export function setLabelFilter(ids: string[]) {
+  set({ labelFilter: ids, nextCursor: null, loadingMore: false })
+  AsyncStorage.setItem(filterKey(state.labels.profile), JSON.stringify(ids))
+  loadSessions(false, true)
+}
+export const toggleLabelFilter = (id: string) => setLabelFilter(state.labelFilter.includes(id) ? state.labelFilter.filter((x) => x !== id) : [...state.labelFilter, id])
+
+export async function createLabel(body: { name: string; color: LabelColor; folder?: string }) {
+  const { label } = await api<{ label: Label }>('/api/labels', { method: 'POST', json: body, timeoutMs: 30_000 })
+  await loadLabels()
+  return label
+}
+export async function updateLabel(id: string, patch: { name?: string; color?: LabelColor }) {
+  await api(`/api/labels/${encodeURIComponent(id)}`, { method: 'PATCH', json: patch, timeoutMs: 30_000 })
+  await loadLabels()
+}
+export async function deleteLabel(id: string) {
+  await api(`/api/labels/${encodeURIComponent(id)}`, { method: 'DELETE', timeoutMs: 30_000 })
+  await Promise.all([loadLabels(), loadSessions(false, false, true)])
+}
+
+export async function loadProfiles() {
+  try {
+    const r = await api<Partial<ProfileList>>('/api/profiles', { timeoutMs: 30_000 })
+    // An older backend without projects answers {}: shown as "needs a newer Hermes" in Settings.
+    const profiles: ProfileList = Array.isArray(r.profiles) ? { supported: !!r.supported, active: r.active || '', profiles: r.profiles } : { supported: false, active: '', profiles: [] }
+    set((st) => ({ profiles, avatarRev: st.avatarRev + 1 }))
+  } catch (err) { handle(err, true) }
+}
+/** The logo's URL; `v` changes with every profile list, so a new logo is not served from the media cache. */
+export const profileAvatarUrl = (name: string, v: number) => `/api/profiles/${encodeURIComponent(name)}/avatar?v=${v}`
+export const profileDetail = (name: string) => api<ProfileDetail>(`/api/profiles/${encodeURIComponent(name)}`, { timeoutMs: 30_000 })
+
+/** A new project (Hermes profile). setup: switch to it and start the guided chat that writes its SOUL.md. */
+export async function createProject(body: { name: string; description?: string; avatar?: string | null; setup?: boolean }) {
+  const r = await api<{ name: string; sessionId?: string }>('/api/profiles', { method: 'POST', json: body, timeoutMs: 120_000 })
+  await loadProfiles()
+  if (r.sessionId) await onProjectSwitched(r.name)
+  return r
+}
+export async function updateProject(name: string, patch: { description?: string; soul?: string }) {
+  await api(`/api/profiles/${encodeURIComponent(name)}`, { method: 'PATCH', json: patch, timeoutMs: 30_000 })
+  await loadProfiles()
+}
+/** data: a data URL (PNG, JPEG or WebP up to 2 MB), null removes the logo. */
+export async function setProjectAvatar(name: string, data: string | null) {
+  await api(`/api/profiles/${encodeURIComponent(name)}/avatar`, { method: 'PUT', json: data ? { data } : { clear: true }, timeoutMs: 60_000 })
+  await loadProfiles()
+}
+export async function switchProject(name: string) {
+  if (name === state.profiles?.active) return
+  try {
+    await track(api('/api/profiles/active', { method: 'POST', json: { name }, timeoutMs: 60_000 }))
+    await onProjectSwitched(name)
+  } catch (err) { handle(err) }
+}
+// The backend now serves another profile: nothing of the old one may stay on screen.
+let switchedTo = ''
+async function onProjectSwitched(name: string) {
+  if (switchedTo === name) return
+  switchedTo = name
+  set((st) => ({
+    sessions: {}, nextCursor: null, openId: null, messages: [], streaming: null, pendingFirst: null, labelCounts: {},
+    inbox: { ...st.inbox, open: [], items: [], unread: 0 }, quick: NO_QUICK,
+    profiles: st.profiles && { ...st.profiles, active: name, profiles: st.profiles.profiles.map((p) => ({ ...p, active: p.name === name })) },
+  }))
+  await Promise.all([loadLabels(), loadProfiles()])
+  await resync()
+  switchedTo = ''
+  const p = state.profiles?.profiles.find((x) => x.name === name)
+  toast(`${t('Projekt')}: ${p?.label || name}`, 'success')
+}
+
 // ---------- live events ----------
 // The stream itself (heartbeat watchdog, jittered reconnects) is shared/live-stream.ts inside the
 // transport; here: what each event changes, and one catch-up whenever events may have been missed.
@@ -751,6 +877,7 @@ export function connectEvents() {
       case 'ping': break
       case 'session':
         if ((d as Session).system && !state.system && !state.sessions[d.id]) return
+        if (!state.sessions[d.id]) { if (!inFilter(d)) return; countsSoon() }
         upsert(d)
         break
       case 'removed': remove(d.id); break
@@ -779,6 +906,10 @@ export function connectEvents() {
       }
       // Plugins: the catalog changed (switched on/off, status), or a plugin's items: mounted views refetch.
       case 'plugins': loadPlugins(); break
+      // Projects and labels (ADR 0024): another device or Hermes changed them, or the project switched.
+      case 'labels': loadLabels(); break
+      case 'profiles': loadProfiles(); break
+      case 'profile': if (d.active !== state.labels.profile) onProjectSwitched(d.active); break
       case 'plugin':
         if (typeof d?.plugin !== 'string') return
         bumpPlugin(d.plugin)
@@ -826,7 +957,7 @@ export function resync(): Promise<void> {
       resyncAgain = false
       const id = state.openId
       for (const p of state.plugins) bumpPlugin(p.id)
-      await Promise.all([loadSessions(false, false, true), loadInbox(true), loadQuick(true), loadPlugins(), id ? refreshThread(id, true) : null])
+      await Promise.all([loadSessions(false, false, true), loadInbox(true), loadQuick(true), loadPlugins(), loadLabels(), id ? refreshThread(id, true) : null])
     } while (resyncAgain && state.auth === 'ok')
   })().finally(() => { resyncing = null })
   return resyncing

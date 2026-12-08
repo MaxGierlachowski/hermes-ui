@@ -7,6 +7,8 @@ import { DatabaseSync } from 'node:sqlite';
 const SESSION_COLS = `s.id, s.source, s.created_source, s.title, s.started_at, s.ended_at, s.end_reason,
   s.last_activity_at, s.last_activity_description, s.message_count, s.tool_call_count,
   s.archived, s.hidden, s.parent_session_id, s.profile_name, s.model`;
+// Which Hermes project a session belongs to (its label, src/labels.mjs). Newer Hermes only: read when present.
+const LABEL_COLS = ['cwd', 'project_id'];
 
 const EFFECTIVE = 'COALESCE(s.last_activity_at, s.started_at)';
 const FIRST_PROMPT = `SELECT content FROM messages m WHERE m.session_id = s.id AND m.role = 'user' ORDER BY m.id LIMIT 1`;
@@ -33,9 +35,33 @@ const NO_DB = { prepare: () => ({ all: () => [], get: () => undefined }) };
 
 export class Store {
   constructor(path) {
+    this.use(path);
+  }
+
+  /** Another profile's database (a profile switch, src/profiles.mjs). */
+  use(path) {
+    try { this.handle?.close(); } catch { /* already closed */ }
     this.path = path;
     this.handle = null;
     this.warned = false;
+    this.cols = null;
+  }
+
+  // The session columns a card reads, plus the label columns this Hermes version has.
+  get sessionCols() {
+    if (this.cols && this.handle) return this.cols;
+    let have = [];
+    try { have = this.db.prepare('PRAGMA table_info(sessions)').all().map((c) => c.name); } catch { /* no database yet */ }
+    const extra = LABEL_COLS.filter((c) => have.includes(c)).map((c) => `s.${c}`);
+    const cols = [SESSION_COLS, ...extra].join(', ');
+    if (this.handle) this.cols = cols;
+    return cols;
+  }
+
+  // Every chat with what decides its label, for counting chats per label (src/labels.mjs).
+  labelRows() {
+    const cols = LABEL_COLS.filter((c) => this.sessionCols.includes(`s.${c}`)).map((c) => `, s.${c}`);
+    return this.db.prepare(`SELECT s.id${cols.join('')} FROM sessions s WHERE s.hidden = 0 AND s.archived = 0 AND s.parent_session_id IS NULL`).all();
   }
 
   // Opened on first use: on a fresh install (e.g. a new box) Hermes may create state.db only after we
@@ -57,9 +83,10 @@ export class Store {
   //  - systemSources: left out unless `system` is set (as are cron deliveries mirrored into a chat)
   //  - empty cron shells (no message, not ended, older than 90 s) are left out with `system` too
   //  - excludeIds: rows the caller serves separately (pinned cards), never paged
-  listSessions({ limit = 50, before = null, sinceTs = null, system = false, systemSources = [], excludeIds = [], now = Date.now() / 1000 } = {}) {
+  listSessions({ limit = 50, before = null, sinceTs = null, system = false, systemSources = [], excludeIds = [], onlyIds = null, now = Date.now() / 1000 } = {}) {
     const where = ['s.hidden = 0', 's.archived = 0', 's.parent_session_id IS NULL'];
     const params = [];
+    if (onlyIds) { where.push('s.id IN (SELECT value FROM json_each(?))'); params.push(JSON.stringify(onlyIds)); }
     if (excludeIds.length) { where.push('s.id NOT IN (SELECT value FROM json_each(?))'); params.push(JSON.stringify(excludeIds)); }
     if (sinceTs != null) { where.push(`${EFFECTIVE} >= ?`); params.push(sinceTs); }
     if (before) { where.push(`(${EFFECTIVE} < ? OR (${EFFECTIVE} = ? AND s.id < ?))`); params.push(before.ts, before.ts, before.id); }
@@ -85,14 +112,14 @@ export class Store {
   sessionsByIds(ids) {
     if (!ids.length) return [];
     return this.db.prepare(`
-      SELECT ${SESSION_COLS}, ${EFFECTIVE} AS effective_at, ${CARD_FACTS}
+      SELECT ${this.sessionCols}, ${EFFECTIVE} AS effective_at, ${CARD_FACTS}
       FROM sessions s
       WHERE s.id IN (SELECT value FROM json_each(?)) AND s.hidden = 0 AND s.archived = 0 AND s.parent_session_id IS NULL
       ORDER BY ${EFFECTIVE} DESC, s.id DESC`).all(JSON.stringify(ids));
   }
 
   getSession(id) {
-    return this.db.prepare(`SELECT ${SESSION_COLS}, ${CARD_FACTS} FROM sessions s WHERE s.id = ?`).get(id);
+    return this.db.prepare(`SELECT ${this.sessionCols}, ${CARD_FACTS} FROM sessions s WHERE s.id = ?`).get(id);
   }
 
   // Only the live transcript: active = 0 rows were taken back (/undo, refused turns) or replaced

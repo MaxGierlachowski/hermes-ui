@@ -11,8 +11,13 @@ const MAX_AGE_S = 7 * 86400;
 
 export class LimitStore {
   constructor(dataDir, { now = () => Date.now() / 1000 } = {}) {
-    this.file = dataDir ? path.join(dataDir, 'limits.json') : null;
     this.now = now;
+    this.use(dataDir);
+  }
+
+  /** Reads another data directory (a profile switch, src/profiles.mjs). */
+  use(dataDir) {
+    this.file = dataDir ? path.join(dataDir, 'limits.json') : null;
     this.data = { version: 1, hermes: {}, resumes: {} };
     try {
       const d = JSON.parse(fs.readFileSync(this.file, 'utf8'));

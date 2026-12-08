@@ -6,6 +6,7 @@
 import { File } from 'expo-file-system'
 import type { InboxItem, ModelOptions, OpenItem, PaseoAgent, PaseoChip, PaseoItem, PendingPrompt, QuickChat, Session, ThreadMessage } from '@shared/types'
 import { threadSummary } from '@shared/quick-chat'
+import { DEFAULT_LABEL, isLabelColor, type Label, type ProjectProfile } from '@shared/labels'
 import type { Backend } from './connection'
 import { lang } from './i18n'
 import { DEMO_IMAGE_URI } from './demo-image'
@@ -379,6 +380,23 @@ export class DemoBackend implements Backend {
   private library = new DemoLibrary((event, data) => this.emit(event, data))
 
   private plugins: DemoPlugins
+  /** Projects and labels (ADR 0024): two labels, two projects; switching only changes the active one. */
+  private labels: Label[] = [
+    { id: DEFAULT_LABEL, name: 'Default', color: 'gray', path: null, isDefault: true },
+    { id: 'p_work', name: L('Work', 'Arbeit'), color: 'blue', path: '~/hermes-projects/default/work', isDefault: false },
+    { id: 'p_home', name: L('Home', 'Privat'), color: 'green', path: '~/hermes-projects/default/home', isDefault: false },
+  ]
+  private projects: ProjectProfile[] = [
+    { name: 'default', label: 'Default', description: '', isDefault: true, active: true, hasAvatar: false },
+    { name: 'client-x', label: 'client-x', description: L('A client project with its own soul', 'Ein Kundenprojekt mit eigener Persönlichkeit'), isDefault: false, active: false, hasAvatar: false },
+  ]
+  /** Every third demo chat is Work, every third Home (by id, so it stays put). */
+  private labelOf(s: Session) {
+    if (s.label) return s.label
+    const n = [...s.id].reduce((a, c) => a + c.charCodeAt(0), 0) % 3
+    return n === 1 ? 'p_work' : n === 2 ? 'p_home' : DEFAULT_LABEL
+  }
+  private labelList() { return { supported: true, labels: this.labels, profile: this.projects.find((p) => p.active)!.name } }
 
   /**
    * `longThread`: adds a chat with that many messages (/demo?long=450); `board`: that many chats in Done (/demo?board=250);
@@ -470,7 +488,56 @@ export class DemoBackend implements Backend {
     }
     const fileText = demoFileText(path)
     if (fileText) return reply(fileText.status, fileText.body)
-    if (p === '/api/sessions' && method === 'GET') return reply(200, { sessions: [...d.sessions.values()].filter((s) => !s.quick), gateway: true })
+    if (p === '/api/sessions' && method === 'GET') {
+      const only = params.get('labels')?.split(',')
+      const sessions = [...d.sessions.values()].filter((s) => !s.quick).map((s) => ({ ...s, label: this.labelOf(s) })).filter((s) => !only || only.includes(s.label))
+      return reply(200, { sessions, gateway: true })
+    }
+    if (p === '/api/labels' && method === 'GET') {
+      const counts: Record<string, number> = {}
+      for (const s of d.sessions.values()) if (!s.quick) counts[this.labelOf(s)] = (counts[this.labelOf(s)] || 0) + 1
+      return reply(200, { ...this.labelList(), counts })
+    }
+    if (p === '/api/labels' && method === 'POST') {
+      const name = String(body.name || '').trim()
+      if (!name || this.labels.some((l) => l.name.toLowerCase() === name.toLowerCase())) return reply(400, { error: L('A label with this name exists', 'Ein Label mit diesem Namen gibt es schon') })
+      const label: Label = { id: `p_${this.nextId++}`, name, color: isLabelColor(body.color) ? body.color : 'gray', path: `~/hermes-projects/default/${name.toLowerCase()}`, isDefault: false }
+      this.labels.push(label)
+      this.emit('labels', this.labelList())
+      return reply(200, { label })
+    }
+    if ((m = p.match(/^\/api\/labels\/([^/]+)$/))) {
+      const id = decodeURIComponent(m[1])
+      const label = this.labels.find((l) => l.id === id)
+      if (!label || label.isDefault) return reply(label ? 400 : 404, { error: 'Default cannot be changed' })
+      if (method === 'DELETE') {
+        this.labels = this.labels.filter((l) => l !== label)
+        for (const s of d.sessions.values()) if (this.labelOf(s) === id) s.label = DEFAULT_LABEL
+      } else Object.assign(label, { ...(body.name ? { name: String(body.name) } : {}), ...(isLabelColor(body.color) ? { color: body.color } : {}) })
+      this.emit('labels', this.labelList())
+      return reply(200, method === 'DELETE' ? { ok: true } : { label })
+    }
+    if (p === '/api/profiles' && method === 'GET') return reply(200, { supported: true, active: this.labelList().profile, profiles: this.projects })
+    if (p === '/api/profiles' && method === 'POST') {
+      const name = String(body.name || '')
+      if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(name) || this.projects.some((x) => x.name === name)) return reply(400, { error: L('Invalid or existing name', 'Name ungültig oder schon vergeben') })
+      this.projects.push({ name, label: name, description: String(body.description || ''), isDefault: false, active: false, hasAvatar: false })
+      this.emit('profiles', {})
+      return reply(200, { name })
+    }
+    if (p === '/api/profiles/active' && method === 'POST') {
+      const name = String(body.name || '')
+      if (!this.projects.some((x) => x.name === name)) return reply(404, { error: 'unknown project' })
+      for (const x of this.projects) x.active = x.name === name
+      this.emit('profile', { active: name })
+      return reply(200, { active: name })
+    }
+    if ((m = p.match(/^\/api\/profiles\/([^/]+)$/))) {
+      const project = this.projects.find((x) => x.name === decodeURIComponent(m![1]))
+      if (!project) return reply(404, { error: 'unknown project' })
+      if (method === 'PATCH' && typeof body.description === 'string') project.description = body.description
+      return reply(200, { name: project.name, description: project.description, soul: L('You are Hermes, helpful and brief.', 'Du bist Hermes, hilfsbereit und knapp.'), model: { provider: '', default: '' } })
+    }
     // The Chat tab's feed: only its own sessions (ADR 0022).
     if (p === '/api/quick' && method === 'GET') {
       const items = [...d.sessions.values()].filter((s) => s.quick).map((s) => quickItem(s, d.messages.get(s.id) ?? [])).sort((a, b) => b.createdAt - a.createdAt)
@@ -500,7 +567,7 @@ export class DemoBackend implements Backend {
       // A draft keeps its model + provider pair (both or neither, like the backend) and its card shows the model.
       const model = draft && typeof body.model === 'string' && body.model && typeof body.provider === 'string' && body.provider ? body.model : undefined
       const session: Session = {
-        ...[...d.sessions.values()][0], id, title: String(body.title || '') || text.slice(0, 60), source: 'kanban', column: draft ? 'new' : 'doing', autoColumn: draft ? 'new' : 'doing',
+        ...[...d.sessions.values()][0], id, label: typeof body.label === 'string' ? body.label : DEFAULT_LABEL, title: String(body.title || '') || text.slice(0, 60), source: 'kanban', column: draft ? 'new' : 'doing', autoColumn: draft ? 'new' : 'doing',
         running: !draft, draft, activity: '', initialPrompt: text, createdAt: now(), updatedAt: now(), messageCount: 1, pending: [], paseo: [], override: false,
         ...(model ? { model } : {}),
       }

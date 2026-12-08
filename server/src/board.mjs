@@ -6,6 +6,11 @@ import path from 'node:path';
 
 export class Board {
   constructor(dir) {
+    this.use(dir);
+  }
+
+  /** Reads another data directory (a profile switch, src/profiles.mjs). */
+  use(dir) {
     this.dir = dir;
     this.file = path.join(dir, 'board.json');
     this.mediaDir = path.join(dir, 'media');

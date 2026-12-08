@@ -16,7 +16,8 @@ import { ColumnTabs } from '@/components/board/ColumnTabs'
 import { Inbox } from '@/components/Inbox'
 import { Library } from '@/components/library/Library'
 import { OfflineBanner, SyncBar } from '@/components/SyncBar'
-import { badgeCount, bootstrap, exitDemo, loadSessions, prefetchThread, setPrefs, setTab, useStore, type Tab } from '@/lib/store'
+import { badgeCount, bootstrap, exitDemo, loadSessions, prefetchThread, setPrefs, setTab, useBoardSessions, useStore, type Tab } from '@/lib/store'
+import { LabelFilterBar, ProjectSwitcher } from '@/components/labels'
 import { useTabs, type TabDef } from '@/lib/tabs'
 import { PluginTab } from '@/components/plugins/PluginTab'
 import { QuickChat } from '@/components/chat/QuickChat'
@@ -43,10 +44,7 @@ function Header() {
         {/* The web UI's brand: logo tile + name; the inbox and plugin tabs show their own title. */}
         {tab !== 'board'
           ? <Text className="text-title font-semibold" numberOfLines={1}>{tab === 'inbox' ? 'Inbox' : tabs.find((x) => x.id === tab)?.label || 'Plugin'}</Text>
-          : <>
-            <View className="h-7 w-7 items-center justify-center rounded-lg bg-primary"><Text className="text-dense font-bold text-primary-foreground">H</Text></View>
-            <Text className="text-title font-semibold tracking-tight">Hermes UI</Text>
-          </>}
+          : <ProjectSwitcher size={28} />}
         <View className={cn('h-2 w-2 rounded-full', live && gateway ? 'bg-success' : live ? 'bg-warning' : 'bg-neutral')} accessibilityLabel={live ? 'live' : 'offline'} />
         {demo && (
           <Pressable onPress={async () => { await exitDemo(); router.replace('/pair') }} accessibilityRole="button" accessibilityLabel={t('Demo beenden')} hitSlop={8} className="ml-1 flex-row items-center gap-1 rounded-full bg-primary/15 px-2.5 py-1">
@@ -86,7 +84,7 @@ const Gap = () => <View className="h-2.5" />
 
 /** Tablet / narrow window: two columns side by side, the others a snap-scroll away. */
 function TwoColumnBoard() {
-  const sessions = useStore((s) => s.sessions)
+  const sessions = useBoardSessions()
   const openId = useStore((s) => s.openId)
   const { lists } = useMemo(() => groupSessions(sessions), [sessions])
   return <BoardColumns lists={lists} visible={2} selection={null} openId={openId} />
@@ -94,7 +92,7 @@ function TwoColumnBoard() {
 
 /** The board on a phone: the four columns as a horizontal pager (swipe with snap), tabs in sync. */
 function Board() {
-  const sessions = useStore((s) => s.sessions)
+  const sessions = useBoardSessions()
   const column = useStore((s) => s.column)
   const index = Math.max(0, COLUMNS.findIndex((c) => c.id === column))
   const pager = useRef<PagerHandle>(null)
@@ -219,7 +217,7 @@ export default function Home() {
         // Board and inbox stay mounted: switching is instant and keeps each one's scroll position. The library
         // mounts on its first visit (it loads its own data then).
         <TabArea>
-          <TabPage hidden={tab !== 'board'}>{layout === 'tablet' ? <TwoColumnBoard /> : <Board />}</TabPage>
+          <TabPage hidden={tab !== 'board'}><LabelFilterBar />{layout === 'tablet' ? <TwoColumnBoard /> : <Board />}</TabPage>
           {/* The Chat tab (ADR 0022): its threads open as screens (/thread/<id>), full screen like any chat. */}
           {chatSeen && <TabPage hidden={tab !== 'chat'}><QuickChat /></TabPage>}
           <TabPage hidden={tab !== 'inbox'}><Inbox /></TabPage>

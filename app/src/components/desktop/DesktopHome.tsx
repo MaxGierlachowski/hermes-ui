@@ -30,7 +30,9 @@ import { PaseoPane } from '@/components/paseo/PaseoPane'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { QuickChat } from '@/components/chat/QuickChat'
 import { BoardColumns, cardMenu } from './BoardColumns'
-import { badgeCount, createChat, exitDemo, isQuick, toast, useStore, type Tab as TabId } from '@/lib/store'
+import { badgeCount, createChat, exitDemo, isQuick, switchProject, toast, toggleLabelFilter, useBoardSessions, useStore, type Tab as TabId } from '@/lib/store'
+import { LabelFilterBar, LabelPicker, ProjectSwitcher } from '@/components/labels'
+import { DEFAULT_LABEL } from '@shared/labels'
 import { useTabs, type TabDef } from '@/lib/tabs'
 import { PluginTab } from '@/components/plugins/PluginTab'
 import { PluginDetail } from '@/components/plugins/PluginDetail'
@@ -72,8 +74,7 @@ function Header() {
     // 48 px like the web UI's header; 52 px in the desktop app, where the traffic lights sit in it.
     <View {...drag} className={cn('flex-row items-center gap-2 border-b border-border bg-background pr-3', isDesktop ? 'h-[52px]' : 'h-12')} style={{ paddingLeft: TRAFFIC_LIGHTS || 16 }}>
       <View {...drag} className="mr-1 flex-row items-center gap-2">
-        <View className="h-6 w-6 items-center justify-center rounded-md bg-primary"><Text className="text-meta font-bold text-primary-foreground">H</Text></View>
-        <Text {...drag} className="text-sm font-semibold tracking-tight">Hermes UI</Text>
+        <ProjectSwitcher />
         <View className={cn('h-1.5 w-1.5 rounded-full', live && gateway ? 'bg-success' : live ? 'bg-warning' : 'bg-neutral')} {...({ dataSet: { tip: live && gateway ? t('Live mit dem Hermes-Gateway verbunden') : live ? t('Gateway nicht verbunden (nur Lesen)') : t('Nicht verbunden') } } as object)} accessibilityLabel={live ? 'live' : 'offline'} />
         {demo && (
           <Pressable onPress={async () => { await exitDemo(); router.replace('/pair') }} className="flex-row items-center gap-1 rounded-full bg-primary/15 px-2.5 py-0.5">
@@ -103,6 +104,7 @@ function NewChatDialog() {
   const [initial] = useState(() => { const d = takeSharedDraft(); return d?.text ? { text: d.text } : undefined })
   // The dialog unmounts when it closes: a choice made without sending is gone the next time (default again).
   const [model, setModel] = useState(DEFAULT_MODEL)
+  const [label, setLabel] = useState(DEFAULT_LABEL)
   const models = useModelOptions()
   return (
     // The web UI's dialog: popover surface, hairline ring, 16 px padding, title 16 px medium.
@@ -111,13 +113,14 @@ function NewChatDialog() {
       <View className="px-4 pt-3">
         <Input value={title} onChangeText={setTitle} placeholder={t('Titel (optional)')} className="min-h-9" />
       </View>
+      <LabelPicker value={label} onChange={setLabel} className="px-4 pt-3" />
       <Composer
         autoFocus
         initial={initial}
         draftKey="new-chat"
         placeholder={t('Worum geht es?')}
         onSend={async (msg) => {
-          const s = await createChat({ ...msg, title: title.trim() || undefined, draft, ...decodeChoice(model) }).catch((e) => { toast(e instanceof Error ? e.message : String(e), 'error'); return null })
+          const s = await createChat({ ...msg, title: title.trim() || undefined, draft, label, ...decodeChoice(model) }).catch((e) => { toast(e instanceof Error ? e.message : String(e), 'error'); return null })
           if (!s) return false
           showThread(s.id)
         }}
@@ -151,6 +154,9 @@ function Overlay() {
               if (id === 'new-chat') showNewChat()
               else if (id === 'board' || id === 'chat' || id === 'inbox' || id === 'library' || id.startsWith('plugin:')) showTab(id as TabId)
               else if (id === 'settings') showSettings()
+              else if (id === 'projects' || id === 'labels') showSettings(id)
+              else if (id.startsWith('label:')) { showTab('board'); toggleLabelFilter(id.slice(6)) }
+              else if (id.startsWith('project:')) switchProject(id.slice(8))
             }}
           />
         </View>
@@ -174,7 +180,7 @@ function SplitHandle({ onResize, onEnd }: { onResize: (dx: number) => void; onEn
 }
 
 export function DesktopHome() {
-  const sessions = useStore((s) => s.sessions)
+  const sessions = useBoardSessions()
   const tab = useStore((s) => s.tab)
   const openId = useStore((s) => s.openId)
   const pane = useNav((n) => n.pane)
@@ -257,7 +263,7 @@ export function DesktopHome() {
         <TabArea>
           {/* The inbox stays mounted after its first visit: switching back is instant and keeps its scroll position.
               Every tab lays itself out for the width the tab area has (the chat pane takes some). */}
-          <TabPage hidden={tab !== 'board'}><BoardColumns lists={lists} visible={4} selection={sel} openId={openId} /></TabPage>
+          <TabPage hidden={tab !== 'board'}><LabelFilterBar /><BoardColumns lists={lists} visible={4} selection={sel} openId={openId} /></TabPage>
           {chatSeen && <TabPage hidden={tab !== 'chat'}><QuickChat /></TabPage>}
           {inboxSeen && <TabPage hidden={tab !== 'inbox'}><Inbox /></TabPage>}
           {librarySeen && <TabPage hidden={tab !== 'library'}><Library /></TabPage>}

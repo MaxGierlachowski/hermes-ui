@@ -29,7 +29,7 @@ export function parseCursor(raw) {
  * @param {object} ctx  store, systemSources, pinnedIds, excludeIds (never board cards: Chat-tab sessions, ADR 0022),
  *   drafts (already as cards), toCard, isEmptyShell
  */
-export function sessionPage(q, { store, systemSources, pinnedIds = [], excludeIds = [], drafts = [], toCard, isEmptyShell = () => false, now = Date.now() / 1000 }) {
+export function sessionPage(q, { store, systemSources, pinnedIds = [], excludeIds = [], drafts = [], toCard, isEmptyShell = () => false, labelFilter = null, now = Date.now() / 1000 }) {
   const system = q.get('system') === '1';
   const rawLimit = Number(q.get('limit'));
   const limit = q.has('limit') && rawLimit > 0 ? Math.min(Math.floor(rawLimit), MAX_LIMIT) : (q.has('limit') ? DEFAULT_LIMIT : LEGACY_LIMIT);
@@ -38,7 +38,8 @@ export function sessionPage(q, { store, systemSources, pinnedIds = [], excludeId
   const before = parseCursor(q.get('before'));
   if (q.get('before') && !before) throw Object.assign(new Error('invalid cursor'), { status: 400 });
 
-  const keep = (c) => system || !c.system;
+  // labelFilter (the board's chip bar): { labels: Set, ids: the session ids of those labels }.
+  const keep = (c) => (system || !c.system) && (!labelFilter || labelFilter.labels.has(c.label));
   const key = (r) => ({ ts: r.effective_at, id: r.id });
   const newer = (a, b) => a.ts > b.ts || (a.ts === b.ts && a.id > b.id);
   if (excludeIds.length) {
@@ -50,7 +51,7 @@ export function sessionPage(q, { store, systemSources, pinnedIds = [], excludeId
   const done = pinned.filter((p) => p.card.column === 'done'
     && (sinceTs == null || p.row.effective_at >= sinceTs) && (!before || newer(before, key(p.row))));
 
-  const rows = store.listSessions({ limit, before, sinceTs, system, systemSources: [...systemSources], excludeIds: [...pinnedIds, ...excludeIds], now });
+  const rows = store.listSessions({ limit, before, sinceTs, system, systemSources: [...systemSources], excludeIds: [...pinnedIds, ...excludeIds], onlyIds: labelFilter?.ids || null, now });
   // Merge both streams newest first (both already sorted) and keep `limit` of them.
   const merged = [];
   for (let i = 0, j = 0; merged.length < limit && (i < rows.length || j < done.length);) {
@@ -63,5 +64,5 @@ export function sessionPage(q, { store, systemSources, pinnedIds = [], excludeId
   const nextCursor = more && merged.length ? formatCursor(merged[merged.length - 1].row) : null;
   const cards = merged.map((m) => m.card).filter((c) => c && keep(c));
   if (before) return { sessions: cards, nextCursor };
-  return { sessions: [...drafts, ...open, ...cards], nextCursor };
+  return { sessions: [...drafts.filter(keep), ...open, ...cards], nextCursor };
 }

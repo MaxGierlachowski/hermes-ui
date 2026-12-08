@@ -10,9 +10,14 @@ import { EventEmitter } from 'node:events';
 export class Inbox extends EventEmitter {
   constructor(dir, { maxItems = 1000, maxDays = 30 } = {}) {
     super();
-    this.file = path.join(dir, 'inbox.json');
     this.maxItems = maxItems;
     this.maxDays = maxDays;
+    this.use(dir);
+  }
+
+  /** Reads another data directory (a profile switch, src/profiles.mjs). */
+  use(dir) {
+    this.file = path.join(dir, 'inbox.json');
     fs.mkdirSync(dir, { recursive: true });
     try { this.items = JSON.parse(fs.readFileSync(this.file, 'utf8')).items || []; } catch { this.items = []; }
     this.byId = new Map(this.items.map((x) => [x.id, x]));

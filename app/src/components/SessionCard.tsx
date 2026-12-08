@@ -11,6 +11,7 @@ import { relTime, t } from '@/lib/i18n'
 import { isWebDesktop as D } from '@/lib/web-input'
 import { agentIcon } from '@/lib/agents'
 import { LimitBadge } from './LimitIndicator'
+import { CardLabel } from './labels'
 
 // Desktop: the web UI's card density (13 px title, 12 px text, 11 px meta); phones: a size up for touch.
 const ICON = D ? 12 : 13
@@ -72,6 +73,7 @@ export const SessionCard = memo(function SessionCard({ s, onPress, onLongPress }
         {s.test && <View className="flex-row items-center gap-0.5"><Icon as={FlaskConical} size={ICON} tone="warning-foreground" /><Text className={cn(META, 'text-warning-foreground')}>Test</Text></View>}
         {s.draft && <Text className="rounded border border-border px-1 text-[10px] uppercase tracking-wide text-muted-foreground">{t('Entwurf')}</Text>}
         {s.override && <Icon as={Pin} size={ICON} tone="primary" accessibilityLabel={t('Manuell verschoben')} />}
+        <CardLabel id={s.label} />
         <View className="ml-auto flex-row items-center gap-2">
           {s.messageCount > 0 && <View className="flex-row items-center gap-0.5"><Icon as={MessageSquare} size={ICON} tone="muted-foreground" /><Text className={cn(META, 'tabular-nums')}>{s.messageCount}</Text></View>}
           <Text className={cn(META, 'tabular-nums')}>{relTime(s.updatedAt)}</Text>

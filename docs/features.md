@@ -68,6 +68,25 @@ For a question that needs one answer, not a card ([ADR 0022](decisions/0022-chat
   `replies`, `lastReplyAt`, `participants`), `POST /api/quick` (text, images, audio like a chat message),
   SSE event `quick`. Marks live in `<data-dir>/quick-chat.json`.
 
+## Projects and labels
+
+Two levels of separation, both Hermes' own ([ADR 0024](decisions/0024-projects-and-labels.md)). Everything
+is set up in Settings.
+
+- **Projects are Hermes profiles:** own personality (`SOUL.md`), memory, skills and chats. The switcher
+  sits next to the logo (desktop: a menu; phone: opens Settings → Projects). Settings → Projects lists
+  them, switches (for every device of the backend), creates one with a name, a description, a logo and an
+  optional guided setup chat that writes its `SOUL.md`, and edits description, logo and `SOUL.md`.
+- **Labels are Hermes projects inside the active project.** Every chat has exactly one, picked in the New
+  Chat dialog and fixed afterwards; Default is every chat without one and cannot be deleted. Settings →
+  Labels creates (name, colour from the palette, optional folder), renames, recolours and deletes them
+  (asking first, with the number of chats). A label's chats run in its folder.
+- **Board:** a chip bar above the columns filters by labels (OR, counts over all chats, reset with "All";
+  the gear opens Settings → Labels). Cards show their label unless it is Default. ⌘K: "Filter by label:
+  …", "Switch project: …", "Manage labels", "Manage projects".
+- With a Hermes that lacks `projects.*` there is only Default and no chip bar; without `profiles.*` only
+  the project the backend was started with.
+
 ## Linking agents to chats
 
 A card counts every Paseo agent that belongs to its chat's work: while one runs, the card stays in Doing; while one waits for a permission, the card waits. An agent belongs to a chat in five ways, all at once:
