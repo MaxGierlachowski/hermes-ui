@@ -60,8 +60,17 @@ export class Accounts extends EventEmitter {
       if (next) this.listAt = Date.now() / 1000;
       const before = JSON.stringify(this.list ? poolFromList(this.list) : null);
       this.list = next;
+      this.emit('read');
       if (JSON.stringify(next ? poolFromList(next) : null) !== before) this.emit('change');
     });
+  }
+
+  /** The raw `list --usage` JSON for the usage overview, read again when older than `maxAge` ms (null: off or failed). */
+  async usage(maxAge = this.ttl) {
+    if (!this.cmd) return null;
+    if (Date.now() - this.fetchedAt > maxAge) this.refresh();
+    if (this.inFlight) await new Promise((r) => this.once('read', r));
+    return this.list;
   }
 
   /** The account an agent runs on (paseo-multi-account's assignment, else the account it is pinned to), or null. */

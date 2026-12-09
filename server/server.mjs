@@ -37,6 +37,7 @@ import { HermesAgents } from './src/hermes-agents.mjs';
 import { agentColumn, agentsBusy, isBusyState, sortAgents } from './src/agent-column.mjs';
 import { blockKey, hermesBlock, hermesLimit, hermesRecovery, hermesRetryLimit, isLimitText, limitSentence, limitState, paseoBlock, paseoRecovery } from './src/agent-limit.mjs';
 import { Accounts, HermesPool } from './src/accounts.mjs';
+import { Usage } from './src/usage.mjs';
 import { LimitStore } from './src/limit-store.mjs';
 import { extraLinks, mergeCardLinks } from './src/agent-links.mjs';
 import { WakeState, wakePending } from './src/wake-state.mjs';
@@ -90,6 +91,15 @@ const paseo = new Paseo({ url: cfg.paseo.url, opsLoopFile: cfg.paseo.opsLoopFile
 const PASEO_ON = cfg.paseo.mode !== 'off';
 // The account pool for the usage-limit indicator (src/accounts.mjs); read only while a card shows a limit.
 const accounts = new Accounts({ command: PASEO_ON ? cfg.limits.accountsCmd : 'off', paseoHome: cfg.paseoHome });
+// Claude usage of all accounts for the ⓘ overview (src/usage.mjs): Paseo's pool and every Hermes profile's.
+const usage = new Usage({
+  accounts,
+  homes: () => {
+    const names = [...new Set([LAUNCH_PROFILE, ...(profilesSupported ? profileRows.map((r) => r.name) : [])])];
+    const homes = new Map([[HERMES_ROOT, 'default'], ...names.map((n) => [profileHomeOf(n), n])]);
+    return [...homes].map(([home, profile]) => ({ home, profile }));
+  },
+});
 const devices = new Devices(cfg.dataDir);
 const inbox = new Inbox(profileData(), cfg.inbox);
 const push = cfg.push.enabled ? new Push(cfg.dataDir, { subject: cfg.push.subject || (/^https:/.test(cfg.uiUrl) ? cfg.uiUrl : ''), fcmServiceAccount: cfg.push.fcmServiceAccount }) : null;
@@ -2082,6 +2092,9 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'DELETE') await deleteBereich(id);
       else await updateBereich(id, await readJson(req));
       return send(res, 200, { ok: true });
+    }
+    if (p === '/api/usage' && req.method === 'GET') {
+      return send(res, 200, await usage.report({ fresh: url.searchParams.get('fresh') === '1' }));
     }
     if (p === '/api/agents' && req.method === 'GET') {
       return send(res, 200, {

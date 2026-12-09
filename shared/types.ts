@@ -270,3 +270,8 @@ export type PushSettings = {
   quiet: { enabled: boolean; from: string; to: string }
   tz: string | null
 }
+
+/** GET /api/usage: Claude usage of every account (Paseo's pool, Hermes' credential pools). */
+export interface UsageWindow { id: string; kind: 'session' | 'week' | 'opus' | 'sonnet' | null; label?: string; usedPct: number | null; resetsAt: string | null }
+export interface UsageAccount { key: string; source: 'paseo' | 'hermes'; label: string; profile?: string; active?: boolean; windows: UsageWindow[]; error?: string }
+export interface UsageReport { paseo: boolean; accounts: UsageAccount[] }

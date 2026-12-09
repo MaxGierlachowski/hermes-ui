@@ -900,4 +900,18 @@ export const EN: Record<string, string> = {
   'Die Agenten des aktiven Bereichs laufen gemeinsam. Ein Bereichswechsel gilt für alle Geräte dieses Backends.': 'The active area\'s agents run together. Switching the area applies to every device of this backend.',
   'Lebensbereiche: welche Agenten zusammen arbeiten': 'Areas of life: which agents work together',
   'Labels der Chats im aktiven Bereich': 'Labels of the chats in the active area',
+  // Claude usage (the ⓘ in the header)
+  'Claude Nutzung': 'Claude usage',
+  'Alle Accounts von Paseo und Hermes': 'All accounts of Paseo and Hermes',
+  'Sitzung (5 h)': 'Session (5 h)',
+  'Woche': 'Week',
+  'Woche Opus': 'Week, Opus',
+  'Woche Sonnet': 'Week, Sonnet',
+  'Reset {time}': 'Resets {time}',
+  'aktiv': 'active',
+  'Keine Daten': 'No data',
+  'Keine Daten ({reason})': 'No data ({reason})',
+  'Nicht erreichbar': 'Not reachable',
+  'Anmeldung abgelaufen, Hermes erneuert sie bei der nächsten Nutzung': 'Sign-in expired, Hermes renews it the next time it is used',
+  'Kein Claude Account gefunden.': 'No Claude account found.',
 }

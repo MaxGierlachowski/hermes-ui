@@ -561,6 +561,15 @@ export class DemoBackend implements Backend {
       this.emit('profiles', {})
       return reply(200, { ok: true })
     }
+    if (p === '/api/usage' && method === 'GET') {
+      const at = (h: number) => new Date(Date.now() + h * 3600_000).toISOString()
+      const win = (id: string, kind: string, usedPct: number, h: number) => ({ id, kind, usedPct, resetsAt: at(h) })
+      return reply(200, { paseo: true, accounts: [
+        { key: 'paseo:bot-01', source: 'paseo', label: 'Claude (Bot-01)', active: true, windows: [win('five_hour', 'session', 64, 2), win('weekly', 'week', 38, 80)] },
+        { key: 'paseo:bot-02', source: 'paseo', label: 'Claude (Bot-02)', windows: [win('five_hour', 'session', 100, 1), win('weekly', 'week', 91, 30)] },
+        { key: 'hermes:default:c1', source: 'hermes', label: 'Claude Max', profile: 'default', windows: [win('five_hour', 'session', 12, 4), win('seven_day', 'week', 47, 100), win('seven_day_opus', 'opus', 20, 100)] },
+      ] })
+    }
     if (p === '/api/agents' && method === 'GET') {
       const lead = this.agentsOfBereich()[0]
       return reply(200, { bereich: this.bereiche.find((b) => b.id === this.activeBereich), lead, agents: this.agentsOfBereich().map((name) => ({ name, connected: true, botChat: null, lead: name === lead })) })

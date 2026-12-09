@@ -21,6 +21,7 @@ import { Inbox } from '@/components/Inbox'
 import { Library, focusLibrarySearch } from '@/components/library/Library'
 import { OfflineBanner, SyncBar } from '@/components/SyncBar'
 import { SearchPanel } from '@/components/SearchPanel'
+import { UsageButton } from '@/components/UsageButton'
 import { Composer } from '@/components/Composer'
 import { MenuHost } from '@/components/MenuHost'
 import { ModelPicker, useModelOptions } from '@/components/ModelPicker'
@@ -85,12 +86,13 @@ function Header() {
       <View className="flex-row items-center gap-0.5 rounded-lg bg-muted p-0.5">
         {tabs.map((x, i) => <Tab key={x.id} {...x} n={i} />)}
       </View>
-      <Pressable onPress={showSearch} className="ml-2 h-8 w-64 min-w-32 shrink flex-row items-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 web:transition-colors web:hover:bg-muted" accessibilityLabel={t('Suche')} {...({ dataSet: { tip: 'off' } } as object)}>
+      <Pressable onPress={showSearch} className="ml-2 h-8 w-64 min-w-24 shrink flex-row items-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 web:transition-colors web:hover:bg-muted" accessibilityLabel={t('Suche')} {...({ dataSet: { tip: 'off' } } as object)}>
         <Icon as={Search} size={14} tone="muted-foreground" />
         <Text className="flex-1 text-xs text-muted-foreground" numberOfLines={1}>{t('Suchen oder Befehl …')}</Text>
         <Kbd>⌘K</Kbd>
       </Pressable>
       <View {...drag} className="flex-1 self-stretch" />
+      <UsageButton />
       <Button variant="ghost" size="icon-sm" className={cn(settings && 'bg-muted')} onPress={() => (settings ? closeSettings() : showSettings())} accessibilityLabel={t('Einstellungen')} accessibilityState={{ selected: settings }} testID="header-settings" {...({ dataSet: { tip: `${t('Einstellungen')}  ⌘,` } } as object)}><Icon as={Settings} size={16} tone={settings ? 'foreground' : 'muted-foreground'} /></Button>
       <Button className="ml-1" onPress={showNewChat} accessibilityHint="⌘N"><Icon as={Plus} size={16} tone="primary-foreground" /><Text>{t('Neuer Chat')}</Text></Button>
     </View>

@@ -147,6 +147,23 @@ when the last background task is done, not when the turn before it ended.
   shells and monitors count (Paseo's `backgroundWork` on the agent); background subagents need paseo-mcp.
 - Details: [ADR 0018](decisions/0018-background-tasks-keep-agents-busy.md).
 
+## Claude usage overview
+
+The ⓘ next to the settings gear (desktop and phone) shows the Claude usage of every account Hermes UI
+knows: the 5-hour session, the week and, where Anthropic reports them, the Opus and Sonnet weeks, each as
+a bar with its reset. Over 70 % the bar turns yellow, over 90 % red. *Update* reads everything anew.
+
+- **Paseo accounts:** from `paseo-claude-accounts list --usage` (`HERMES_UI_ACCOUNTS_CMD`, see
+  [configuration.md](configuration.md)); the active account is marked.
+- **Hermes accounts:** every Claude sign-in (OAuth) in the credential pools of the Hermes home and its
+  profiles (`auth.json` `credential_pool.anthropic`), asked at Anthropic's usage endpoint like Hermes'
+  own `/usage`, cached for 2 minutes. A login several profiles share counts once. API keys have no such
+  limits and are left out. The token goes only into that request; it is never sent to the app, logged or
+  stored. An expired token is not renewed by Hermes UI (that would replace Hermes' refresh token): the
+  account shows "sign-in expired" until Hermes used it again.
+- API: `GET /api/usage[?fresh=1]` → `{ paseo, accounts: [{ key, source, label, profile?, active?, windows:
+  [{ id, kind, usedPct, resetsAt }], error? }] }`.
+
 ## Usage limits
 
 When something a chat waits for runs into a session/usage limit, the chat is not done and does not need

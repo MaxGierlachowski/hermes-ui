@@ -30,6 +30,7 @@ import { t } from '@/lib/i18n'
 import { haptic } from '@/lib/haptics'
 import { shadow } from '@/lib/shadow'
 import { COLUMN_COLOR } from '@/components/status'
+import { UsageButton } from '@/components/UsageButton'
 
 function Header() {
   const demo = useStore((s) => s.demo)
@@ -54,6 +55,7 @@ function Header() {
         )}
       </View>
       <Button variant="ghost" size="icon" onPress={showSearch} accessibilityLabel={t('Suche')}><Icon as={Search} /></Button>
+      <UsageButton size="icon" />
       <Button variant="ghost" size="icon" onPress={() => showSettings()} accessibilityLabel={t('Einstellungen')} testID="header-settings"><Icon as={Settings} /></Button>
     </View>
   )
