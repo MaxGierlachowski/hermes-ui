@@ -5,9 +5,17 @@
 // ADR 0015, docs/plugins.md.
 
 import { PluginError, VIEW_VERSION, PLUGIN_API_VERSION, BOARD_COLUMNS } from './api.mjs';
+import { createOAuth, httpsHost, isHost, parseRedirect, validateOAuth } from './oauth.mjs';
 
 const ID_RE = /^[a-z][a-z0-9-]{0,39}$/;
-const CAP_RE = /^(storage|inbox|push|hermes\.chat|hermes\.rpc:[a-z0-9_-]{1,64})$/;
+const CAP_RE = /^(storage|inbox|push|oauth|hermes\.chat|hermes\.rpc:[a-z0-9_-]{1,64}|net:[a-z0-9.-]{3,253})$/;
+// ctx.http.fetch: methods, a request body and the time a call may take (the host bounds the answer's size).
+const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+const HTTP_BODY_MAX = 10 * 1024 * 1024;
+const HTTP_TIMEOUT_MS = 30_000;
+const HTTP_TIMEOUT_MAX_MS = 120_000;
+// Headers a plugin cannot set (the host sets Authorization itself with { oauth: true }).
+const HTTP_HEADER_DENY = new Set(['host', 'cookie', 'connection', 'content-length', 'transfer-encoding', 'proxy-authorization']);
 const SETTING_TYPES = ['string', 'number', 'boolean', 'enum', 'secret', 'string[]'];
 const ICON_RE = /^[a-z][a-z0-9-]{0,39}$/;
 const RPC_METHOD_RE = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/;
@@ -36,7 +44,7 @@ export function validateManifest(m, dirName) {
   if (typeof m.version !== 'string' || !/^\d+\.\d+\.\d+([-+][\w.-]+)?$/.test(m.version)) errors.push('version must be semver');
   if (m.apiVersion !== PLUGIN_API_VERSION) errors.push(`apiVersion must be ${PLUGIN_API_VERSION}`);
   if (m.icon != null && !ICON_RE.test(m.icon)) errors.push('icon must be a lucide icon name');
-  if (!Array.isArray(m.capabilities) || m.capabilities.some((c) => !CAP_RE.test(String(c)))) errors.push('capabilities must be a list of storage, inbox, push, hermes.chat, hermes.rpc:<id>');
+  if (!Array.isArray(m.capabilities) || m.capabilities.some((c) => !CAP_RE.test(String(c)) || (String(c).startsWith('net:') && !isHost(String(c).slice(4))))) errors.push('capabilities must be a list of storage, inbox, push, oauth, hermes.chat, hermes.rpc:<id>, net:<host>');
   if (!Array.isArray(m.tabs) || m.tabs.length > 4 || m.tabs.some((t) => !t || !ID_RE.test(t.id || '') || typeof t.label !== 'string' || !t.label || t.view !== 'board')) errors.push('tabs must be at most 4 of { id, label, view: "board", columns? }');
   for (const t of Array.isArray(m.tabs) ? m.tabs : []) {
     if (t?.columns != null && (!Array.isArray(t.columns) || !t.columns.length || t.columns.length > 12 || t.columns.some((c) => !c || !ID_RE.test(c.id || '') || typeof c.label !== 'string' || !c.label))) errors.push(`tab ${t.id}: columns must be 1–12 of { id, label, tone? }`);
@@ -49,6 +57,16 @@ export function validateManifest(m, dirName) {
     if (typeof s.label !== 'string' || !s.label) errors.push(`setting ${s.key}: label is required`);
     if (s.type === 'enum' && (!Array.isArray(s.options) || !s.options.length)) errors.push(`setting ${s.key}: enum needs options`);
     if (s.type === 'secret' && s.default != null) errors.push(`setting ${s.key}: a secret has no default`);
+  }
+  // `when` (a setting or the oauth block): shown only while other settings have these values (the clients hide it).
+  const whenOk = (w) => w == null || (typeof w === 'object' && !Array.isArray(w) && Object.entries(w).every(([k, v]) => keys.has(k) && (['string', 'number', 'boolean'].includes(typeof v) || (Array.isArray(v) && v.every((x) => typeof x === 'string')))));
+  for (const s of m.settings || []) if (s?.key && !whenOk(s.when)) errors.push(`setting ${s.key}: when must map other setting keys to values`);
+  if (m.oauth && !whenOk(m.oauth.when)) errors.push('oauth.when must map setting keys to values');
+  const caps = Array.isArray(m.capabilities) ? m.capabilities.map(String) : [];
+  if (caps.includes('oauth') && m.oauth == null) errors.push('the oauth capability needs an oauth block');
+  if (m.oauth != null) {
+    if (!caps.includes('oauth')) errors.push('an oauth block needs the oauth capability');
+    errors.push(...validateOAuth(m.oauth, { settings: Array.isArray(m.settings) ? m.settings : [], capabilities: caps }));
   }
   return errors;
 }
@@ -97,7 +115,9 @@ const isClientError = (err) => (err?.name === 'PluginError' || err instanceof Pl
  * @param {object} o.deps  adapters: config {load, save}, secrets {get, set, has}, storage(id), broadcast(event, data),
  *   inbox(entry), push(msg), audit(entry), hermes {connected(), chat({title,text}), call(method, params, timeoutMs)},
  *   hash(string) → hex, token() → string, now() → ms, log(level, id, msg), timers?, dev?, hookTimeoutMs?, actionTimeoutMs?,
- *   reload?(id) → a freshly loaded plugin (POST /api/plugins/:id/reload; without it: stop + start)
+ *   reload?(id) → a freshly loaded plugin (POST /api/plugins/:id/reload; without it: stop + start),
+ *   fetch?(url, init, { allow(host), timeoutMs }) → { status, ok, headers, text } (net:<host>, https only, bounded; ADR 0024),
+ *   oauth?: { tokens {get(id), set(id, v)}, random(bytes) → base64url, sha256(s) → base64url, redirectUri(id) } (the oauth capability)
  */
 export function createPluginCore({ plugins, deps }) {
   const timers = deps.timers || { setTimeout: (f, ms) => setTimeout(f, ms), clearTimeout: (t) => clearTimeout(t), setInterval: (f, ms) => setInterval(f, ms), clearInterval: (t) => clearInterval(t) };
@@ -108,6 +128,12 @@ export function createPluginCore({ plugins, deps }) {
   const approvals = new Map(); // token -> { plugin, item, action, hash, expiresAt }
   const logs = new Map(); // id -> [{ at, level, message }]
   let config = normalizeConfig(deps.config.load());
+  const oauth = deps.oauth && deps.fetch ? createOAuth({
+    // The host's own calls (token, revoke, account) go to the hosts the manifest declared (validateManifest).
+    http: (url, init) => deps.fetch(url, init, { allow: () => true, timeoutMs: HTTP_TIMEOUT_MS }),
+    tokens: deps.oauth.tokens, random: deps.oauth.random, sha256: deps.oauth.sha256, redirectUri: deps.oauth.redirectUri,
+    now, log: (level, id, msg) => log(level, id, msg),
+  }) : null;
 
   /** Kept for the plugin (last LOG_MAX lines) and passed on to the host's log. */
   function remember(level, id, msg) {
@@ -172,8 +198,11 @@ export function createPluginCore({ plugins, deps }) {
       requires: { hermesPlugins: [...(p.manifest.requires?.hermesPlugins || [])] },
       source: p.source,
       installed: p.installed ? { ...p.installed } : null,
+      ...(p.manifest.oauth && oauth ? { oauth: oauth.status(oauthView(p)) } : {}),
     };
   }
+  /** What oauth.mjs needs of a plugin: its manifest, a setting and a secret. */
+  const oauthView = (p) => ({ id: p.id, manifest: p.manifest, setting: (k) => settingsOf(p)[k], secret: (k) => deps.secrets.get(p.id, k) });
 
   const broadcastList = () => deps.broadcast('plugins', {});
   const emit = (p, type, ids) => deps.broadcast('plugin', { plugin: p.id, type, ...(ids?.length ? { ids: ids.map(String).slice(0, 200) } : {}) });
@@ -239,6 +268,29 @@ export function createPluginCore({ plugins, deps }) {
           return deps.hermes.call(`plugin.${companion}.${method}`, params, Math.max(1000, Math.min(timeoutMs, 600_000)));
         },
       }),
+      http: Object.freeze({
+        // https to the hosts the manifest declared (net:<host>) and the user granted; { oauth: true } adds the
+        // plugin's access token and refreshes it once after a 401. JSON in, JSON out: { status, ok, headers, text }.
+        fetch: async (url, init = {}) => {
+          const host = httpsHost(url);
+          if (!host) throw new PluginError(`http.fetch: only https URLs (${String(url).slice(0, 100)})`);
+          need(`net:${host}`);
+          if (!deps.fetch) throw new PluginError('http.fetch is not available here', 501);
+          const req = httpInit(init);
+          const allow = (h) => p.manifest.capabilities.includes(`net:${h}`) && entryOf(p.id).granted.includes(`net:${h}`);
+          const go = (headers) => deps.fetch(String(url), { ...req, headers }, { allow, timeoutMs: req.timeoutMs });
+          if (!init.oauth) return go(req.headers);
+          need('oauth');
+          const bearer = async (force) => ({ ...req.headers, authorization: `Bearer ${await oauthToken(p, force)}` });
+          const r = await go(await bearer(false));
+          return r.status === 401 ? go(await bearer(true)) : r;
+        },
+      }),
+      oauth: Object.freeze({
+        status: async () => { need('oauth'); return oauthOf(p).status(oauthView(p)); },
+        token: async () => { need('oauth'); return oauthToken(p, false); },
+        disconnect: async () => { need('oauth'); await oauthOf(p).disconnect(oauthView(p)); return true; },
+      }),
       emit: (type, ids) => { if (['items', 'item', 'status'].includes(type)) emit(p, type, Array.isArray(ids) ? ids : ids != null ? [ids] : undefined); },
       status: (state, message = null) => {
         if (!['ok', 'setup', 'error'].includes(state)) throw new PluginError(`unknown status ${state}`);
@@ -249,6 +301,34 @@ export function createPluginCore({ plugins, deps }) {
       log: Object.freeze({ info: ctxLog('info'), warn: ctxLog('warn'), error: ctxLog('error') }),
     });
   }
+
+  function httpInit(init) {
+    if (!init || typeof init !== 'object' || Array.isArray(init)) throw new PluginError('http.fetch: init must be an object');
+    const method = String(init.method || 'GET').toUpperCase();
+    if (!HTTP_METHODS.includes(method)) throw new PluginError(`http.fetch: method ${method} is not allowed`);
+    const headers = {};
+    for (const [k, v] of Object.entries(init.headers || {})) {
+      const name = String(k).toLowerCase();
+      if (HTTP_HEADER_DENY.has(name) || (name === 'authorization' && init.oauth)) throw new PluginError(`http.fetch: header ${name} is set by the host`);
+      if (!/^[a-z0-9-]{1,80}$/.test(name) || typeof v !== 'string' || v.length > 8000 || /[\r\n]/.test(v)) throw new PluginError(`http.fetch: invalid header ${name}`);
+      headers[name] = v;
+    }
+    if (init.body != null && typeof init.body !== 'string') throw new PluginError('http.fetch: body must be a string (JSON.stringify it)');
+    if (init.body && init.body.length > HTTP_BODY_MAX) throw new PluginError('http.fetch: body too large', 413);
+    const timeoutMs = Math.max(1000, Math.min(Number(init.timeoutMs) || HTTP_TIMEOUT_MS, HTTP_TIMEOUT_MAX_MS));
+    return { method, headers, ...(init.body != null && method !== 'GET' ? { body: init.body } : {}), timeoutMs };
+  }
+
+  const oauthOf = (p) => {
+    if (!p.manifest.oauth) throw new PluginError('this plugin declares no oauth block', 400);
+    if (!oauth) throw new PluginError('OAuth is not available here', 501);
+    return oauth;
+  };
+  /** The access token; a lost grant puts the plugin into setup ("Reconnect …"). */
+  const oauthToken = (p, force) => oauthOf(p).token(oauthView(p), {
+    force,
+    onReconnect: (msg) => { if (p.running) setState(p, 'setup', msg.slice(0, 500)); broadcastList(); },
+  }).catch((err) => { throw err.code === 'reconnect' ? Object.assign(new PluginError(err.message, 409), { code: 'reconnect' }) : err; });
 
   // ---------- lifecycle ----------
   async function start(p) {
@@ -473,6 +553,54 @@ export function createPluginCore({ plugins, deps }) {
     return { status: 200, body: out };
   }
 
+  // ---------- OAuth: connect, disconnect (ADR 0024) ----------
+  /** A plugin that may use OAuth: visible, switched on, the capability granted (it may be in setup). */
+  function oauthPlugin(id) {
+    const p = reg.get(id);
+    if (!p || !visible(p)) throw fail('plugin not found', 404);
+    if (!p.manifest.oauth) throw fail('this plugin has no OAuth connection', 404);
+    if (!entryOf(id).enabled) throw fail('switch the plugin on first', 409);
+    if (!entryOf(id).granted.includes('oauth')) throw fail('the plugin needs consent to oauth first', 409);
+    oauthOf(p);
+    return p;
+  }
+  /** Connected or disconnected: the plugin starts again with the new state (or hears it in oauthChanged). */
+  async function oauthChanged(p) {
+    broadcastList();
+    if (!entryOf(p.id).enabled) return;
+    if (p.running && p.def?.oauthChanged) await call(p, 'oauthChanged', () => p.def.oauthChanged(p.ctx, oauth.status(oauthView(p)))).catch(() => {});
+    else { await stop(p); await start(p); }
+    broadcastList();
+  }
+  async function oauthStart(id, actor) {
+    const p = oauthPlugin(id);
+    const r = await oauth.start(oauthView(p));
+    log('info', id, `${p.manifest.oauth.provider} connection started by ${actor || 'unknown'}`);
+    return r;
+  }
+  async function oauthFinish(p, q) {
+    const account = await oauth.finish(oauthView(p), q);
+    await oauthChanged(p);
+    return { ok: true, account, plugin: info(p) };
+  }
+
+  /**
+   * GET /api/plugins/:id/oauth/callback?code&state: the provider's redirect, outside the auth gate (a
+   * cross-site redirect carries no SameSite=Strict cookie). Only a valid, unused state of this plugin counts.
+   */
+  async function oauthCallback(id, query) {
+    const q = { code: query?.get?.('code') || '', state: query?.get?.('state') || '', error: query?.get?.('error') || '' };
+    const p = reg.get(id);
+    if (!p || !oauth || oauth.pluginOf(q.state) !== id) return { status: 400, ok: false, message: 'This link is not valid (any more). Start the connection again in Hermes UI.' };
+    try {
+      const r = await oauthFinish(p, q);
+      return { status: 200, ok: true, message: `${p.manifest.name} is connected to ${p.manifest.oauth.provider}${r.account ? ` as ${r.account}` : ''}. You can close this tab.` };
+    } catch (err) {
+      log('warn', id, `oauth callback: ${err.message}`);
+      return { status: err.status >= 400 && err.status < 500 ? err.status : 502, ok: false, message: err.message };
+    }
+  }
+
   // ---------- registry: install, update, remove, reload ----------
   /** Registers a plugin; one with the same id is stopped and replaced (its config stays unless `fresh`). */
   async function add(l, { fresh = false } = {}) {
@@ -495,6 +623,7 @@ export function createPluginCore({ plugins, deps }) {
     await stop(p);
     reg.delete(id);
     logs.delete(id);
+    oauth?.forget(id);
     if (config.plugins[id]) { delete config.plugins[id]; save(); }
     broadcastList();
     return true;
@@ -539,6 +668,10 @@ export function createPluginCore({ plugins, deps }) {
    * GET  /api/plugins/:id/items/:item                     detail view
    * POST /api/plugins/:id/items/:item/move                { to }
    * POST /api/plugins/:id/items/:item/actions/:action     { input, approval? }
+   * POST /api/plugins/:id/oauth/start                     → { url, redirectUri, expiresAt } (the client opens url)
+   * POST /api/plugins/:id/oauth/complete                  { url }: the redirect address pasted by hand (no loopback)
+   * POST /api/plugins/:id/oauth/disconnect                revoke (if the provider can) and forget the tokens
+   * (GET /api/plugins/:id/oauth/callback is oauthCallback(): outside the auth gate)
    * @param {string} method
    * @param {string} path
    * @param {any} body
@@ -570,6 +703,21 @@ export function createPluginCore({ plugins, deps }) {
       if ((m = path.match(/^\/api\/plugins\/([^/]+)\/items\/([^/]+)$/)) && method === 'GET') return { status: 200, body: await detail(seg(m[1]), seg(m[2]), lang) };
       if ((m = path.match(/^\/api\/plugins\/([^/]+)\/items\/([^/]+)\/move$/)) && method === 'POST') return { status: 200, body: await move(seg(m[1]), seg(m[2]), body?.to, lang) };
       if ((m = path.match(/^\/api\/plugins\/([^/]+)\/items\/([^/]+)\/actions\/([^/]+)$/)) && method === 'POST') return await action(seg(m[1]), seg(m[2]), seg(m[3]), body, actor, lang);
+      if ((m = path.match(/^\/api\/plugins\/([^/]+)\/oauth\/(start|complete|disconnect)$/)) && method === 'POST') {
+        const id = seg(m[1]);
+        if (m[2] === 'start') return { status: 200, body: await oauthStart(id, actor) };
+        const p = oauthPlugin(id);
+        if (m[2] === 'complete') {
+          if (typeof body?.url !== 'string' || body.url.length > 4000) throw fail('send { url }: the address the browser ended up on');
+          const r = await oauthFinish(p, parseRedirect(body.url));
+          log('info', id, `connection completed by hand by ${actor || 'unknown'}`);
+          return { status: 200, body: r };
+        }
+        await oauth.disconnect(oauthView(p));
+        log('info', id, `disconnected by ${actor || 'unknown'}`);
+        await oauthChanged(p);
+        return { status: 200, body: { ok: true, plugin: info(p) } };
+      }
       return { status: 404, body: { error: 'not found' } };
     } catch (err) {
       let status = err.status && err.status >= 400 && err.status < 600 ? err.status : 500;
@@ -592,6 +740,7 @@ export function createPluginCore({ plugins, deps }) {
     add,
     remove,
     reload: (id, actor) => reload(id, actor),
+    oauthCallback,
     /** A line in the plugin's log (and the host's): install, update, remove. */
     log,
   };
