@@ -1,6 +1,6 @@
 {
   "name": "hermes-ui-desktop",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "Hermes UI desktop app: the universal app's web build in a Tauri 2 shell, optionally with the backend as a sidecar.",
   "type": "module",

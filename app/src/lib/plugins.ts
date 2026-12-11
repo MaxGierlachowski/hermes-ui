@@ -3,7 +3,8 @@
 // plugin code runs here. Views are cached like the board, so a plugin tab opens with the last state.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Blocks, BookOpen, Bookmark, Bug, Calendar, CheckSquare, FileText, Folder, GitBranch, Globe, Inbox, ListTodo, Mail, Puzzle, Rss, Star, type LucideIcon } from 'lucide-react-native'
-import { VIEW_VERSION, type ActionResult, type Approval, type BoardView, type ButtonDef, type DetailView, type PluginCapability, type PluginInfo, type PluginInstallRequest, type PluginLogEntry, type PluginStaged, type PluginUpdate } from '@shared/plugins'
+import { VIEW_VERSION, type ActionResult, type Approval, type BoardView, type ButtonDef, type DetailView, type OAuthStart, type PluginCapability, type PluginInfo, type PluginInstallRequest, type PluginLogEntry, type PluginStaged, type PluginUpdate, scopeNames } from '@shared/plugins'
+export { scopeNames, whenHolds } from '@shared/plugins'
 import { api, ApiError } from './connection'
 import { loadPlugins, putPlugin, toast, useStore } from './store'
 import { readCache, writeCache } from './cache'
@@ -16,9 +17,11 @@ const ICONS: Record<string, LucideIcon> = {
 }
 export const pluginIcon = (name?: string | null): LucideIcon => (name && ICONS[name]) || Puzzle
 
-/** What a capability means, for the consent dialog. */
-export function capabilityLabel(c: PluginCapability) {
+/** What a capability means, for the consent dialog; `oauth`: the provider and scopes of the plugin's oauth block. */
+export function capabilityLabel(c: PluginCapability, oauth?: { provider: string; scopes: string[] } | null) {
   if (c.startsWith('hermes.rpc:')) return t('das Hermes-Plugin „{id}“ aufrufen', { id: c.slice('hermes.rpc:'.length) })
+  if (c.startsWith('net:')) return t('über das Internet mit {host} sprechen (nur https)', { host: c.slice('net:'.length) })
+  if (c === 'oauth') return oauth ? t('sich mit deinem {provider}-Konto verbinden (Zugriff: {scopes}); die Schlüssel bleiben auf dem Backend', { provider: oauth.provider, scopes: scopeNames(oauth.scopes) }) : t('sich mit einem Konto verbinden (OAuth); die Schlüssel bleiben auf dem Backend')
   return t(({
     storage: 'eigene Daten auf dem Backend speichern',
     inbox: 'Einträge in der Inbox anlegen',
@@ -116,6 +119,30 @@ export async function runPluginAction(
   } catch (err) {
     toast(err instanceof Error ? err.message : String(err), 'error')
     return null
+  }
+}
+
+// ---------- OAuth connection (plugins with an oauth block, ADR 0024) ----------
+
+/** Step 1: the provider's consent page; the client opens it. The redirect lands on the backend's loopback address. */
+export const startPluginOAuth = (id: string) => api<OAuthStart>(`/api/plugins/${enc(id)}/oauth/start`, { method: 'POST', json: {}, timeoutMs: 30_000 })
+
+/** A device without the backend's loopback: the address the browser ended up on, pasted. Throws with the backend's message. */
+export async function completePluginOAuth(id: string, url: string) {
+  const r = await api<{ ok: true; account: string | null; plugin: PluginInfo }>(`/api/plugins/${enc(id)}/oauth/complete`, { method: 'POST', json: { url }, timeoutMs: 60_000 })
+  putPlugin(r.plugin)
+  return r
+}
+
+/** Revokes the grant at the provider (when it can) and forgets the tokens. */
+export async function disconnectPluginOAuth(id: string) {
+  try {
+    const r = await api<{ ok: true; plugin: PluginInfo }>(`/api/plugins/${enc(id)}/oauth/disconnect`, { method: 'POST', json: {}, timeoutMs: 30_000 })
+    putPlugin(r.plugin)
+    return true
+  } catch (err) {
+    toast(message(err), 'error')
+    return false
   }
 }
 

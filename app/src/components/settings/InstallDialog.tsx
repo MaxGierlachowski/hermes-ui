@@ -64,7 +64,7 @@ function StagedSummary({ s }: { s: PluginStaged }) {
         {s.capabilities.map((c) => (
           <View key={c} className="flex-row items-center gap-2">
             <Icon as={Check} size={14} tone="muted-foreground" />
-            <Text className="flex-1 text-sm">{capabilityLabel(c)}</Text>
+            <Text className="flex-1 text-sm">{capabilityLabel(c, s.oauth)}</Text>
             <Text className="font-mono text-meta text-muted-foreground">{c}</Text>
           </View>
         ))}

@@ -389,7 +389,7 @@ export class DemoBackend implements Backend {
   /** `models: false`: GET /api/models answers 503 like a backend whose gateway is offline (no model picker). */
   private models: boolean
 
-  constructor(opts: { longThread?: number; board?: number; limits?: boolean; plugins?: boolean; enable?: string[]; quick?: boolean; models?: boolean } = {}) {
+  constructor(opts: { longThread?: number; board?: number; limits?: boolean; plugins?: boolean; enable?: string[]; quick?: boolean; models?: boolean; mails?: string; oauth?: string } = {}) {
     this.data = build()
     this.models = opts.models !== false
     if (opts.quick !== false) addQuick(this.data)
@@ -399,6 +399,8 @@ export class DemoBackend implements Backend {
     this.plugins = createDemoPlugins({
       on: opts.plugins !== false,
       enable: opts.enable,
+      mails: opts.mails === 'google' ? 'google' : undefined,
+      oauth: opts.oauth === 'connected' || opts.oauth === 'reconnect' ? opts.oauth : undefined,
       emit: (event, data) => this.emit(event, data),
       addInbox: (item) => { this.data.items.unshift(item); this.emit('inbox-item', item); this.emitInbox() },
       startChat: (title, text) => this.startChat(title, text),

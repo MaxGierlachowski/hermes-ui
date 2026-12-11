@@ -77,7 +77,7 @@ describe('install from a ZIP', () => {
     assert.ok(st.expiresAt > Date.now());
     assert.deepEqual({ ...st, token: 0, expiresAt: 0, size: 0 }, {
       token: 0, expiresAt: 0, size: 0, id: 'hello', name: 'Hello', version: '1.0.0', description: 'A test plugin', icon: 'puzzle',
-      capabilities: ['storage'], requires: { hermesPlugins: [] }, tabs: [{ id: 'hello', label: 'Hello' }], settings: 2,
+      capabilities: ['storage'], oauth: null, requires: { hermesPlugins: [] }, tabs: [{ id: 'hello', label: 'Hello' }], settings: 2,
       source: { kind: 'zip', name: 'hello.zip' }, files: 4, existing: null,
     });
     assert.ok(st.size > 100);

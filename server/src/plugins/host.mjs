@@ -407,7 +407,8 @@ export async function createPluginHost({ cfg, broadcast, inbox, notify, gateway,
     staged.set(token, { dir, manifest, hash: packageHash(files), kind: source.kind, from: source.kind === 'zip' ? source.name : source.url, expiresAt });
     return {
       token, expiresAt, id, name: manifest.name, version: manifest.version, description: manifest.description || '', icon: manifest.icon || 'puzzle',
-      capabilities: [...manifest.capabilities], requires: { hermesPlugins: [...(manifest.requires?.hermesPlugins || [])] },
+      capabilities: [...manifest.capabilities], oauth: manifest.oauth ? { provider: manifest.oauth.provider, scopes: [...manifest.oauth.scopes] } : null,
+      requires: { hermesPlugins: [...(manifest.requires?.hermesPlugins || [])] },
       tabs: manifest.tabs.map((t) => ({ id: t.id, label: t.label })), settings: (manifest.settings || []).length,
       source, size: buf.length, files: files.length, existing: existingOf(id),
     };

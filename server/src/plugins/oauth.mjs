@@ -128,6 +128,7 @@ export function createOAuth({ http, tokens, random, sha256, redirectUri, now, lo
         error: t?.error || null,
         connectedAt: t?.connected_at || null,
         redirectUri: redirectUri(p.id),
+        ...(o.when ? { when: { ...o.when } } : {}),
       };
     },
 
