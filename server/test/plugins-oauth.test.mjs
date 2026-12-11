@@ -381,7 +381,7 @@ describe('host: token file and the callback page', () => {
       fetch: google, log: () => {},
     });
     const caps = host.core.info('mails').capabilities;
-    let r = await host.handle('PUT', '/api/plugins/mails', { enabled: true, consent: caps, settings: { connector: 'google', googleClientId: 'client-1.apps.example.com' }, secrets: { googleClientSecret: 'shh' } });
+    let r = await host.handle('PUT', '/api/plugins/mails', { enabled: true, consent: caps, settings: { provider: 'google', googleClientId: 'client-1.apps.example.com' }, secrets: { googleClientSecret: 'shh' } });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     r = await host.handle('POST', '/api/plugins/mails/oauth/start', {});
     assert.equal(r.status, 200);

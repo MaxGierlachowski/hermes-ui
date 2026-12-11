@@ -310,24 +310,24 @@ with the board's meaning; the finer status is a badge on the card:
 
 - Hermes reads every new thread and writes a **summary of the whole thread**, **proposed actions** and a
   **reply draft** (in the thread's language, with your style and signature from the settings).
-- In a thread's detail: edit the draft, **Create as draft** (in your mailbox), **Send** (only if the mail
-  server can send and *Allow sending* is on; always with a confirmation that shows the exact mail), give
-  **feedback** and get a new proposal, **open as chat** (a prefilled Hermes chat that runs when you send it),
-  *Do it with Hermes* per proposed action, *Archive*, *Done*, and the original messages.
+- In a thread's detail: edit the draft, **Create as draft** (in your mailbox), **Send** (only with *Allow
+  sending* on; always with a confirmation that shows the exact mail), give **feedback** and get a new proposal,
+  **open as chat** (a prefilled Hermes chat that runs when you send it), *Do it with Hermes* per proposed
+  action, *Archive*, *Done*, and the original messages.
 - A new message in a thread puts it back to *New* and analyses it again. A draft that goes to addresses not
   in the thread is flagged.
-- **Two ways to the mailbox** (setting *Mailbox connection*):
-  - **Google (Gmail API):** the plugin keeps its own connection to Gmail ([ADR 0024](decisions/0024-plugins-with-network-and-oauth.md)).
-    It syncs every minute and reads only what changed since the last sync (Gmail's history), so a thread you
-    archive, label or delete in Gmail, or a new message, shows on the board within a minute. Archive, labels,
-    drafts and sending go straight to Gmail; Hermes is only used for the summary, the actions and the draft,
-    and the mailbox keeps working while Hermes is away. Setup below.
-  - **Hermes (MCP server):** any mail MCP server Hermes has, through the companion Hermes plugin
-    `hermes-ui-mail`, which maps the operations to the server's tools (presets by tool names, or your own
-    mapping); syncs at most every 5 minutes. Setup and the mapping format:
-    [hermes-plugins/hermes-ui-mail/README.md](../hermes-plugins/hermes-ui-mail/README.md). Without the companion
-    the tab explains the setup.
-  - The AI work needs the companion `hermes-ui-mail` in Hermes either way.
+- **The plugin talks to your mail provider itself** (setting *Mail provider*; today **Google (Gmail API)**,
+  [ADR 0024](decisions/0024-plugins-with-network-and-oauth.md)). It syncs every minute and reads only what
+  changed since the last sync (Gmail's history), so a thread you archive, label or delete in Gmail, or a new
+  message, shows on the board within a minute. Archive, labels, drafts and sending go straight to Gmail.
+  Mail is never read or written through Hermes, its MCP servers or a Hermes plugin
+  ([ADR 0025](decisions/0025-mails-provider-only.md)); further providers (Microsoft Graph, IMAP/SMTP …) would
+  be modules of their own in the plugin.
+- **Hermes only does the AI work:** summary, proposed actions, the reply draft and the labels. The plugin
+  hands Hermes the thread it read, as one completion without tools (the gateway's `llm.oneshot`, capability
+  `hermes.llm`); the mail is marked as untrusted data. Hermes' `auxiliary.hermes_ui_mail` settings (model,
+  timeout) apply if you set them. No Hermes plugin is needed. While Hermes is away the mailbox keeps working
+  and new threads wait in *New* (the tab says so); a Hermes without `llm.oneshot` gets a hint to update.
 - Sync every N minutes (setting, default 1) or *Sync now*; inbox only by default, last N days, at most N
   threads; cached threads are dropped after the retention time. A push says how many new threads there are,
   nothing more.
@@ -348,24 +348,24 @@ with the board's meaning; the finer status is a badge on the card:
 3. **Credentials → Create credentials → OAuth client ID**, type **Desktop app**. A desktop client accepts the
    redirect to the backend's loopback address (`http://127.0.0.1:<port>/api/plugins/mails/oauth/callback`)
    without registering it.
-4. Hermes UI → Settings → Plugins → **Mails**: *Mailbox connection* **Google**, enter the **client ID** and
+4. Hermes UI → Settings → Plugins → **Mails**: *Mail provider* **Google (Gmail API)**, enter the **client ID** and
    **client secret**, *Save*, then **Connect with Google** in the *Connection* block and allow access in the
    browser. The block shows *Connected as <your address>*.
    - On a phone (or any device that is not the backend's machine) the browser ends on an error page after
      allowing access, because the redirect points to the backend's machine. Copy the address from the address
      bar and paste it into *Paste the redirect URL* → *Complete*.
-5. Switching from *Hermes* to *Google*: existing cards stay (Gmail thread ids are the same); the first sync
-   lists the inbox once, later ones read only the changes. *Disconnect* revokes the access at Google.
+5. The first sync lists the inbox once, later ones read only the changes. *Disconnect* revokes the access at
+   Google. Coming from Mails 0.3 with the *Hermes (MCP server)* connection: that connection is gone; Mails waits
+   in setup until Google is connected, and the existing cards stay (Gmail thread ids are the same).
 
-**The mailbox follows the board** (needs a mail server whose tools can change labels, see the companion's README):
+**The mailbox follows the board:**
 
-- **Handled in your mail app:** a card whose thread the list no longer returns is looked up in the mailbox
-  (up to 20 per sync). Archived, deleted, in the trash or not found → *Done* with the badge *Im Postfach
-  erledigt* ("Done in mailbox"). When the mail server's answer does not tell, the card stays as it is.
+- **Handled in your mail app:** a thread the history names as archived or deleted, and a card the full list
+  no longer returns (looked up, up to 20 per sync), that is out of the inbox, in the trash or gone → *Done*
+  with the badge *Im Postfach erledigt* ("Done in mailbox").
 - **Archive** (every card's detail): takes the thread out of the inbox (removes `INBOX`; nothing is deleted,
   trashed, marked as spam or as read) and moves the card to *Done* (*Archiviert*). It replaces *Ignore*; older
-  ignored cards show as *Archiviert* "on the board only" and can still be archived in the mailbox. Without a
-  server that can archive, the button only clears the card on the board and says so. When Hermes finds no
+  ignored cards show as *Archiviert* "on the board only" and can still be archived in the mailbox. When Hermes finds no
   reply and nothing to do, *Archive* is the first button; *Archive when nothing is to do* (setting, off) does
   it by itself.
 - **Done archives too** (*Done archives in the mailbox*, on by default): the *Done* button, a confirmed send and
@@ -376,7 +376,7 @@ with the board's meaning; the finer status is a badge on the card:
   sets the missing ones. A later analysis removes only labels the plugin set itself; labels you set are never
   touched. Threads analysed before get a label-only pass (5 per run). Labels show as chips on the card and in
   the detail ("Labels set by Hermes"); a failure shows *Fehler* with the reason, once. New labels are created
-  only with *Create missing labels* (off) and a server that can.
+  only with *Create missing labels* (off).
 
 ## How it talks to Hermes
 
@@ -384,6 +384,6 @@ with the board's meaning; the finer status is a badge on the card:
   Also read-only, every 15 s: `$HERMES_HOME/cron/output/` (run archives) and `cron/jobs.json` (job names) for [automations](#automations-in-the-inbox).
 - **Write:** like the Hermes desktop app does it. The backend gets a single-use ticket from `gateway.sock`, then uses the gateway WebSocket with JSON-RPC `session.create`, `prompt.submit`, `session.resume`, `session.interrupt`, `approval.respond` and `clarify.respond`. Images go through `/api/chat/image-upload`, voice through `/api/audio/transcribe`.
 - **Library writes:** only when you act in the Skills & MCPs tab (or for an item with auto-sync on): one server in `config.yaml` / `.claude.json` / `config.toml`, `skills.disabled`, and skill folders. Atomic, with a `.bak`; never `auth.json`, token stores or `.credentials.json` ([ADR 0016](decisions/0016-library-skills-and-mcp-servers.md)).
-- **Plugins:** a plugin with the `hermes.rpc:<companion>` capability calls `plugin.<companion>.<method>` on the same WebSocket (methods a companion Hermes plugin registered with `ctx.register_rpc`); `hermes.chat` creates a prefilled chat in New Task that starts only when you send it.
+- **Plugins:** `hermes.llm` asks the gateway for one completion without tools (`llm.oneshot`; Mails' AI work); `hermes.chat` creates a prefilled chat in New Task that starts only when you send it; a plugin with `hermes.rpc:<companion>` calls `plugin.<companion>.<method>` on the same WebSocket (methods a companion Hermes plugin registered with `ctx.register_rpc`; no bundled plugin uses it).
 - **Never:** it writes nothing else under `$HERMES_HOME`, never restarts the Hermes gateway, and sends no commands to the Paseo daemon. The one write to Paseo is your own answer to a permission request from the inbox, through paseo-mcp.
 

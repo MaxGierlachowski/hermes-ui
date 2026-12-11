@@ -31,10 +31,11 @@ export function parsePluginTab(id: string | null | undefined): { plugin: string;
 /**
  * What a plugin may do, granted when it is switched on (default deny):
  * storage (own JSON files), inbox (entries in the inbox), push (notifications without content),
- * hermes.chat (start a visible Hermes chat), hermes.rpc:<companion> (call plugin.<companion>.* on the gateway),
+ * hermes.chat (start a visible Hermes chat), hermes.llm (a tool-less completion with Hermes' model, ctx.hermes.complete),
+ * hermes.rpc:<companion> (call plugin.<companion>.* on the gateway),
  * net:<host> (https to that host, ctx.http.fetch), oauth (connect an account with the manifest's oauth block; ADR 0024).
  */
-export type PluginCapability = 'storage' | 'inbox' | 'push' | 'oauth' | 'hermes.chat' | `hermes.rpc:${string}` | `net:${string}`
+export type PluginCapability = 'storage' | 'inbox' | 'push' | 'oauth' | 'hermes.chat' | 'hermes.llm' | `hermes.rpc:${string}` | `net:${string}`
 
 /** Shown only while other settings have these values (a value, or one of a list); the backend stores it either way. */
 export type SettingWhen = Record<string, string | number | boolean | string[]>
@@ -216,7 +217,7 @@ export type ButtonDef = {
   action: string
   label: string
   style?: 'primary' | 'secondary' | 'destructive' | 'ghost'
-  /** external = leaves this machine (send a mail, …): confirm + server approval; internal = changes plugin or connector state. */
+  /** external = leaves this machine (send a mail, …): confirm + server approval; internal = changes plugin or provider state (reversible). */
   effect?: Effect
   /** Asked before an internal action runs; external actions always show the server's summary. */
   confirm?: { title: string; text?: string; confirmLabel?: string }
@@ -264,7 +265,7 @@ export type BoardView = {
   moves?: Record<string, string[] | '*'>
   /** Tab-level buttons (POST …/tabs/:tab/actions/:action). */
   actions?: ButtonDef[]
-  /** A setup hint or an error above the columns (e.g. the companion is missing). */
+  /** A setup hint or an error above the columns (e.g. an account to connect). */
   notice?: NoticeDef
   /** Unix seconds of the last sync, shown in the header. */
   updatedAt?: number

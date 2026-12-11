@@ -1,5 +1,5 @@
-// The Mails plugin in demo mode (fictional threads, a stand-in for the Hermes companion; the plugin itself
-// runs as on the backend): the board's own columns (New, Doing, Waiting, Done) with the fine status as a badge, a thread's detail with summary, proposed
+// The Mails plugin in demo mode (fictional threads in a fake Gmail, a stand-in for Hermes' tool-less completion;
+// the plugin itself runs as on the backend): the board's own columns (New, Doing, Waiting, Done) with the fine status as a badge, a thread's detail with summary, proposed
 // actions and an editable reply draft, a feedback round, creating a draft, sending with the confirmation,
 // and the warning for recipients that are not in the thread. The mailbox following the board: label chips,
 // "Archivieren" (primary when nothing is to do), a thread archived in the mail app moving to Done with the badge
@@ -148,7 +148,8 @@ test('desktop: Settings → Plugins with Mails and its form', async ({ page }, i
   await page.getByTestId('plugins-section').evaluate((el) => el.scrollIntoView({ block: 'center' }))
   await shot(page, info.project.name, 'settings-desktop')
   await page.getByTestId('plugin-row-mails').getByRole('button', { name: 'Mails Einstellungen' }).click()
-  await expect(page.getByTestId('plugin-settings-form')).toContainText('Mail MCP server')
+  await expect(page.getByTestId('plugin-settings-form')).toContainText('Mail provider')
+  await expect(page.getByTestId('plugin-settings-form')).not.toContainText('MCP')
   await shot(page, info.project.name, 'form-desktop')
   // The new switches: Done archives, archive when nothing is to do, labels.
   const form = page.getByTestId('plugin-settings-form')

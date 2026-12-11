@@ -27,6 +27,7 @@ export function capabilityLabel(c: PluginCapability, oauth?: { provider: string;
     inbox: 'Einträge in der Inbox anlegen',
     push: 'Benachrichtigungen senden (ohne Inhalt)',
     'hermes.chat': 'sichtbare Hermes-Chats starten',
+    'hermes.llm': 'Text von Hermes schreiben lassen (ohne Werkzeuge, mit Hermes’ Modell)',
   } as Record<string, string>)[c] || c)
 }
 

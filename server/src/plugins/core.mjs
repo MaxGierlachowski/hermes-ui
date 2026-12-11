@@ -8,7 +8,7 @@ import { PluginError, VIEW_VERSION, PLUGIN_API_VERSION, BOARD_COLUMNS } from './
 import { createOAuth, httpsHost, isHost, parseRedirect, validateOAuth } from './oauth.mjs';
 
 const ID_RE = /^[a-z][a-z0-9-]{0,39}$/;
-const CAP_RE = /^(storage|inbox|push|oauth|hermes\.chat|hermes\.rpc:[a-z0-9_-]{1,64}|net:[a-z0-9.-]{3,253})$/;
+const CAP_RE = /^(storage|inbox|push|oauth|hermes\.chat|hermes\.llm|hermes\.rpc:[a-z0-9_-]{1,64}|net:[a-z0-9.-]{3,253})$/;
 // ctx.http.fetch: methods, a request body and the time a call may take (the host bounds the answer's size).
 const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 const HTTP_BODY_MAX = 10 * 1024 * 1024;
@@ -19,6 +19,10 @@ const HTTP_HEADER_DENY = new Set(['host', 'cookie', 'connection', 'content-lengt
 const SETTING_TYPES = ['string', 'number', 'boolean', 'enum', 'secret', 'string[]'];
 const ICON_RE = /^[a-z][a-z0-9-]{0,39}$/;
 const RPC_METHOD_RE = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/;
+// ctx.hermes.complete: one tool-less completion through the gateway's llm.oneshot (Hermes' model, no keys here).
+const LLM_TASK_RE = /^[a-z][a-z0-9_]{0,63}$/;
+const LLM_INPUT_MAX = 200_000;
+const LLM_TIMEOUT_MS = 180_000;
 // One approval is good for this long, for exactly one run of the action it was issued for.
 export const APPROVAL_TTL_MS = 5 * 60 * 1000;
 const MAX_INPUT_CHARS = 200_000;
@@ -44,7 +48,7 @@ export function validateManifest(m, dirName) {
   if (typeof m.version !== 'string' || !/^\d+\.\d+\.\d+([-+][\w.-]+)?$/.test(m.version)) errors.push('version must be semver');
   if (m.apiVersion !== PLUGIN_API_VERSION) errors.push(`apiVersion must be ${PLUGIN_API_VERSION}`);
   if (m.icon != null && !ICON_RE.test(m.icon)) errors.push('icon must be a lucide icon name');
-  if (!Array.isArray(m.capabilities) || m.capabilities.some((c) => !CAP_RE.test(String(c)) || (String(c).startsWith('net:') && !isHost(String(c).slice(4))))) errors.push('capabilities must be a list of storage, inbox, push, oauth, hermes.chat, hermes.rpc:<id>, net:<host>');
+  if (!Array.isArray(m.capabilities) || m.capabilities.some((c) => !CAP_RE.test(String(c)) || (String(c).startsWith('net:') && !isHost(String(c).slice(4))))) errors.push('capabilities must be a list of storage, inbox, push, oauth, hermes.chat, hermes.llm, hermes.rpc:<id>, net:<host>');
   if (!Array.isArray(m.tabs) || m.tabs.length > 4 || m.tabs.some((t) => !t || !ID_RE.test(t.id || '') || typeof t.label !== 'string' || !t.label || t.view !== 'board')) errors.push('tabs must be at most 4 of { id, label, view: "board", columns? }');
   for (const t of Array.isArray(m.tabs) ? m.tabs : []) {
     if (t?.columns != null && (!Array.isArray(t.columns) || !t.columns.length || t.columns.length > 12 || t.columns.some((c) => !c || !ID_RE.test(c.id || '') || typeof c.label !== 'string' || !c.label))) errors.push(`tab ${t.id}: columns must be 1–12 of { id, label, tone? }`);
@@ -261,6 +265,20 @@ export function createPluginCore({ plugins, deps }) {
           need('hermes.chat');
           if (typeof text !== 'string' || !text.trim()) throw new PluginError('hermes.chat: text is required');
           return deps.hermes.chat({ title: title ? String(title).slice(0, 120) : undefined, text: text.slice(0, 100_000) });
+        },
+        // One stateless completion without tools (the gateway's llm.oneshot): text in, text out. `task` picks
+        // Hermes' auxiliary.<task> settings (model, timeout); outside content in `input` cannot make anything act.
+        complete: async ({ instructions = '', input = '', task, maxTokens = 1024, temperature = 0.3, timeoutMs = LLM_TIMEOUT_MS } = {}) => {
+          need('hermes.llm');
+          if (typeof input !== 'string' || typeof instructions !== 'string' || !(input.trim() || instructions.trim())) throw new PluginError('hermes.complete: instructions or input is required');
+          if (task != null && !LLM_TASK_RE.test(String(task))) throw new PluginError(`hermes.complete: invalid task ${task}`);
+          const r = await deps.hermes.call('llm.oneshot', {
+            instructions: instructions.slice(0, LLM_INPUT_MAX), input: input.slice(0, LLM_INPUT_MAX),
+            ...(task ? { task: String(task) } : {}),
+            max_tokens: Math.max(1, Math.min(Math.floor(Number(maxTokens)) || 1024, 16_000)),
+            temperature: Math.max(0, Math.min(Number(temperature) || 0, 2)),
+          }, Math.max(1000, Math.min(Number(timeoutMs) || LLM_TIMEOUT_MS, 600_000)));
+          return { text: String(r?.text ?? '') };
         },
         rpc: async (companion, method, params = {}, { timeoutMs = 60_000 } = {}) => {
           need(`hermes.rpc:${companion}`);

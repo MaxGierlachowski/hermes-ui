@@ -30,6 +30,7 @@ supersedes it and says so.
 | [0022](0022-chat-tab-apart-from-the-board.md) | The Chat tab: one session per message, apart from the board | Accepted |
 | [0023](0023-web-app-is-the-expo-export.md) | The web app is the Expo export; `web/` removed; development on `main` | Accepted |
 | [0024](0024-plugins-with-network-and-oauth.md) | Plugins with network and OAuth capabilities (`net:<host>`, `oauth`); Mails' own Gmail connection | Accepted |
+| [0025](0025-mails-provider-only.md) | Mails only through its own mail providers, no MCP / companion; AI through `hermes.llm` (`llm.oneshot`) | Accepted |
 
 ## Adding a record
 

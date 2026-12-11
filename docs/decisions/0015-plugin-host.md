@@ -56,6 +56,9 @@ What others do (research before this record):
    mailbox I/O and `ctx.llm.complete_structured` (schema-validated, **no tools**) for summaries,
    proposals and drafts; mail content is marked as untrusted data. A prompt injection in a mail cannot
    make an agent with tools act.
+   *Later:* Mails now reaches the mailbox through its own provider connection and does the AI work through
+   `hermes.llm` (the gateway's tool-less `llm.oneshot`); the companion is gone ([ADR 0024](0024-plugins-with-network-and-oauth.md),
+   [ADR 0025](0025-mails-provider-only.md)). Hermes UI still holds no LLM keys.
 8. **Mobile and compatibility.** Plugin tabs are additive: Board and Inbox look and behave exactly the
    same when no plugin is on (checked with screenshots before/after). Clients send their `viewVersion`
    and the language with each view request; the backend answers 426 to clients that are too old.

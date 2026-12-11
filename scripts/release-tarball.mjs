@@ -52,7 +52,7 @@ const top = path.join(stage, 'hermes-ui');
 fs.mkdirSync(top);
 const skip = (src) => !/(^|\/)(\.DS_Store|node_modules|test|tests|examples|__pycache__)(\/|$)/.test(path.relative(root, src));
 const copy = (rel) => fs.cpSync(path.join(root, rel), path.join(top, rel), { recursive: true, filter: skip });
-for (const rel of ['bin', 'server/bin', 'server/src', 'server/plugins', 'hermes-plugins', 'server/scripts', 'server/server.mjs', 'server/package.json', 'shared', 'app/dist-web', 'README.md', 'LICENSE', 'CHANGELOG.md', 'package-lock.json']) copy(rel);
+for (const rel of ['bin', 'server/bin', 'server/src', 'server/plugins', 'server/scripts', 'server/server.mjs', 'server/package.json', 'shared', 'app/dist-web', 'README.md', 'LICENSE', 'CHANGELOG.md', 'package-lock.json']) copy(rel);
 // app/package.json (name and version only) tells the backend that this is the repository layout
 // (server/src/config.mjs ROOT), so it serves app/dist-web. No scripts, no sources, no dependencies.
 const strip = ({ scripts: _s, devDependencies: _d, ...rest }) => rest;

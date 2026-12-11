@@ -1,8 +1,9 @@
-// Mails with its own Gmail connection (ADR 0024) in demo mode (/demo?mails=google: a fake OAuth provider and an
-// empty fake mailbox, nothing leaves the browser): the connection block in the plugin's settings (not connected,
-// connect, connected as …, disconnect, reconnect), fields only for the chosen connector (`when`), the consent
-// question naming the new capabilities, and the paste fallback. With SHOTS_DIR set it writes
-// $SHOTS_DIR/<project>/<scheme>-<form>-oauth-*.png (desktop 1440×900, phone 390×844, light and dark).
+// Mails with its own Gmail connection (ADR 0024, ADR 0025) in demo mode (a fake OAuth provider and a fake Gmail,
+// nothing leaves the browser; ?oauth=none: not connected yet, ?oauth=reconnect: revoked): the settings without a
+// connector choice (provider Google, its fields, no MCP fields), the connection block (not connected, connect,
+// connected as …, disconnect, reconnect), the consent question naming the capabilities, and the paste fallback.
+// With SHOTS_DIR set it writes $SHOTS_DIR/<project>/<scheme>-<form>-oauth-*.png (desktop 1440×900, phone 390×844,
+// light and dark).
 import { expect, test, type Browser, type Page } from '@playwright/test'
 
 const SCHEMES = ['light', 'dark'] as const
@@ -11,7 +12,7 @@ const FORMS = {
   phone: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true },
 } as const
 
-const settings = (q = '') => `/demo?mails=google${q}&settings=plugins/mails`
+const settings = (oauth: 'none' | 'reconnect' | '' = 'none') => `/demo?settings=plugins/mails${oauth ? `&oauth=${oauth}` : ''}`
 const status = (page: Page) => page.getByTestId('plugin-oauth-status')
 
 test('desktop: not connected → connect → connected as …; disconnect asks first', async ({ page }) => {
@@ -32,22 +33,23 @@ test('desktop: not connected → connect → connected as …; disconnect asks f
   await expect(status(page)).toHaveText('Nicht verbunden')
 })
 
-test('desktop: fields follow the connector; the connection block only for Google', async ({ page }) => {
+test('desktop: no connector choice; the provider is Google with its fields, nothing about MCP or a companion', async ({ page }) => {
   await page.goto(settings())
   const form = page.getByTestId('plugin-settings-form')
+  await expect(form).toContainText('Mail provider')
+  await expect(form.getByText('Google (Gmail API)')).toBeVisible()
   await expect(form.getByRole('textbox', { name: 'Google OAuth client ID' })).toHaveValue('1234567890-demo.apps.googleusercontent.com')
   await expect(form.getByTestId('secret-state-googleClientSecret')).toContainText('gesetzt')
+  await expect(form.getByText('Hermes (MCP server)')).toHaveCount(0)
   await expect(form.getByRole('textbox', { name: 'Mail MCP server' })).toHaveCount(0)
-  await form.getByText('Hermes (MCP server)').click()
-  await expect(form.getByRole('textbox', { name: 'Mail MCP server' })).toBeVisible()
-  await expect(form.getByRole('textbox', { name: 'Google OAuth client ID' })).toHaveCount(0)
-  await expect(page.getByTestId('plugin-oauth')).toHaveCount(0)
-  await form.getByText('Google (Gmail API)').click()
+  await expect(form).not.toContainText('MCP')
   await expect(page.getByTestId('plugin-oauth')).toBeVisible()
+  await expect(page.getByTestId('plugin-capabilities')).not.toContainText('hermes.rpc')
+  await expect(page.getByTestId('plugin-capabilities')).not.toContainText('Braucht in Hermes')
 })
 
 test('desktop: a revoked grant shows "connect again"; the plugin waits in setup', async ({ page }) => {
-  await page.goto(settings('&oauth=reconnect'))
+  await page.goto(settings('reconnect'))
   await expect(status(page)).toHaveText('Zugriff abgelaufen oder widerrufen: neu verbinden')
   await expect(page.getByTestId('plugin-oauth-connect')).toContainText('Neu verbinden')
   await expect(page.getByTestId('plugin-state-message')).toContainText('Google', { timeout: 10_000 })
@@ -63,8 +65,8 @@ test('desktop: the paste fallback refuses an address without state', async ({ pa
   await expect(page.getByText('the address has no state')).toBeVisible()
 })
 
-test('desktop: switching Mails on asks for consent to the network hosts and the Google account', async ({ page }) => {
-  await page.goto(settings('&oauth=connected'))
+test('desktop: switching Mails on asks for consent to the network hosts, the Google account and Hermes\' model', async ({ page }) => {
+  await page.goto(settings(''))
   await expect(page.getByRole('switch', { name: 'ausschalten' })).toBeVisible()
   await page.getByTestId('plugin-settings-toggle').click()
   await expect(page.getByRole('switch', { name: 'einschalten' })).toBeVisible()
@@ -74,6 +76,8 @@ test('desktop: switching Mails on asks for consent to the network hosts and the 
   await expect(dialog).toContainText('über das Internet mit gmail.googleapis.com sprechen (nur https)')
   await expect(dialog).toContainText('über das Internet mit oauth2.googleapis.com sprechen (nur https)')
   await expect(dialog).toContainText('sich mit deinem Google-Konto verbinden (Zugriff: gmail.modify)')
+  await expect(dialog).toContainText('Text von Hermes schreiben lassen (ohne Werkzeuge, mit Hermes’ Modell)')
+  await expect(dialog).not.toContainText('Hermes-Plugin')
   await page.getByTestId('plugin-confirm-cancel').click()
   // The capability list on the page names them too.
   await expect(page.getByTestId('plugin-capabilities')).toContainText('net:gmail.googleapis.com')
@@ -103,6 +107,8 @@ for (const scheme of SCHEMES) {
       await page.goto(settings())
       await expect(status(page)).toHaveText('Nicht verbunden')
       await shot('settings-top')
+      // The form without a connector choice: provider Google and its fields.
+      await shot('settings-form', page.getByTestId('plugin-settings-form').getByText('Mail provider'))
       await shot('not-connected', block)
       await tap(page.getByTestId('plugin-oauth-connect'))
       await expect(page.getByTestId('plugin-oauth-pending')).toBeVisible()
@@ -110,13 +116,13 @@ for (const scheme of SCHEMES) {
       await expect(status(page)).toHaveText('Verbunden als me@example.com', { timeout: 10_000 })
       await shot('connected', block)
 
-      await page.goto(settings('&oauth=reconnect'))
+      await page.goto(settings('reconnect'))
       await expect(status(page)).toHaveText('Zugriff abgelaufen oder widerrufen: neu verbinden')
       await expect(page.getByTestId('plugin-state-message')).toBeVisible({ timeout: 10_000 })
       await shot('reconnect-top')
       await shot('reconnect', block)
 
-      await page.goto(settings('&oauth=connected'))
+      await page.goto(settings(''))
       await expect(status(page)).toHaveText('Verbunden als me@example.com')
       await expect(page.getByRole('switch', { name: 'ausschalten' })).toBeVisible()
       await tap(page.getByTestId('plugin-settings-toggle'))

@@ -252,8 +252,8 @@ flowchart LR
     core --> files[("data/plugins/<br/>config, secrets, storage")]
     core --> inbox["inbox / push"]
   end
-  core -->|"plugin.&lt;companion&gt;.* (JSON-RPC)"| hgw["Hermes gateway"]
-  hgw --> companion["companion Hermes plugin<br/>ctx.call_mcp, ctx.llm.complete_structured"]
+  core -->|"llm.oneshot (hermes.llm, no tools)"| hgw["Hermes gateway"]
+  core -->|"https (net:&lt;host&gt;, oauth)"| provider["a plugin's provider<br/>(Mails: Gmail API)"]
 ```
 
 - `core.mjs` has no Node imports: `host.mjs` connects it to files, crypto, the gateway, inbox, push and
@@ -275,7 +275,6 @@ flowchart LR
 | Path | Contents |
 |---|---|
 | `server/` | Backend: `server.mjs` (HTTP API, SSE, column logic), `src/` (Hermes client, `state.db` reader, Paseo adapter, inbox, push, iroh, tunnels, devices, config, `plugins/` host), `plugins/` (bundled plugins), `bin/` (CLI), `scripts/` (LaunchAgent generator), `examples/`, `test/` (unit tests). |
-| `hermes-plugins/` | Companion plugins for Hermes itself (Python, installed into `~/.hermes/plugins/`): `hermes-ui-mail` for the Mails plugin. |
 | `app/` | Expo SDK 58 app (Expo Router, NativeWind) for iOS, Android and, through react-native-web, the web and the desktop app. Platform layers are `*.web.ts` files next to their native versions. `modules/expo-iroh/` is the native iroh client (Rust + UniFFI, Kotlin, Swift). `public/` holds the PWA files (`index.html` template, manifest, icons, `sw.js`); `e2e/` the Playwright tests (Chromium + WebKit). |
 | `desktop-app/` | Tauri 2 shell (Rust) around the app's web build: menu, tray, Keychain, the backend as a sidecar ([desktop-app.md](desktop-app.md), [ADR 0012](decisions/0012-universal-app.md)). |
 | `shared/` | TypeScript shared by the backend and the app: types, SSE parser, live-stream watchdog, pairing links, media-tag rules, English texts. |

@@ -1,8 +1,9 @@
 // Demo mode's plugins: the backend's plugin core (server/src/plugins/core.mjs) with the bundled plugins,
-// in memory instead of files, so /demo shows exactly what a backend would. The fixtures (fictional data,
-// a fake companion in Hermes) come from each plugin's demo.mjs; /demo?mails=google gives Mails its own Gmail
-// connection against a fake OAuth provider and an empty fake mailbox (?oauth=connected|reconnect). Only DemoBackend uses this; with a real
-// backend the app renders views it receives and runs no plugin code.
+// in memory instead of files, so /demo shows exactly what a backend would. The fixtures (fictional data, a fake
+// Gmail, a stand-in for Hermes' tool-less completion) come from each plugin's demo.mjs; Mails starts connected
+// to its fake Gmail through a fake OAuth provider (?oauth=none: not connected yet, ?oauth=reconnect: the grant
+// was revoked). Only DemoBackend uses this; with a real backend the app renders views it receives and runs no
+// plugin code.
 import type { InboxItem } from '@shared/types'
 import { createPluginCore } from '@plugin-host/core.mjs'
 import { boardView, definePlugin } from '@plugin-host/api.mjs'
@@ -13,8 +14,16 @@ import mailsManifest from '@plugins/mails/plugin.json'
 import mailsServer from '@plugins/mails/server.mjs'
 import mailsDemo from '@plugins/mails/demo.mjs'
 
-/** A plugin's demo.mjs: switched on or not, its settings, storage to start with, and the companion's RPC answers. */
-type Demo = { enabled?: boolean; settings?: Record<string, unknown>; storage?: Record<string, unknown>; rpc?: ((method: string, params: Record<string, unknown>) => unknown) | null; delayMs?: Record<string, number> }
+type Answer = { status: number; ok: boolean; headers: Record<string, string>; text: string }
+/**
+ * A plugin's demo.mjs: switched on or not, its settings and secrets, storage to start with, its stand-in for
+ * Hermes' llm.oneshot (`llm`) and for the Gmail API (`gmail`, https://gmail.googleapis.com/…).
+ */
+type Demo = {
+  enabled?: boolean; settings?: Record<string, unknown>; secrets?: Record<string, string>; storage?: Record<string, unknown>; delayMs?: Record<string, number>
+  llm?: (params: { instructions?: string; input?: string }) => { text: string }
+  gmail?: (url: string, init: { method?: string; body?: string }) => Promise<Answer>
+}
 type Bundled = { manifest: { id: string; capabilities: string[] }; definition: object; demo: Demo }
 
 const BUNDLED: Bundled[] = [
@@ -52,22 +61,17 @@ const demoInstallDefinition = definePlugin({
 
 export type DemoPlugins = { handle(method: string, path: string, body: unknown, query: URLSearchParams): Promise<{ status: number; body: unknown }> }
 
-// The demo's network for plugins (ctx.http.fetch, the host's OAuth calls): a fake OAuth provider and an empty
-// Gmail. Nothing leaves the browser.
+// The demo's network for plugins (ctx.http.fetch, the host's OAuth calls): a fake OAuth provider and the
+// plugins' fake Gmail. Nothing leaves the browser.
 const DEMO_ACCOUNT = 'me@example.com'
-async function demoFetch(url: string, init: { method?: string; body?: string }) {
+async function demoFetch(url: string, init: { method?: string; body?: string }): Promise<Answer> {
   const u = new URL(url)
   const ok = (body: unknown) => ({ status: 200, ok: true, headers: { 'content-type': 'application/json' }, text: JSON.stringify(body) })
   await new Promise((r) => setTimeout(r, 150))
   if (u.host === 'oauth2.googleapis.com' && u.pathname === '/token') return ok({ access_token: `demo-at-${Date.now()}`, refresh_token: 'demo-rt', expires_in: 3600, token_type: 'Bearer' })
   if (u.host === 'oauth2.googleapis.com' && u.pathname === '/revoke') return ok({})
-  if (u.host === 'gmail.googleapis.com') {
-    const p = u.pathname.replace('/gmail/v1/users/me', '')
-    if (p === '/profile') return ok({ emailAddress: DEMO_ACCOUNT, historyId: '1' })
-    if (p === '/threads') return ok({ resultSizeEstimate: 0 })
-    if (p === '/history') return ok({ historyId: '1' })
-    if (p === '/labels') return ok({ labels: [{ id: 'INBOX', name: 'INBOX', type: 'system' }] })
-  }
+  const gmail = BUNDLED.find((b) => b.demo.gmail)?.demo.gmail
+  if (u.host === 'gmail.googleapis.com' && gmail) return gmail(url, init)
   return { status: 404, ok: false, headers: {}, text: JSON.stringify({ error: { code: 404, message: 'not found in the demo' } }) }
 }
 const b64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
@@ -76,9 +80,8 @@ export function createDemoPlugins(opts: {
   on: boolean
   /** Plugins to switch on in addition to their demo.mjs default (/demo?enable=example). */
   enable?: string[]
-  /** Mails with connector google (/demo?mails=google); `oauth`: the connection's state (default: not connected). */
-  mails?: 'google'
-  oauth?: 'connected' | 'reconnect'
+  /** The Google connection of Mails (default: connected; none: not connected yet; reconnect: the grant was revoked). */
+  oauth?: 'none' | 'reconnect'
   emit: (event: string, data: unknown) => void
   addInbox: (item: InboxItem) => void
   startChat: (title: string | undefined, text: string) => string
@@ -88,10 +91,9 @@ export function createDemoPlugins(opts: {
   const stores = new Map<string, Map<string, unknown>>()
   const secrets = new Map<string, string>()
   const tokens = new Map<string, Record<string, unknown>>()
-  if (opts.mails === 'google' && config.plugins.mails) {
-    Object.assign(config.plugins.mails.settings, { connector: 'google', googleClientId: '1234567890-demo.apps.googleusercontent.com' })
-    secrets.set('mails/googleClientSecret', 'demo-secret')
-    if (opts.oauth === 'connected') tokens.set('mails', { access_token: 'demo-at', refresh_token: 'demo-rt', expires_at: Date.now() + 3600_000, account: DEMO_ACCOUNT, connected_at: Date.now() - 86_400_000, needs_reconnect: false })
+  for (const b of list) for (const [k, v] of Object.entries(b.demo.secrets || {})) secrets.set(`${b.manifest.id}/${k}`, v)
+  if (list.some((b) => b.manifest.id === 'mails')) {
+    if (!opts.oauth) tokens.set('mails', { access_token: 'demo-at', refresh_token: 'demo-rt', expires_at: Date.now() + 3600_000, account: DEMO_ACCOUNT, connected_at: Date.now() - 86_400_000, needs_reconnect: false })
     if (opts.oauth === 'reconnect') tokens.set('mails', { access_token: null, refresh_token: null, account: DEMO_ACCOUNT, connected_at: Date.now() - 8 * 86_400_000, needs_reconnect: true, error: 'invalid_grant' })
   }
   let n = 0
@@ -129,13 +131,12 @@ export function createDemoPlugins(opts: {
       hermes: {
         connected: () => true,
         chat: async ({ title, text }: { title?: string; text: string }) => ({ sessionId: opts.startChat(title, text) }),
+        // Only llm.oneshot (ctx.hermes.complete), answered by the plugin that asks for hermes.llm.
         call: async (method: string, params: Record<string, unknown>) => {
-          const [, companion, ...rest] = method.split('.')
-          const b = list.find((x) => x.manifest.capabilities.includes(`hermes.rpc:${companion}`))
-          if (!b?.demo.rpc) throw new Error(`unknown method ${method}`)
-          const name = rest.join('.')
-          await new Promise((r) => setTimeout(r, b.demo.delayMs?.[name] ?? 250)) // the companion takes a moment
-          return clone(b.demo.rpc(name, clone(params)))
+          const b = list.find((x) => x.manifest.capabilities.includes('hermes.llm') && x.demo.llm)
+          if (method !== 'llm.oneshot' || !b?.demo.llm) throw new Error(`unknown method ${method}`)
+          await new Promise((r) => setTimeout(r, b.demo.delayMs?.llm ?? 250)) // a model takes a moment
+          return clone(b.demo.llm(clone(params) as { instructions?: string; input?: string }))
         },
       },
       hash,

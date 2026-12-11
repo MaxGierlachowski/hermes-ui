@@ -1,6 +1,6 @@
 {
   "name": "hermes-ui-monorepo",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "description": "Hermes UI: a Kanban board for Hermes Agent sessions. Backend (server/), the app for web, iOS, Android and desktop (app/, desktop-app/), shared TypeScript (shared/).",
   "type": "module",
@@ -17,7 +17,6 @@
     "dev": "npm --prefix app run web",
     "check": "npm -w server run check",
     "test": "npm -w server test",
-    "test:companion": "python3 -m unittest discover -s hermes-plugins/hermes-ui-mail/tests",
     "typecheck": "npm --prefix app run typecheck",
     "test:app": "npm --prefix app test",
     "test:ui": "npm run build && npm --prefix app run test:ui",

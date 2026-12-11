@@ -1,20 +1,14 @@
-// The Mails plugin with its own Gmail connection (connector "google", ADR 0024) against a fake Gmail API with
+// The Mails plugin's Google provider (google.mjs, ADR 0024) against a fake Gmail API with
 // the real answer shapes (helpers/fake-gmail.mjs): the first full list, then only the history; changes made in
 // Gmail (archived, deleted, a new message) on the board; MIME (plain, HTML, charsets, attachments, RFC 2047);
 // drafts in the thread with In-Reply-To / References; send with the approval; labels; 429 backoff; Hermes only
-// for the AI (never a mailbox RPC) and the mailbox working while Hermes is away; not connected / reconnect.
+// for the AI (llm.oneshot, never anything else) and the mailbox working while Hermes is away; not connected / reconnect.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { createPluginCore } from '../src/plugins/core.mjs';
-import { loadBundledPlugins, netFetch } from '../src/plugins/host.mjs';
-import { fakeGmail } from './helpers/fake-gmail.mjs';
+import { mailsWorld, until } from './helpers/mails-world.mjs';
 import * as gmail from '../plugins/mails/gmail.mjs';
 
-const PLUGINS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'plugins');
 const NOW = Math.floor(Date.now() / 1000);
-const clone = (v) => JSON.parse(JSON.stringify(v));
 
 const MAIL = () => ({
   t1: [
@@ -28,70 +22,17 @@ const MAIL = () => ({
   arch: [{ id: 'm7', from: 'x@example.net', to: 'me@example.com', subject: 'Already archived', date: NOW - 100, text: 'Not in the inbox.', labels: [] }],
 });
 
-/** The companion in Hermes: only the AI methods; any mailbox method is a test failure. */
-function companion() {
-  const st = { calls: [], connected: true };
-  st.call = async (method, params) => {
-    const m = method.replace(/^plugin\.hermes-ui-mail\./, '');
-    st.calls.push([m, clone(params)]);
-    if (m === 'analyze') {
-      const last = params.thread.messages.at(-1);
-      return { ok: true, analysis: { summary: `About ${params.thread.subject}: ${last.text.slice(0, 40)}`, proposed_actions: [], needs_reply: true, language: 'en', labels: (params.labels || []).filter((x) => x === 'Customers'),
-        draft: { to: (last.from.match(/[^\s<>]+@[^\s<>]+/) || ['alex@example.com'])[0], cc: '', subject: `Re: ${params.thread.subject}`, body: 'Gerne, bis Freitag! Grüße' } } };
-    }
-    if (m === 'classify_labels') return { ok: true, labels: [] };
-    throw new Error(`mailbox RPC ${m} must not be called with connector google`);
-  };
-  return st;
-}
-
-async function setup({ settings = {}, connected = true, mail = MAIL(), labels = [{ id: 'L1', name: 'Customers' }, { id: 'L2', name: 'Invoices' }], tokens } = {}) {
-  const [mails] = (await loadBundledPlugins(PLUGINS)).filter((p) => p.manifest.id === 'mails');
-  const fake = fakeGmail({ mail, labels });
-  const hermes = companion();
-  const mem = new Map();
-  const inbox = [];
-  const audits = [];
-  const tokenStore = { mails: tokens ?? (connected ? { access_token: 'at-1', refresh_token: 'rt-1', expires_at: Date.now() + 3600_000, account: 'me@example.com', connected_at: 1 } : null) };
-  const secrets = { googleClientSecret: 'shh' };
-  const core = createPluginCore({
-    plugins: [mails],
-    deps: {
-      config: { load: () => ({ plugins: { mails: { enabled: true, granted: mails.manifest.capabilities, settings: { connector: 'google', googleClientId: 'cid', interval: 0, ...settings } } } }), save: () => {} },
-      secrets: { get: (_, k) => secrets[k] || null, has: (_, k) => !!secrets[k], set: () => {} },
-      storage: () => ({ get: async (k) => clone(mem.get(k) ?? null), set: async (k, v) => { mem.set(k, clone(v)); }, delete: async (k) => { mem.delete(k); }, list: async () => [...mem.keys()] }),
-      broadcast: () => {}, inbox: (e) => { inbox.push(e); return e; }, push: () => {}, audit: (a) => { audits.push(a); },
-      hermes: { connected: () => hermes.connected, chat: async () => ({ sessionId: 'draft:1' }), call: hermes.call },
-      hash: (s) => s, token: () => `tok-${Math.random()}`, log: () => {},
-      fetch: (url, init, opts) => netFetch(fake.fetch, url, init, opts),
-      oauth: {
-        tokens: { get: (id) => tokenStore[id] || null, set: (id, v) => { tokenStore[id] = v; } },
-        random: () => 'r'.repeat(32), sha256: (s) => s, redirectUri: () => 'http://127.0.0.1:8787/api/plugins/mails/oauth/callback',
-      },
-    },
-  });
-  await core.startAll();
-  const h = (method, p, body = null) => core.handle(method, p, body, { actor: 'test', query: new URLSearchParams('lang=en') });
-  const board = async () => (await h('GET', '/api/plugins/mails/tabs/mails')).body;
-  const card = async (id) => (await board()).cards.find((c) => c.id === id);
-  const sync = () => h('POST', '/api/plugins/mails/tabs/mails/actions/sync', {});
-  return { core, h, board, card, sync, fake, hermes, inbox, audits, mem, tokenStore };
-}
-
-async function until(fn, ms = 4000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    const v = await fn();
-    if (v) return v;
-    if (Date.now() > end) throw new Error('timed out waiting');
-    await new Promise((r) => setTimeout(r, 15));
-  }
-}
+const setup = ({ labels = [{ id: 'L1', name: 'Customers' }, { id: 'L2', name: 'Invoices' }], mail = MAIL(), ...o } = {}) => mailsWorld({
+  mail, labels, labelsFor: (_, req) => req.labels.filter((x) => x === 'Customers'),
+  analysis: (thread) => ({ summary: `About ${thread.subject}: ${thread.messages.at(-1).text.slice(0, 40)}`, proposed_actions: [], needs_reply: true, language: 'en',
+    draft: { to: (thread.messages.at(-1).from.match(/[^\s<>]+@[^\s<>]+/) || ['alex@example.com'])[0], cc: '', subject: `Re: ${thread.subject}`, body: 'Gerne, bis Freitag! Grüße' } }),
+  ...o,
+});
 const calls = (fake, re) => fake.calls.filter((c) => re.test(`${c.method} ${c.path}`));
 const forbidden = (fake) => fake.calls.filter((c) => c.method === 'DELETE' || /\/trash|\/untrash|batchDelete|\/delete/.test(c.path)
   || [...(c.body?.addLabelIds || []), ...(c.body?.removeLabelIds || [])].some((l) => ['TRASH', 'SPAM', 'UNREAD'].includes(l)));
 
-describe('Gmail connector: sync', () => {
+describe('Google provider: sync', () => {
   test('first sync: the inbox search (days back), metadata per thread, cards in New, analysed from the full thread', async () => {
     const m = await setup();
     await until(async () => (await m.board()).cards.length === 3);
@@ -106,9 +47,9 @@ describe('Gmail connector: sync', () => {
     assert.match(t2.subtitle, /Büro Müller/);
     // Analysis: Hermes gets the thread from the plugin (HTML as text, no script, entities decoded).
     await until(async () => (await m.card('t2')).column === 'waiting');
-    const a = m.hermes.calls.find(([x, p]) => x === 'analyze' && p.thread.id === 't2')[1];
+    const a = m.hermes.of('analyze').find((x) => x.thread.subject === 'Rechnung für November');
     assert.equal(a.thread.messages[0].text, 'Ihre Rechnung ist da.\nGrüße & Dank');
-    assert.deepEqual(m.hermes.calls.map(([x]) => x).filter((x) => !['analyze', 'classify_labels'].includes(x)), []);
+    assert.deepEqual(m.hermes.methods.filter((x) => x !== 'llm.oneshot'), []);
     assert.equal(m.core.info('mails').state, 'ok');
     assert.deepEqual(forbidden(m.fake), []);
   });
@@ -179,7 +120,7 @@ describe('Gmail connector: sync', () => {
   });
 });
 
-describe('Gmail connector: setup', () => {
+describe('Google provider: setup', () => {
   test('without a client id: setup with the steps; not connected: setup "Connect"', async () => {
     const a = await setup({ settings: { googleClientId: '' } });
     await until(async () => a.core.info('mails').state === 'setup' && (await a.board()).notice);
@@ -204,7 +145,7 @@ describe('Gmail connector: setup', () => {
   });
 });
 
-describe('Gmail connector: drafts, send, archive, labels', () => {
+describe('Google provider: drafts, send, archive, labels', () => {
   test('approve: a Gmail draft in the thread, a reply (In-Reply-To, References, Re:, RFC 2047, UTF-8); approving again updates it', async () => {
     const m = await setup();
     await until(async () => (await m.card('t1'))?.column === 'waiting');
