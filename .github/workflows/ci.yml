@@ -24,16 +24,6 @@ jobs:
       - run: npm run check
       - run: npm test
 
-  # The Hermes companion of the Mails plugin (Python, fake ctx: no Hermes, no network).
-  companion:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: python -m unittest discover -s hermes-plugins/hermes-ui-mail/tests -v
-
   app:
     runs-on: ubuntu-latest
     steps:

@@ -82,16 +82,14 @@ use `process`, `globalThis`, `fetch`, `WebSocket`, `eval`, `new Function`, `requ
 `server/test/plugins.test.mjs` checks every bundled plugin. Everything else goes through `ctx`.
 
 v1 loads only plugins bundled in the repository (reviewed code). `server/plugins/example/` is the
-smallest complete plugin and the host's test fixture; `server/plugins/mails/` (with its companion Hermes
-plugin `hermes-plugins/hermes-ui-mail/`) is the full example: setup states, timers, a cache with retention,
-an external action, AI work in Hermes, and connector state kept in step with the board (archive, labels,
-threads handled elsewhere). Its companion's RPC methods (`list_threads`, `get_thread`, `thread_state`,
-`archive` / `unarchive`, `list_labels` / `label` / `unlabel`, `analyze`, `classify_labels`, `create_draft`,
-`send`), the capabilities it reports (`caps`) and the custom-mapping keys are in
-[hermes-plugins/hermes-ui-mail/README.md](../hermes-plugins/hermes-ui-mail/README.md). A pattern worth copying:
-ask the companion what the connector can do and degrade per feature (Mails: no archive tool → "Archive" works
-on the board only, with a hint; an older companion without `caps` → a hint to update it), and never guess a
-state the connector did not report.
+smallest complete plugin and the host's test fixture; `server/plugins/mails/` is the full example: setup
+states, timers, a cache with retention, an external action, its own provider connection (`net:<host>`,
+`oauth`) kept in step with the board (archive, labels, threads handled elsewhere), and AI work in Hermes as a
+tool-less completion (`hermes.llm`). Its mail providers are modules behind one interface (`providers.mjs`:
+`ready`, `sync`, `mailbox` with `getThread`, `listLabels`, `label` / `unlabel`, `archive` / `unarchive`,
+`createDraft`, `send`; today `google.mjs`), the AI part is `ai.mjs` (prompt, JSON answer, label choice). A
+pattern worth copying: the plugin reads the outside data itself and hands Hermes only what the model needs,
+marked as untrusted; Hermes never gets tools or credentials for it ([ADR 0025](decisions/0025-mails-provider-only.md)).
 
 ### Manifest (`plugin.json`)
 
@@ -116,7 +114,7 @@ state the connector did not report.
   ],
   // only with the oauth capability (ADR 0024), see "Network and OAuth" below
   "oauth": { "provider": "Example", "authorizeUrl": "https://login.example.com/authorize", "tokenUrl": "https://auth.example.com/token", "scopes": ["read"], "pkce": true, "clientIdSetting": "clientId", "clientSecretSetting": "clientSecret" },
-  "requires": { "hermesPlugins": [] },   // informational: companion plugins in Hermes
+  "requires": { "hermesPlugins": [] },   // informational: companion plugins in Hermes (only with hermes.rpc)
   "dev": false                            // true = listed only with HERMES_UI_PLUGINS_DEV=on
 }
 ```
@@ -134,7 +132,8 @@ Granted all together when the user switches the plugin on; nothing else is avail
 | `inbox` | `ctx.inbox.add({ title, text, body, level, item, key })` | Inbox entries (source `plugin`, grouped by the plugin's name; `item` makes "Open" jump to it; `key` makes it idempotent) |
 | `push` | `ctx.push.notify({ title, body, item })` | A notification under the device switch "Plugins". Put no content in it ("3 new mails"), see [security.md](security.md#push-payloads) |
 | `hermes.chat` | `ctx.hermes.chat({ title, text })` → `{ sessionId }` | Create a prefilled Hermes chat in *New Task* (a draft): it runs only when the user sends it, so text built from outside content never reaches an agent with tools unseen. An action that returns `{ chat: { sessionId } }` opens it in the client |
-| `hermes.rpc:<companion>` | `ctx.hermes.rpc(companion, method, params, { timeoutMs })` | Call `plugin.<companion>.<method>` on the Hermes gateway (a companion Hermes plugin's `ctx.register_rpc`) |
+| `hermes.llm` | `ctx.hermes.complete({ instructions, input, task, maxTokens, temperature, timeoutMs })` → `{ text }` | One stateless completion with Hermes' model and no tools (the gateway's `llm.oneshot`): text in, text out. `task` (`[a-z][a-z0-9_]*`) selects Hermes' `auxiliary.<task>` settings (model, timeout); input up to 200 000 characters, `maxTokens` ≤ 16 000, 180 s default timeout. Put outside content in `input` between markers and say in `instructions` that it is data; nothing the model answers is run |
+| `hermes.rpc:<companion>` | `ctx.hermes.rpc(companion, method, params, { timeoutMs })` | Call `plugin.<companion>.<method>` on the Hermes gateway (a companion Hermes plugin's `ctx.register_rpc`). No bundled plugin uses it |
 | `net:<host>` | `ctx.http.fetch(url, { method, headers, body, timeoutMs, oauth })` → `{ status, ok, headers, text }` | https to exactly that host (one capability per host, no wildcards); redirects only to declared hosts; 30 s default timeout (≤ 120 s), answers up to 25 MB, a string body up to 10 MB. `oauth: true` adds the plugin's access token and retries once after a 401 with a refreshed one |
 | `oauth` | `ctx.oauth.status()`, `ctx.oauth.token()`, `ctx.oauth.disconnect()` | An account connection described by the manifest's `oauth` block; the host runs the flow and keeps the tokens (see below) |
 
@@ -262,10 +261,11 @@ not possible (`prepare()` should refuse them too).
 
 ### Demo mode
 
-`demo.mjs` (default export `{ enabled, settings, rpc }`) feeds the app's demo mode
-(`app/src/lib/demo-plugins.ts`, add the plugin to `BUNDLED` there): the app runs the plugin's
-`server.mjs` with the backend's core in memory, `rpc(method, params)` answers `ctx.hermes.rpc` calls in
-place of the companion. Open it with `/demo?tab=plugin:<id>` (and `&open=<item>` for a detail);
+`demo.mjs` (default export `{ enabled, settings, secrets, storage, llm, gmail, delayMs }`) feeds the app's
+demo mode (`app/src/lib/demo-plugins.ts`, add the plugin to `BUNDLED` there): the app runs the plugin's
+`server.mjs` with the backend's core in memory; `llm(params)` answers `ctx.hermes.complete` (`llm.oneshot`)
+and `gmail(url, init)` the plugin's https calls to `gmail.googleapis.com` (Mails' fake mailbox; Mails starts
+connected, `?oauth=none` / `?oauth=reconnect` show the setup states). Open it with `/demo?tab=plugin:<id>` (and `&open=<item>` for a detail);
 `/demo?plugins=off` is the demo without plugins. Fictional data only (`@example.com`). Installing is
 simulated in the demo: any ZIP or https URL stages the fictional plugin *Lesezeichen* (a second install is
 an update to 1.1.0); file names or URLs with `broken` or `fail` show the error paths.

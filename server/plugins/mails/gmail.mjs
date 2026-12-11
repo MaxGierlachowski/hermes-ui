@@ -1,8 +1,8 @@
-// The Mails plugin's own Gmail connection (connector "google", ADR 0024): the Gmail REST API over
+// The Gmail REST client of the Mails plugin's Google provider (google.mjs, ADR 0024): the Gmail REST API over
 // ctx.http.fetch with the plugin's OAuth token (scope gmail.modify). Reads threads and the history (what
 // changed since the last sync), keeps labels and the inbox in step, writes drafts in the thread and sends.
-// Never deletes, trashes, marks as spam or as read. Results have the companion's shapes (hermes-ui-mail), so
-// the rest of the plugin does not care which connector it talks to. No Node APIs: runs in the app's demo too.
+// Never deletes, trashes, marks as spam or as read. Results have the plugin's mailbox shapes (providers.mjs), so
+// the rest of the plugin does not care which provider it talks to. No Node APIs: runs in the app's demo too.
 
 export const API = 'https://gmail.googleapis.com/gmail/v1/users/me';
 export const META_HEADERS = ['From', 'To', 'Cc', 'Subject', 'Date', 'Message-ID', 'References', 'In-Reply-To'];
@@ -138,7 +138,7 @@ const emails = (s) => (String(s || '').match(ADDR) || []).map((x) => x.toLowerCa
 const secs = (m) => (Number(m.internalDate) > 0 ? Math.floor(Number(m.internalDate) / 1000) : null);
 export const normSubject = (s) => String(s || '').replace(/^\s*((re|aw|fwd?|wg)\s*(\[\d+\])?:\s*)+/i, '').trim();
 
-/** One Gmail message (format full or metadata) in the companion's shape, plus its RFC 822 ids for replies. */
+/** One Gmail message (format full or metadata) in the plugin's message shape, plus its RFC 822 ids for replies. */
 export function message(m) {
   const h = m.payload?.headers || [];
   const { text, attachments } = m.payload?.body?.data || m.payload?.parts ? partsOf(m.payload) : { text: '', attachments: [] };
@@ -150,7 +150,7 @@ export function message(m) {
   };
 }
 
-/** A thread (format metadata or full) as the companion's list summary. */
+/** A thread (format metadata or full) as the plugin's thread summary (providers.mjs). */
 export function summary(thread) {
   const msgs = (thread.messages || []).map((m) => ({ m, x: message({ ...m, payload: { headers: m.payload?.headers || [] } }) }));
   const last = msgs.at(-1);
@@ -160,7 +160,7 @@ export function summary(thread) {
     id: String(thread.id), subject: normSubject(msgs[0]?.x.subject || last?.x.subject || ''), from: last?.x.from || '',
     participants: people.slice(0, 30), last_date: last ? last.x.date : null, last_message_id: last ? last.x.id : `${thread.id}@`,
     unread: (thread.messages || []).some((m) => (m.labelIds || []).includes('UNREAD')), snippet: decodeEntities(last?.m.snippet || ''),
-    message_count: msgs.length, message_ids: msgs.map(({ x }) => x.id).slice(-30), labels, history_id: String(thread.historyId || ''),
+    message_count: msgs.length, labels, history_id: String(thread.historyId || ''),
   };
 }
 

@@ -646,6 +646,7 @@ export const EN: Record<string, string> = {
   'Einträge in der Inbox anlegen': 'add entries to the inbox',
   'Benachrichtigungen senden (ohne Inhalt)': 'send notifications (without content)',
   'sichtbare Hermes-Chats starten': 'start visible Hermes chats',
+  'Text von Hermes schreiben lassen (ohne Werkzeuge, mit Hermes’ Modell)': 'have Hermes write text (no tools, with Hermes’ model)',
   'wartet auf Zustimmung': 'waiting for consent',
   'startet': 'starting',
   'Einrichtung nötig': 'needs setup',

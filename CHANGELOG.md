@@ -5,6 +5,36 @@ tagged `vX.Y.Z` (backend tarball, web app zip, desktop DMG; [docs/releasing.md](
 store builds of the phone app `app-vX.Y.Z` (version and build number in `app/version.json`; up to 0.3.0:
 `mobile-app-vX.Y.Z`). Desktop pre-releases before 0.4.0 were tagged `desktop-spike-N`.
 
+## 0.6.0 – 2026-12-11
+
+**Backend changed** (deploy the backend). **Companion `hermes-ui-mail` removed:** delete
+`~/.hermes/plugins/hermes-ui-mail` and `plugins.entries.hermes-ui-mail` in Hermes' `config.yaml`; nothing replaces
+it in Hermes. Needs a Hermes gateway with `llm.oneshot`.
+
+### Mails 0.4.0: only its own provider connection (ADR 0025)
+- **No MCP / Hermes connector any more.** Mails reads and writes the mailbox only through its own provider
+  modules (`providers.mjs`; today Google, `google.mjs`). Setting *Mail provider* (`provider`, only `google`)
+  replaces *Mailbox connection* (`connector`); *Mail MCP server*, *Connector type* and *Custom mapping* are gone,
+  and so are "Find servers", the companion / allow-list / connector hints and the "cannot archive / cannot send"
+  paths.
+- **Hermes does only the AI work**, on the thread Mails hands it: summary, proposed actions, reply draft and
+  labels as one completion without tools (`llm.oneshot`), mail marked as untrusted. Model and timeout can be
+  set in Hermes under `auxiliary.hermes_ui_mail`. While Hermes is away, or too old for `llm.oneshot`, the
+  mailbox keeps syncing, new threads wait in New and the tab says why.
+- **Migration:** an instance that used the Hermes connector waits in setup until Google is connected; the
+  cards stay (Gmail thread ids). The update asks for consent again (new capability `hermes.llm`).
+
+### Plugins: capability `hermes.llm`
+- `ctx.hermes.complete({ instructions, input, task, maxTokens, temperature, timeoutMs })` → `{ text }`: one
+  stateless completion with Hermes' model through the gateway's `llm.oneshot`, no tools, bounded input and
+  output. `hermes.rpc:<companion>` stays for other plugins.
+
+### Removed
+- `hermes-plugins/hermes-ui-mail` (MCP adapters, presets, `mcp_allowlist`, argument mapping, all mailbox RPCs,
+  `analyze` / `classify_labels`, tests, README), its CI job, `npm run test:companion` and its folder in the
+  release tarball.
+- Demo: `?mails=google` is gone; Mails runs against a fake Gmail (`?oauth=none|reconnect` for the setup states).
+
 ## 0.5.0 – 2026-12-11
 
 **Backend changed** (deploy the backend; update the companion `hermes-ui-mail` to 0.2.1 in Hermes).

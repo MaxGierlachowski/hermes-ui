@@ -1,6 +1,6 @@
 # 0024: Plugins with network and OAuth capabilities
 
-- **Status:** Accepted
+- **Status:** Accepted; §4's `hermes` connector and the companion superseded by [ADR 0025](0025-mails-provider-only.md)
 - **Date:** 2026-12
 
 ## Context
@@ -88,3 +88,10 @@ of their own, so a plugin could not hold a connection to an API itself.
   subscriber and a Cloud project with Pub/Sub; the history poll every minute is cheap. A possible successor.
 - Per-device scopes for who may connect or approve, signed packages, and a child-process runner for plugins
   (unchanged from ADR 0015 / 0017).
+
+## Addendum (2026-12, Mails 0.4.0)
+
+The `hermes` connector and the companion `hermes-ui-mail` are gone ([ADR 0025](0025-mails-provider-only.md)):
+Mails reaches the mailbox only through its own providers (setting `provider`, today `google`), and its AI work
+uses the new generic capability `hermes.llm` (the gateway's tool-less `llm.oneshot`) instead of companion RPCs.
+Everything in this record about `net:<host>`, `oauth`, `when` and the Gmail sync stays as written.

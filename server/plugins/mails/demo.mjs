@@ -1,6 +1,8 @@
-// Demo mode (app/src/lib/demo-plugins.ts): the Mails plugin runs in the app with the backend's plugin core
-// and this stand-in for the Hermes companion hermes-ui-mail, over a small fictional mailbox (inbox, labels,
-// archive). Fictional people, addresses and labels only.
+// Demo mode (app/src/lib/demo-plugins.ts): the Mails plugin runs in the app with the backend's plugin core,
+// connected to a small fictional Gmail (`gmail`: the REST answers the Google provider reads, inbox, labels,
+// archive, history, drafts, send) and a stand-in for Hermes' tool-less completion (`llm`: llm.oneshot).
+// Fictional people, addresses and labels only; nothing leaves the browser.
+import { bytesToBase64 } from './gmail.mjs';
 const NOW = Math.floor(Date.now() / 1000);
 const H = 3600;
 
@@ -47,11 +49,11 @@ const THREADS = {
   },
 };
 
-// The mailbox: labels (ids like a real server's) and each thread's labels; INBOX = in the inbox.
+// The mailbox: labels (ids like Gmail's) and each thread's labels; INBOX = in the inbox.
 const LABELS = [
-  { id: 'INBOX', name: 'INBOX', system: true }, { id: 'UNREAD', name: 'UNREAD', system: true },
-  { id: 'Label_1', name: 'Rechnungen', system: false }, { id: 'Label_2', name: 'Kunden', system: false },
-  { id: 'Label_3', name: 'Projekte', system: false }, { id: 'Label_4', name: 'Privat', system: false },
+  { id: 'INBOX', name: 'INBOX', type: 'system' }, { id: 'UNREAD', name: 'UNREAD', type: 'system' },
+  { id: 'Label_1', name: 'Rechnungen', type: 'user' }, { id: 'Label_2', name: 'Kunden', type: 'user' },
+  { id: 'Label_3', name: 'Projekte', type: 'user' }, { id: 'Label_4', name: 'Privat', type: 'user' },
 ];
 const mailbox = Object.fromEntries(Object.entries(THREADS).map(([id, t]) => [id, [...t.labels]]));
 mailbox.invoice = ['Label_1'];
@@ -94,10 +96,7 @@ const PROPOSALS = {
   statement: { summary: 'Der Kontoauszug für November liegt im Online-Banking. Es ist nichts zu tun.', proposed_actions: [], needs_reply: false, draft: { to: 'service@example.org', cc: '', subject: 'Re: Ihr Kontoauszug für November ist da', body: 'Danke.' }, language: 'de' },
   weekly: { summary: 'Vereins-Newsletter: Training am Dienstag fällt aus, Sommerfest am 20. Juni.', proposed_actions: [{ title: 'Sommerfest vormerken', why: '20. Juni' }], needs_reply: false, draft: { to: 'news@example.org', cc: '', subject: 'Re: Wochenrückblick', body: 'Danke!' }, language: 'de' },
 };
-const idOf = (thread) => Object.keys(THREADS).find((k) => THREADS[k].subject === thread?.subject) || 'party';
-const named = (names) => names.map((n) => LABELS.find((l) => l.name.toLowerCase() === String(n).toLowerCase()));
-
-const CAPS = { send: true, archive: true, unarchive: true, labels: true, unlabel: true, create_label: false };
+const byName = (name) => LABELS.find((l) => l.name.toLowerCase() === String(name).trim().toLowerCase());
 const summary = (id) => {
   const t = THREADS[id];
   const last = t.messages[t.messages.length - 1];
@@ -106,24 +105,100 @@ const summary = (id) => {
     const mail = (p.match(/[^\s<>]+@[^\s<>]+/) || [p])[0].toLowerCase();
     if (!byMail.has(mail) || (p.includes('<') && !byMail.get(mail).includes('<'))) byMail.set(mail, p);
   }
-  const people = [...byMail.values()];
-  return { id, subject: t.subject, from: last.from, participants: people, last_date: last.date, last_message_id: last.id, unread: id !== 'invoice', labels: [...mailbox[id]], snippet: last.text.slice(0, 120), message_count: t.messages.length };
+  return { subject: t.subject, from: last.from, participants: [...byMail.values()], last_date: last.date, last_message_id: last.id, labels: [...mailbox[id]], snippet: last.text.slice(0, 120), message_count: t.messages.length };
 };
 const seeded = (id, column, stage, extra) => {
   const s = summary(id);
   return {
     id, subject: s.subject, from: s.from, participants: s.participants, lastDate: s.last_date, lastMessageId: s.last_message_id, unread: false, snippet: s.snippet,
-    messageCount: s.message_count, messageIds: null, labels: s.labels, column, stage, queued: null, busy: null, analysis: { ...PROPOSALS[id], at: NOW - H, forMessageId: s.last_message_id },
+    messageCount: s.message_count, labels: s.labels, column, stage, queued: null, busy: null, analysis: { ...PROPOSALS[id], labels: [], at: NOW - H, forMessageId: s.last_message_id },
     analysisError: null, feedback: [], draft: null, draftId: null, draftAt: null, sentAt: null, seenAt: NOW, rev: 2,
     inInbox: s.labels.includes('INBOX') ? true : null, boardOnly: false, archiveError: null, stateAt: 0, labelDecision: null, appliedLabels: [], labelError: null, ...extra,
   };
 };
 
+// ---------- the fake Gmail (gmail.googleapis.com/gmail/v1/users/me, the answers gmail.mjs reads) ----------
+let historyId = 100;
+const history = []; // { id, threadId, messageId, kind: 'labels' }
+let drafts = 0;
+const b64 = (text) => bytesToBase64(new TextEncoder().encode(text), true);
+const answer = (status, body) => ({ status, ok: status < 400, headers: { 'content-type': 'application/json' }, text: JSON.stringify(body) });
+const notFound = () => answer(404, { error: { code: 404, message: 'Requested entity was not found.', errors: [{ reason: 'notFound' }], status: 'NOT_FOUND' } });
+const labelIds = (id, m) => [...mailbox[id], ...(m === THREADS[id].messages.at(-1) && id !== 'invoice' ? ['UNREAD'] : [])];
+function gmailThread(id, format) {
+  const t = THREADS[id];
+  return {
+    id, historyId: String(historyId),
+    messages: t.messages.map((m, i) => {
+      const headers = [
+        { name: 'From', value: m.from }, { name: 'To', value: m.to }, { name: 'Subject', value: i ? `Re: ${t.subject}` : t.subject },
+        { name: 'Date', value: new Date(m.date * 1000).toUTCString() }, { name: 'Message-ID', value: `<${m.id}@mail.example.com>` },
+      ];
+      return {
+        id: m.id, threadId: id, labelIds: labelIds(id, m), snippet: m.text.slice(0, 100), historyId: String(historyId), internalDate: String(m.date * 1000),
+        ...(format === 'minimal' ? {} : { payload: format === 'metadata' ? { mimeType: 'text/plain', headers } : { mimeType: 'text/plain', headers, body: { size: m.text.length, data: b64(m.text) } } }),
+      };
+    }),
+  };
+}
+const changed = (id) => { historyId += 1; history.push({ id: historyId, threadId: id, messageId: THREADS[id].messages.at(-1).id }); };
+
+/** The demo's Gmail: what the Google provider calls through ctx.http.fetch (only gmail.googleapis.com). */
+export async function gmail(url, init = {}) {
+  const u = new URL(url);
+  const method = init.method || 'GET';
+  const body = init.body ? JSON.parse(init.body) : null;
+  const p = u.pathname.replace('/gmail/v1/users/me', '');
+  let m;
+  if (p === '/profile') return answer(200, { emailAddress: 'me@example.com', historyId: String(historyId) });
+  if (p === '/labels' && method === 'GET') return answer(200, { labels: LABELS });
+  if (p === '/threads' && method === 'GET') {
+    const ids = Object.keys(THREADS).filter((id) => mailbox[id].includes('INBOX')).sort((a, b) => THREADS[b].messages.at(-1).date - THREADS[a].messages.at(-1).date);
+    return answer(200, { threads: ids.map((id) => ({ id, historyId: String(historyId) })), resultSizeEstimate: ids.length });
+  }
+  if ((m = p.match(/^\/threads\/([^/]+)$/))) return THREADS[m[1]] ? answer(200, gmailThread(m[1], u.searchParams.get('format'))) : notFound();
+  if ((m = p.match(/^\/threads\/([^/]+)\/modify$/)) && method === 'POST') {
+    if (!THREADS[m[1]]) return notFound();
+    mailbox[m[1]] = [...new Set([...mailbox[m[1]].filter((x) => !(body.removeLabelIds || []).includes(x)), ...(body.addLabelIds || [])])];
+    changed(m[1]);
+    return answer(200, { id: m[1] });
+  }
+  if (p === '/history') {
+    const start = Number(u.searchParams.get('startHistoryId'));
+    const items = history.filter((h) => h.id > start).map((h) => ({ id: String(h.id), labelsAdded: [{ message: { id: h.messageId, threadId: h.threadId } }] }));
+    return answer(200, { ...(items.length ? { history: items } : {}), historyId: String(historyId) });
+  }
+  if (p === '/drafts' && method === 'POST') return answer(200, { id: `demo-draft-${++drafts}` });
+  if ((m = p.match(/^\/drafts\/([^/]+)$/)) && method === 'PUT') return answer(200, { id: m[1] });
+  if (p === '/drafts/send' || p === '/messages/send') return answer(200, { id: `demo-sent-${Date.now()}` });
+  return notFound();
+}
+
+/** Hermes' llm.oneshot for the demo: the proposal (or the labels) for the thread in the input, as JSON text. */
+export function llm({ instructions = '', input = '' }) {
+  const id = Object.keys(THREADS).find((k) => input.includes(JSON.stringify(THREADS[k].subject))) || 'party';
+  const list = /choose only from these:\n((?:- .*\n?)*)/.exec(input)?.[1] || '';
+  const offered = list.split('\n').map((l) => l.replace(/^- /, '').trim()).filter(Boolean);
+  const labels = (PICK[id] || []).filter((n) => offered.includes(n));
+  if (!instructions.includes('"summary"')) return { text: JSON.stringify({ labels }) }; // the label-only classification
+  const p = { ...JSON.parse(JSON.stringify(PROPOSALS[id])), labels };
+  const feedback = /feedback on your previous proposal; revise it accordingly:\n((?:- .*\n?)*)/.exec(input)?.[1]?.trim().split('\n').at(-1)?.replace(/^- /, '');
+  if (feedback) {
+    p.summary += ` (Überarbeitet nach deinem Feedback: „${feedback}“)`;
+    p.draft.body = p.draft.body.replace(/^Hi /, 'Hallo ').replace('Viele Grüße', 'Mit freundlichen Grüßen');
+    p.draft.body = `${p.draft.body}\n\n(Kürzer und förmlicher formuliert.)`;
+  }
+  return { text: `\`\`\`json\n${JSON.stringify(p, null, 2)}\n\`\`\`` };
+}
+
 export default {
   enabled: true,
-  settings: { server: 'mail', interval: 0, allowSend: true, labelRules: 'Rechnungen: Rechnungen, Kontoauszüge und Belege\nKunden: Mails von Kunden und Auftraggebern\nProjekte: laufende Projekte und Termine dazu\nPrivat: Vereine, Feste, Freunde' },
+  settings: { provider: 'google', googleClientId: '1234567890-demo.apps.googleusercontent.com', interval: 0, allowSend: true, labelRules: 'Rechnungen: Rechnungen, Kontoauszüge und Belege\nKunden: Mails von Kunden und Auftraggebern\nProjekte: laufende Projekte und Termine dazu\nPrivat: Vereine, Feste, Freunde' },
+  secrets: { googleClientSecret: 'demo-secret' },
   // A model takes a moment: long enough to see a card in New / Revising.
-  delayMs: { analyze: 1500 },
+  delayMs: { llm: 1500 },
+  gmail,
+  llm,
   // Some threads were handled earlier: the board shows every column.
   storage: {
     state: {
@@ -136,49 +211,9 @@ export default {
       },
       lastSync: NOW - 600,
       error: null,
-      caps: { send: true, preset: 'threads', archive: true, unarchive: true, labels: true, unlabel: true, create_label: false },
-      labels: LABELS,
+      cursor: null,
+      labels: LABELS.map((l) => ({ id: l.id, name: l.name, system: l.type === 'system' })),
+      labelsAt: NOW,
     },
-  },
-  /** The companion's RPC methods, answered from the fixtures above. */
-  rpc(method, params) {
-    switch (method) {
-      case 'servers': return { ok: true, servers: [{ name: 'mail', allowed: true }, { name: 'notes', allowed: false }], allowlist: ['mail'] };
-      case 'detect': return { ok: true, preset: 'threads', send: true, caps: CAPS, tools: ['search_threads', 'get_thread', 'create_draft', 'send_message', 'list_labels', 'label_thread', 'unlabel_thread'] };
-      case 'list_threads': return { ok: true, send: true, preset: 'threads', caps: CAPS, threads: Object.keys(THREADS).filter((id) => mailbox[id].includes('INBOX')).map(summary) };
-      case 'thread_state': return { ok: true, states: Object.fromEntries((params.threads || []).map(({ thread_id: id }) => [id, mailbox[id] ? { known: true, exists: true, in_inbox: mailbox[id].includes('INBOX'), labels: [...mailbox[id]] } : { known: false, reason: 'unknown thread' }])) };
-      case 'archive': mailbox[params.thread_id] = (mailbox[params.thread_id] || []).filter((x) => x !== 'INBOX'); return { ok: true };
-      case 'unarchive': mailbox[params.thread_id] = [...new Set([...(mailbox[params.thread_id] || []), 'INBOX'])]; return { ok: true };
-      case 'list_labels': return { ok: true, labels: LABELS };
-      case 'label': {
-        const found = named(params.labels || []);
-        if (found.some((x) => !x || x.system)) return { ok: false, error: { kind: 'unknown_label', message: 'no such label' } };
-        mailbox[params.thread_id] = [...new Set([...(mailbox[params.thread_id] || []), ...found.map((x) => x.id)])];
-        return { ok: true, labels: found.map(({ id, name }) => ({ id, name })) };
-      }
-      case 'unlabel': {
-        const ids = named(params.labels || []).filter(Boolean).map((x) => x.id);
-        mailbox[params.thread_id] = (mailbox[params.thread_id] || []).filter((x) => !ids.includes(x));
-        return { ok: true };
-      }
-      case 'classify_labels': return { ok: true, labels: (PICK[idOf(params.thread)] || []).filter((n) => (params.labels || []).includes(n)) };
-      case 'get_thread': {
-        const t = THREADS[params.thread_id];
-        return t ? { ok: true, thread: { id: params.thread_id, subject: t.subject, participants: summary(params.thread_id).participants, messages: t.messages } } : { ok: false, error: { kind: 'mcp_error', message: 'not found' } };
-      }
-      case 'analyze': {
-        const id = idOf(params.thread);
-        const p = { ...JSON.parse(JSON.stringify(PROPOSALS[id])), labels: (PICK[id] || []).filter((n) => (params.labels || []).includes(n)) };
-        if (params.feedback?.length) {
-          p.summary += ` (Überarbeitet nach deinem Feedback: „${params.feedback[params.feedback.length - 1]}“)`;
-          p.draft.body = p.draft.body.replace(/^Hallo[^\n]*|^Hi[^\n]*/, (g) => `${g.replace(/^Hi /, 'Hallo ')}`).replace('Viele Grüße', 'Mit freundlichen Grüßen');
-          p.draft.body = `${p.draft.body}\n\n(Kürzer und förmlicher formuliert.)`;
-        }
-        return { ok: true, analysis: p };
-      }
-      case 'create_draft': return { ok: true, id: `demo-draft-${Date.now()}` };
-      case 'send': return { ok: true, id: `demo-sent-${Date.now()}` };
-      default: return { ok: false, error: { kind: 'error', message: `unknown method ${method}` } };
-    }
   },
 };

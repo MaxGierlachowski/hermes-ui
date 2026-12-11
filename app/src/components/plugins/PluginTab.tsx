@@ -1,5 +1,5 @@
 // A plugin's home tab: its board view (GenericBoard) with the tab's buttons (the tab's toolbar) and a notice above it
-// (e.g. "the companion plugin is missing in Hermes": a setup hint, never an empty or crashed tab).
+// (e.g. "connect your Google account": a setup hint, never an empty or crashed tab).
 // Waiting for consent, failed to start or switched off elsewhere: says so, with the way to Settings.
 import { useState } from 'react'
 import { ActivityIndicator, View } from 'react-native'

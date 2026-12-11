@@ -431,3 +431,50 @@ describe('board columns of a plugin board', () => {
     assert.ok(validateManifest({ id: 'cols', name: 'C', version: '1.0.0', apiVersion: 1, capabilities: [], tabs: [{ ...tab, columns: [{ id: 'Bad!', label: 'x' }] }] }, 'cols').length);
   });
 });
+
+describe('ctx.hermes.complete (capability hermes.llm)', () => {
+  async function withLlm({ caps = ['hermes.llm'], granted = caps, run }) {
+    const manifest = { id: 'llm', name: 'Llm', version: '1.0.0', apiVersion: 1, capabilities: caps, tabs: [{ id: 'llm', label: 'Llm', view: 'board' }] };
+    assert.deepEqual(validateManifest(manifest, 'llm'), []);
+    const calls = [];
+    const c = createPluginCore({
+      plugins: [{ manifest, definition: definePlugin({ board: async () => boardView({ cards: [] }), tabActions: { go: { effect: 'internal', run: async (ctx) => ({ message: JSON.stringify(await run(ctx)) }) } } }) }],
+      deps: {
+        dev: true, config: { load: () => ({ plugins: { llm: { enabled: true, granted, settings: {} } } }), save: () => {} },
+        secrets: { get: () => null, has: () => false, set: () => {} }, storage: () => ({}), broadcast: () => {},
+        inbox: () => null, push: () => null, audit: () => null,
+        hermes: { connected: () => true, chat: async () => ({}), call: async (method, params, timeoutMs) => { calls.push([method, params, timeoutMs]); return { text: 'hi' }; } },
+        hash: (s) => s, token: () => 't', log: () => {},
+      },
+    });
+    await c.startAll();
+    const r = await c.handle('POST', '/api/plugins/llm/tabs/llm/actions/go', {});
+    return { r, calls };
+  }
+
+  test('one llm.oneshot call, no tools, bounded parameters; text out', async () => {
+    const { r, calls } = await withLlm({ run: (ctx) => ctx.hermes.complete({ instructions: 'sys', input: 'x'.repeat(300_000), task: 'my_task', maxTokens: 99_999, temperature: 7, timeoutMs: 10 }) });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.message, JSON.stringify({ text: 'hi' }));
+    const [method, params, timeoutMs] = calls[0];
+    assert.equal(method, 'llm.oneshot');
+    assert.deepEqual(Object.keys(params).sort(), ['input', 'instructions', 'max_tokens', 'task', 'temperature']);
+    assert.equal(params.input.length, 200_000);
+    assert.equal(params.max_tokens, 16_000);
+    assert.equal(params.temperature, 2);
+    assert.equal(params.task, 'my_task');
+    assert.equal(timeoutMs, 1000);
+  });
+
+  test('refused without the capability, an invalid task or empty text', async () => {
+    const none = await withLlm({ caps: ['storage'], run: (ctx) => ctx.hermes.complete({ input: 'x' }) });
+    assert.ok(none.r.status >= 400);
+    assert.match(none.r.body.error, /capability hermes\.llm not granted/);
+    assert.equal(none.calls.length, 0);
+    const bad = await withLlm({ run: (ctx) => ctx.hermes.complete({ input: 'x', task: 'Bad Task!' }) });
+    assert.match(bad.r.body.error, /invalid task/);
+    const empty = await withLlm({ run: (ctx) => ctx.hermes.complete({ input: ' ' }) });
+    assert.match(empty.r.body.error, /instructions or input is required/);
+    assert.equal(empty.calls.length + bad.calls.length, 0);
+  });
+});
