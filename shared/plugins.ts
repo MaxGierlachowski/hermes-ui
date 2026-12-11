@@ -31,9 +31,13 @@ export function parsePluginTab(id: string | null | undefined): { plugin: string;
 /**
  * What a plugin may do, granted when it is switched on (default deny):
  * storage (own JSON files), inbox (entries in the inbox), push (notifications without content),
- * hermes.chat (start a visible Hermes chat), hermes.rpc:<companion> (call plugin.<companion>.* on the gateway).
+ * hermes.chat (start a visible Hermes chat), hermes.rpc:<companion> (call plugin.<companion>.* on the gateway),
+ * net:<host> (https to that host, ctx.http.fetch), oauth (connect an account with the manifest's oauth block; ADR 0024).
  */
-export type PluginCapability = 'storage' | 'inbox' | 'push' | 'hermes.chat' | `hermes.rpc:${string}`
+export type PluginCapability = 'storage' | 'inbox' | 'push' | 'oauth' | 'hermes.chat' | `hermes.rpc:${string}` | `net:${string}`
+
+/** Shown only while other settings have these values (a value, or one of a list); the backend stores it either way. */
+export type SettingWhen = Record<string, string | number | boolean | string[]>
 
 /** One setting: a JSON-schema subset rendered as a form. `secret` values are write-only. */
 export type SettingDef = {
@@ -50,7 +54,58 @@ export type SettingDef = {
   /** string: a multi-line field. */
   multiline?: boolean
   placeholder?: string
+  when?: SettingWhen
 }
+
+/**
+ * A manifest's OAuth 2.0 connection (capability `oauth`): authorization code with PKCE and a one-time state,
+ * the redirect to the backend's loopback address, tokens kept by the backend. Every https host the backend
+ * calls (token, revoke, account) must be a `net:<host>` capability too.
+ */
+export type OAuthDef = {
+  provider: string
+  authorizeUrl: string
+  tokenUrl: string
+  revokeUrl?: string
+  /** Read after connecting to show "connected as …": a JSON GET with the token, `accountField` a path like emailAddress. */
+  accountUrl?: string
+  accountField?: string
+  scopes: string[]
+  pkce?: true
+  /** The string setting with the client id, the secret setting with the client secret. */
+  clientIdSetting: string
+  clientSecretSetting?: string
+  extraParams?: Record<string, string>
+  when?: SettingWhen
+}
+
+/** The connection as a client sees it (GET /api/plugins): never a token. */
+export type PluginOAuthStatus = {
+  provider: string
+  scopes: string[]
+  clientConfigured: boolean
+  connected: boolean
+  account: string | null
+  /** The grant is gone (revoked, expired): connect again. */
+  needsReconnect: boolean
+  error: string | null
+  connectedAt: number | null
+  /** Where the provider sends the browser back (the backend's loopback address). */
+  redirectUri: string
+  /** The connection block is shown only while these settings have these values. */
+  when?: SettingWhen
+}
+/** Whether a `when` condition holds for these setting values (no condition: always). */
+export function whenHolds(when: SettingWhen | undefined, values: Record<string, unknown>) {
+  if (!when) return true
+  return Object.entries(when).every(([k, v]) => (Array.isArray(v) ? v.includes(String(values[k])) : values[k] === v))
+}
+
+/** OAuth scopes as short names (a URL scope's path after /auth/: gmail.modify). */
+export const scopeNames = (scopes: string[]) => scopes.map((s) => s.replace(/^https?:\/\/[^/]+\/(auth\/)?/, '')).join(', ')
+
+/** POST /api/plugins/:id/oauth/start: the client opens `url`; the redirect lands on `redirectUri`. */
+export type OAuthStart = { url: string; redirectUri: string; expiresAt: number; /** demo mode: nothing to open, it connects by itself */ demo?: boolean }
 
 /** `columns`: the tab's own columns. Without them a board uses the board's columns (BOARD_COLUMNS). */
 export type PluginTabDef = { id: string; label: string; view: 'board'; columns?: BoardColumnDef[] }
@@ -66,6 +121,7 @@ export type PluginManifest = {
   capabilities: PluginCapability[]
   tabs: PluginTabDef[]
   settings?: SettingDef[]
+  oauth?: OAuthDef
   /** Companion plugins this one needs in Hermes (informational; the plugin reports its own setup state). */
   requires?: { hermesPlugins?: string[] }
   /** Shown only with HERMES_UI_PLUGINS_DEV=on (the example plugin). */
@@ -99,6 +155,8 @@ export type PluginInfo = {
   source: PluginSource
   /** Installed plugins: where from (file name or URL) and when (ms). */
   installed?: { from: string; kind: 'zip' | 'url'; at: number } | null
+  /** Plugins with an oauth block: the connection (connect / disconnect in its settings). */
+  oauth?: PluginOAuthStatus
 }
 
 export type PluginSource = 'bundled' | 'installed'
@@ -122,6 +180,8 @@ export type PluginStaged = {
   description: string
   icon: string
   capabilities: PluginCapability[]
+  /** With the oauth capability: which account it connects and what it asks for. */
+  oauth?: { provider: string; scopes: string[] } | null
   requires: { hermesPlugins: string[] }
   tabs: { id: string; label: string }[]
   settings: number

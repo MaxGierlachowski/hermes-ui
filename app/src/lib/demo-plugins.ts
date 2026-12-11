@@ -1,6 +1,7 @@
 // Demo mode's plugins: the backend's plugin core (server/src/plugins/core.mjs) with the bundled plugins,
 // in memory instead of files, so /demo shows exactly what a backend would. The fixtures (fictional data,
-// a fake companion in Hermes) come from each plugin's demo.mjs. Only DemoBackend uses this; with a real
+// a fake companion in Hermes) come from each plugin's demo.mjs; /demo?mails=google gives Mails its own Gmail
+// connection against a fake OAuth provider and an empty fake mailbox (?oauth=connected|reconnect). Only DemoBackend uses this; with a real
 // backend the app renders views it receives and runs no plugin code.
 import type { InboxItem } from '@shared/types'
 import { createPluginCore } from '@plugin-host/core.mjs'
@@ -51,10 +52,33 @@ const demoInstallDefinition = definePlugin({
 
 export type DemoPlugins = { handle(method: string, path: string, body: unknown, query: URLSearchParams): Promise<{ status: number; body: unknown }> }
 
+// The demo's network for plugins (ctx.http.fetch, the host's OAuth calls): a fake OAuth provider and an empty
+// Gmail. Nothing leaves the browser.
+const DEMO_ACCOUNT = 'me@example.com'
+async function demoFetch(url: string, init: { method?: string; body?: string }) {
+  const u = new URL(url)
+  const ok = (body: unknown) => ({ status: 200, ok: true, headers: { 'content-type': 'application/json' }, text: JSON.stringify(body) })
+  await new Promise((r) => setTimeout(r, 150))
+  if (u.host === 'oauth2.googleapis.com' && u.pathname === '/token') return ok({ access_token: `demo-at-${Date.now()}`, refresh_token: 'demo-rt', expires_in: 3600, token_type: 'Bearer' })
+  if (u.host === 'oauth2.googleapis.com' && u.pathname === '/revoke') return ok({})
+  if (u.host === 'gmail.googleapis.com') {
+    const p = u.pathname.replace('/gmail/v1/users/me', '')
+    if (p === '/profile') return ok({ emailAddress: DEMO_ACCOUNT, historyId: '1' })
+    if (p === '/threads') return ok({ resultSizeEstimate: 0 })
+    if (p === '/history') return ok({ historyId: '1' })
+    if (p === '/labels') return ok({ labels: [{ id: 'INBOX', name: 'INBOX', type: 'system' }] })
+  }
+  return { status: 404, ok: false, headers: {}, text: JSON.stringify({ error: { code: 404, message: 'not found in the demo' } }) }
+}
+const b64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+
 export function createDemoPlugins(opts: {
   on: boolean
   /** Plugins to switch on in addition to their demo.mjs default (/demo?enable=example). */
   enable?: string[]
+  /** Mails with connector google (/demo?mails=google); `oauth`: the connection's state (default: not connected). */
+  mails?: 'google'
+  oauth?: 'connected' | 'reconnect'
   emit: (event: string, data: unknown) => void
   addInbox: (item: InboxItem) => void
   startChat: (title: string | undefined, text: string) => string
@@ -63,6 +87,13 @@ export function createDemoPlugins(opts: {
   const config = { version: 1, plugins: Object.fromEntries(list.map((b) => [b.manifest.id, { enabled: b.demo.enabled !== false || !!opts.enable?.includes(b.manifest.id), granted: [...b.manifest.capabilities], settings: clone(b.demo.settings || {}) }])) }
   const stores = new Map<string, Map<string, unknown>>()
   const secrets = new Map<string, string>()
+  const tokens = new Map<string, Record<string, unknown>>()
+  if (opts.mails === 'google' && config.plugins.mails) {
+    Object.assign(config.plugins.mails.settings, { connector: 'google', googleClientId: '1234567890-demo.apps.googleusercontent.com' })
+    secrets.set('mails/googleClientSecret', 'demo-secret')
+    if (opts.oauth === 'connected') tokens.set('mails', { access_token: 'demo-at', refresh_token: 'demo-rt', expires_at: Date.now() + 3600_000, account: DEMO_ACCOUNT, connected_at: Date.now() - 86_400_000, needs_reconnect: false })
+    if (opts.oauth === 'reconnect') tokens.set('mails', { access_token: null, refresh_token: null, account: DEMO_ACCOUNT, connected_at: Date.now() - 8 * 86_400_000, needs_reconnect: true, error: 'invalid_grant' })
+  }
   let n = 0
   const inboxEntry = (e: { plugin: string; pluginName: string; title: string; text?: string; body?: string; level?: string; item?: string | null; ok?: boolean }): InboxItem => ({
     id: `plugin:${e.plugin}:${++n}`, kind: 'automation', source: 'plugin', plugin: e.plugin, group: e.pluginName, sessionId: null,
@@ -108,6 +139,13 @@ export function createDemoPlugins(opts: {
         },
       },
       hash,
+      fetch: (url: string, init: { method?: string; body?: string }) => demoFetch(url, init),
+      oauth: {
+        tokens: { get: (id: string) => tokens.get(id) ?? null, set: (id: string, v: Record<string, unknown> | null) => { if (v == null) tokens.delete(id); else tokens.set(id, v) } },
+        random: (n: number) => b64url(crypto.getRandomValues(new Uint8Array(n))),
+        sha256: (s: string) => hash(s), // the demo provider checks nothing
+        redirectUri: (id: string) => `http://127.0.0.1:8787/api/plugins/${id}/oauth/callback`,
+      },
       token: () => `demo-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
       log: (level: string, id: string, msg: string) => { if (level !== 'info') console.warn(`plugin ${id}: ${msg}`) },
     },
@@ -165,6 +203,17 @@ export function createDemoPlugins(opts: {
         if (p.source !== 'installed') return err(409, 'bundled plugins can only be switched off')
         await core.remove(decodeURIComponent(del[1]))
         return { status: 200, body: { ok: true } }
+      }
+      // The demo has no browser round trip: "Connect" completes by itself a moment later, like the provider's redirect.
+      const oauthStart = method === 'POST' && path.match(/^\/api\/plugins\/([^/]+)\/oauth\/start$/)
+      if (oauthStart) {
+        const r = await core.handle(method, path, body, { actor: 'Demo', query })
+        if (r.status === 200) {
+          const state = new URL((r.body as { url: string }).url).searchParams.get('state') || ''
+          setTimeout(() => { core.oauthCallback(decodeURIComponent(oauthStart[1]), new URLSearchParams({ code: 'demo-code', state })) }, 900)
+          return { status: 200, body: { ...(r.body as object), demo: true } }
+        }
+        return r
       }
       return core.handle(method, path, body, { actor: 'Demo', query })
     },

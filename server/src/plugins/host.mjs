@@ -10,6 +10,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createPluginCore, validateManifest } from './core.mjs';
+import { PluginError } from './api.mjs';
+import { httpsHost } from './oauth.mjs';
 import { createJsonStore, readJsonFile, writeJsonFile } from './json-store.mjs';
 import { fetchPackage, readPackage } from './install.mjs';
 import { fmtBytes } from './zip.mjs';
@@ -32,9 +34,73 @@ export const INSTALL_LIMITS = Object.freeze({
 
 const fail = (message, status = 400, extra) => Object.assign(new Error(message), { status, ...(extra ? { extra } : {}) });
 
+// ctx.http.fetch (net:<host>, ADR 0024): the answer is read up to this size, redirects only to declared hosts.
+export const NET_LIMITS = Object.freeze({ maxBytes: 25 * 1024 * 1024, maxRedirects: 3 });
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+
+/**
+ * One https request for a plugin (or the host's OAuth calls): only to hosts `allow` accepts, also after a
+ * redirect (Authorization is dropped when the host changes), with a timeout and a bounded answer.
+ * Answers { status, ok, headers (lower-case, no set-cookie), text }; network failures are PluginErrors.
+ */
+export async function netFetch(fetchImpl, url, init, { allow, timeoutMs = 30_000, maxBytes = NET_LIMITS.maxBytes, maxRedirects = NET_LIMITS.maxRedirects } = {}) {
+  let current = String(url);
+  let method = init.method || 'GET';
+  let body = init.body;
+  let headers = { ...(init.headers || {}) };
+  const signal = AbortSignal.timeout(timeoutMs);
+  for (let hop = 0; ; hop++) {
+    const host = httpsHost(current);
+    if (!host || !allow(host)) throw new PluginError(`http.fetch: ${host || current.slice(0, 100)} is not a declared host`, 409);
+    let res;
+    try {
+      res = await fetchImpl(current, { method, headers, ...(body != null ? { body } : {}), redirect: 'manual', signal });
+    } catch (err) {
+      const timeout = err?.name === 'TimeoutError' || err?.name === 'AbortError';
+      throw new PluginError(`http.fetch ${host}: ${timeout ? `timed out after ${Math.round(timeoutMs / 1000)} s` : err?.cause?.code || err?.message || err}`, timeout ? 504 : 502);
+    }
+    if (REDIRECTS.has(res.status) && res.headers.get('location')) {
+      res.body?.cancel?.().catch(() => {});
+      if (hop >= maxRedirects) throw new PluginError(`http.fetch ${host}: too many redirects`, 502);
+      const next = new URL(res.headers.get('location'), current).toString();
+      const nextHost = httpsHost(next);
+      if (!nextHost || !allow(nextHost)) throw new PluginError(`http.fetch ${host}: redirect to ${nextHost || 'a non-https URL'}, which is not declared`, 502);
+      if (nextHost !== host) { const { authorization: _a, ...rest } = headers; headers = rest; }
+      if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) { method = 'GET'; body = undefined; }
+      current = next;
+      continue;
+    }
+    const chunks = [];
+    let size = 0;
+    if (res.body) {
+      const reader = res.body.getReader();
+      for (;;) {
+        let r;
+        try { r = await reader.read(); } catch (err) { throw new PluginError(`http.fetch ${host}: ${err?.name === 'TimeoutError' ? 'timed out' : err?.message || err}`, 504); }
+        if (r.done) break;
+        size += r.value.length;
+        if (size > maxBytes) { reader.cancel().catch(() => {}); throw new PluginError(`http.fetch ${host}: the answer is larger than ${fmtBytes(maxBytes)}`, 502); }
+        chunks.push(r.value);
+      }
+    }
+    const out = {};
+    for (const [k, v] of res.headers) if (k !== 'set-cookie') out[k] = v;
+    return { status: res.status, ok: res.ok, headers: out, text: Buffer.concat(chunks.map((c) => Buffer.from(c))).toString('utf8') };
+  }
+}
+
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+/** The page the browser shows after the provider's redirect (no app around it, no script). */
+function callbackPage(ok, message) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hermes UI</title>
+<style>body{font:15px/1.5 system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;background:Canvas;color:CanvasText}main{max-width:28rem;padding:2rem}h1{font-size:1.1rem}</style></head>
+<body><main><h1>${ok ? 'Connected' : 'Not connected'}</h1><p>${esc(message)}</p></main></body></html>`;
+}
+
 /**
  * Problems with a plugin module's source (empty = fine). A plugin may import api.mjs and its own sibling
- * modules (./x.mjs), nothing else, and must not reach for ambient authority (process, fetch, eval, …).
+ * modules (./x.mjs), nothing else, and must not reach for ambient authority (process, fetch, eval, …): the
+ * network goes through ctx.http.fetch, which only reaches the hosts the manifest declared (net:<host>).
  * A tripwire for reviewed first-party code, not a sandbox (docs/security.md "Plugins").
  */
 export function lintPluginSource(src, file, apiFile = API_FILE) {
@@ -52,7 +118,9 @@ export function lintPluginSource(src, file, apiFile = API_FILE) {
     [/\brequire\s*\(/, 'require()'],
     [/\bprocess\s*[.[]/, 'process'],
     [/\bglobalThis\b/, 'globalThis'],
-    [/\bfetch\s*\(/, 'fetch()'],
+    // The network only through ctx.http.fetch (net:<host>): a bare fetch, also aliased, is refused.
+    [/(^|[^.\w$])fetch\b/, 'fetch() (use ctx.http.fetch)'],
+    [/\b(?:global|window|self)\s*[.[]/, 'global objects'],
     [/\b(?:WebSocket|XMLHttpRequest|EventSource)\b/, 'network objects'],
     [/\beval\s*\(/, 'eval()'],
     [/\bnew\s+Function\s*\(/, 'new Function()'],
@@ -134,7 +202,7 @@ const envKey = (id, key) => `HERMES_UI_PLUGIN_${id}_${key}`.toUpperCase().replac
  * @param {{ connected: boolean, call(method: string, params: object, timeoutMs?: number): Promise<unknown> }} o.gateway
  * @param {(o: { title?: string, text: string }) => string} o.createDraft  a Hermes chat in New Task that starts when the user sends it
  * @param {(level: string, id: string, msg: string) => void} [o.log]
- * @param {typeof fetch} [o.fetch]  for URL installs (tests inject one)
+ * @param {typeof fetch} [o.fetch]  for URL installs and plugins' ctx.http.fetch (tests inject one)
  * @param {Partial<typeof INSTALL_LIMITS>} [o.limits]
  * @param {() => number} [o.now]
  */
@@ -149,6 +217,10 @@ export async function createPluginHost({ cfg, broadcast, inbox, notify, gateway,
       if (p === '/api/plugins' && method === 'GET') return { status: 200, body: { plugins: [], viewVersion: 1, enabled: false } };
       return { status: 404, body: { error: 'plugins are off (HERMES_UI_PLUGINS=off)' } };
     },
+    async oauthCallback(req, res) {
+      res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(callbackPage(false, 'Plugins are off on this backend.'));
+    },
     async startAll() {},
     async stopAll() {},
     core: null,
@@ -160,6 +232,15 @@ export async function createPluginHost({ cfg, broadcast, inbox, notify, gateway,
   const configFile = path.join(root, 'config.json');
   const secretsFile = path.join(root, 'secrets.json');
   let secrets = readJsonFile(secretsFile, {}) || {};
+  // OAuth tokens of plugins (the oauth capability): like secrets, 0600, never sent to a client.
+  const oauthFile = path.join(root, 'oauth.json');
+  let oauthTokens = readJsonFile(oauthFile, {}) || {};
+  const setTokens = (id, v) => {
+    oauthTokens = { ...oauthTokens };
+    if (v == null) delete oauthTokens[id];
+    else oauthTokens[id] = v;
+    writeJsonFile(oauthFile, oauthTokens);
+  };
   const bundledDir = cfg.plugins.dir || BUNDLED_DIR;
   const loaded = await loadBundledPlugins(bundledDir, log);
   const bundledIds = new Set(bundledNames(bundledDir));
@@ -246,6 +327,15 @@ export async function createPluginHost({ cfg, broadcast, inbox, notify, gateway,
         call: (method, params, timeoutMs) => gateway.call(method, params, timeoutMs),
       },
       hash: (s) => crypto.createHash('sha256').update(s).digest('hex'),
+      fetch: (url, init, opts) => netFetch(fetchImpl, url, init, opts),
+      oauth: {
+        tokens: { get: (id) => oauthTokens[id] || null, set: setTokens },
+        random: (n) => crypto.randomBytes(n).toString('base64url'),
+        sha256: (s) => crypto.createHash('sha256').update(s).digest('base64url'),
+        // The provider redirects the browser to the backend's own loopback address (a desktop OAuth client
+        // allows any loopback port); a device elsewhere pastes the address instead (POST …/oauth/complete).
+        redirectUri: (id) => `http://127.0.0.1:${cfg.port || 8787}${cfg.basePath || ''}/api/plugins/${id}/oauth/callback`,
+      },
       token: () => crypto.randomBytes(24).toString('base64url'),
       log,
       reload: async (id) => (installed[id] && !bundledIds.has(id) ? loadInstalled(id) : bundledIds.has(id) ? loadBundledOne(bundledDir, id, log) : null),
@@ -317,7 +407,8 @@ export async function createPluginHost({ cfg, broadcast, inbox, notify, gateway,
     staged.set(token, { dir, manifest, hash: packageHash(files), kind: source.kind, from: source.kind === 'zip' ? source.name : source.url, expiresAt });
     return {
       token, expiresAt, id, name: manifest.name, version: manifest.version, description: manifest.description || '', icon: manifest.icon || 'puzzle',
-      capabilities: [...manifest.capabilities], requires: { hermesPlugins: [...(manifest.requires?.hermesPlugins || [])] },
+      capabilities: [...manifest.capabilities], oauth: manifest.oauth ? { provider: manifest.oauth.provider, scopes: [...manifest.oauth.scopes] } : null,
+      requires: { hermesPlugins: [...(manifest.requires?.hermesPlugins || [])] },
       tabs: manifest.tabs.map((t) => ({ id: t.id, label: t.label })), settings: (manifest.settings || []).length,
       source, size: buf.length, files: files.length, existing: existingOf(id),
     };
@@ -370,6 +461,7 @@ export async function createPluginHost({ cfg, broadcast, inbox, notify, gateway,
       secrets = others;
       writeJsonFile(secretsFile, secrets);
     }
+    if (oauthTokens[id]) setTokens(id, null);
     fs.rmSync(path.join(root, id), { recursive: true, force: true });
     log('info', id, `removed v${version} by ${actor || 'unknown'}`);
     return { ok: true };
@@ -419,6 +511,12 @@ export async function createPluginHost({ cfg, broadcast, inbox, notify, gateway,
       }
       const r = await handle(req.method, p, body, { actor, query: url.searchParams });
       return send(res, r.status, r.body);
+    },
+    /** GET /api/plugins/:id/oauth/callback, before the auth gate (server.mjs): a page for the browser. */
+    async oauthCallback(req, res, { url, id }) {
+      const r = ID_RE.test(id) ? await core.oauthCallback(id, url.searchParams) : { status: 400, ok: false, message: 'unknown plugin' };
+      res.writeHead(r.status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'", 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' });
+      res.end(callbackPage(r.ok, r.message));
     },
     startAll: () => core.startAll(),
     async stopAll() {

@@ -1,5 +1,5 @@
 name: hermes-ui-mail
-version: 0.2.0
+version: 0.2.1
 description: "Companion of the Hermes UI Mails plugin: reads mail threads, creates drafts, archives and labels threads through an MCP mail server you allow (ctx.call_mcp), summarises threads and drafts replies with a structured, tool-less completion (ctx.llm.complete_structured). Exposed as plugin.hermes-ui-mail.* RPC methods for Hermes UI."
 author: "Hermes UI"
 # No tools, no hooks: Hermes UI calls the RPC methods below over the gateway WebSocket.

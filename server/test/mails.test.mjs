@@ -13,7 +13,6 @@ import { createPluginCore } from '../src/plugins/core.mjs';
 import { loadBundledPlugins } from '../src/plugins/host.mjs';
 
 const PLUGINS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'plugins');
-const CAPS = ['storage', 'inbox', 'push', 'hermes.chat', 'hermes.rpc:hermes-ui-mail'];
 const NOW = Math.floor(Date.now() / 1000);
 const clone = (v) => JSON.parse(JSON.stringify(v));
 
@@ -103,7 +102,7 @@ async function setup({ settings = { server: 'mail', interval: 0 }, seed, ...opts
   const core = createPluginCore({
     plugins: [mails],
     deps: {
-      config: { load: () => ({ plugins: { mails: { enabled: true, granted: CAPS, settings } } }), save: () => {} },
+      config: { load: () => ({ plugins: { mails: { enabled: true, granted: mails.manifest.capabilities, settings: { connector: 'hermes', ...settings } } } }), save: () => {} },
       secrets: { get: () => null, has: () => false, set: () => {} },
       storage: () => ({ get: async (k) => clone(mem.get(k) ?? null), set: async (k, v) => { mem.set(k, clone(v)); }, delete: async (k) => { mem.delete(k); }, list: async () => [...mem.keys()] }),
       broadcast: () => {},

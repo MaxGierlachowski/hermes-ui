@@ -56,6 +56,8 @@ class MailService:
         self._tool_names = tool_names or (lambda server: [])
         self._tool_schema = tool_schema or (lambda server, tool: None)
         self._timeout = timeout
+        # (server, tool) -> argument names the server rejected as unknown: left out of later calls.
+        self._rejected: dict[tuple[str, str], set[str]] = {}
         self._detected: dict[str, dict] = {}
         self._labels: dict[str, tuple[float, list[dict]]] = {}
         self._clock = time.monotonic
@@ -75,10 +77,20 @@ class MailService:
 
     def _mcp(self, server: str, tool: str, args: dict, *, whole: bool = False, raw: bool = False) -> Any:
         args = adapters.fit_args(args, self._schema(server, tool))
-        try:
-            env = self._call(server, tool, args, self._timeout)
-        except PermissionError as exc:
-            raise AdapterError("not_allowed", f"{exc} (plugins.entries.{self._id}.mcp_allowlist)") from exc
+        dropped = self._rejected.setdefault((server, tool), set())
+        args = {k: v for k, v in args.items() if k not in dropped}
+        for _ in range(4):
+            try:
+                env = self._call(server, tool, args, self._timeout)
+            except PermissionError as exc:
+                raise AdapterError("not_allowed", f"{exc} (plugins.entries.{self._id}.mcp_allowlist)") from exc
+            # Without a schema the preset's names may not fit: an argument the server names as unknown is left
+            # out (and stays out for this server and tool) instead of failing every sync.
+            bad = adapters.rejected_arg(env, args)
+            if not bad:
+                break
+            dropped.add(bad)
+            args = {k: v for k, v in args.items() if k != bad}
         if raw:
             return env
         if whole and isinstance(env, dict) and env.get("truncated"):
@@ -184,6 +196,8 @@ class MailService:
                     raise
                 items += [x for x in adapters.first_list(data, op.get("items", [])) if isinstance(x, dict)]
                 token = adapters.next_page(data)
+                if token and self._rejected.get((server, op["tool"]), set()) & {"pageToken", "page_token", "cursor"}:
+                    break  # the server takes no page token: the same page would come again
                 if len(items) >= fetch or not token:
                     break
             items = items[:fetch]

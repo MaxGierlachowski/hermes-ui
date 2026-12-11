@@ -1,6 +1,7 @@
 // One plugin's settings, inside Settings → Plugins: a form generated from its manifest (string, number,
-// boolean, enum, list, secret), what it may do (capabilities), switching it on/off, and its upkeep (reload,
-// logs, remove). Secrets are write-only: the app shows whether one is set, never its value.
+// boolean, enum, list, secret; a field with `when` only while other fields have those values), what it may do
+// (capabilities), its account connection (oauth block, OAuthConnection), switching it on/off, and its upkeep
+// (reload, logs, remove). Secrets are write-only: the app shows whether one is set, never its value.
 import { useEffect, useMemo, useState } from 'react'
 import { Pressable, View } from 'react-native'
 import { ArrowLeft, Check, ChevronRight, KeyRound, RotateCw, Trash2, TriangleAlert } from 'lucide-react-native'
@@ -13,7 +14,7 @@ import { Switch } from '@/components/ui/switch'
 import { Segmented } from '@/components/ui/segmented'
 import { Notice } from '@/components/ui/notice'
 import { useConsent } from '@/components/plugins/PluginSettings'
-import { capabilityLabel, pluginIcon, reloadPlugin, updatePlugin } from '@/lib/plugins'
+import { capabilityLabel, pluginIcon, reloadPlugin, updatePlugin, whenHolds } from '@/lib/plugins'
 import { closeSettings } from '@/lib/nav'
 import { toast, useStore } from '@/lib/store'
 import { haptic } from '@/lib/haptics'
@@ -23,6 +24,7 @@ import { isWebDesktop as D } from '@/lib/web-input'
 import { SettingRow, SettingsGroup } from './parts'
 import { PluginState, SourceBadge, askRemove } from './PluginsSection'
 import { LogLines } from './LogsDialog'
+import { OAuthConnection } from './OAuthConnection'
 
 type Values = Record<string, unknown>
 const asText = (def: SettingDef, v: unknown) => (def.type === 'string[]' ? (Array.isArray(v) ? v.join('\n') : '') : v == null ? '' : String(v))
@@ -171,7 +173,7 @@ export function PluginSettingsPage({ id }: { id: string }) {
         {p.capabilities.map((c) => (
           <SettingRow
             key={c}
-            label={<Text className={cn(D ? 'text-dense' : 'text-sm', !p.granted.includes(c) && 'text-muted-foreground')}>{capabilityLabel(c)}</Text>}
+            label={<Text className={cn(D ? 'text-dense' : 'text-sm', !p.granted.includes(c) && 'text-muted-foreground')}>{capabilityLabel(c, p.oauth)}</Text>}
             description={<Text className="font-mono text-meta text-muted-foreground">{c}</Text>}
           >
             <Text className="text-xs text-muted-foreground">{p.granted.includes(c) ? t('erlaubt') : t('nicht erlaubt')}</Text>
@@ -185,7 +187,7 @@ export function PluginSettingsPage({ id }: { id: string }) {
       {p.settings.length > 0 && (
         <View className="gap-3" testID="plugin-settings-form">
           <SettingsGroup title={t('Einstellungen')}>
-            {p.settings.map((d) => (
+            {p.settings.filter((d) => whenHolds(d.when, values)).map((d) => (
               <Field
                 key={d.key}
                 def={d}
@@ -202,6 +204,8 @@ export function PluginSettingsPage({ id }: { id: string }) {
           </View>
         </View>
       )}
+
+      {!!p.oauth && whenHolds(p.oauth.when, values) && <OAuthConnection p={p} unsaved={dirty} />}
 
       <SettingsGroup title={t('Wartung')}>
         <SettingRow label={t('Neu laden')} description={t('Stoppt das Plugin, lädt seinen Code neu und startet es wieder, ohne das Backend neu zu starten.')}>

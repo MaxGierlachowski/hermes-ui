@@ -111,8 +111,11 @@ state the connector did not report.
     { "key": "mode", "type": "enum", "label": "Mode", "options": [{ "value": "calm", "label": "Calm" }] },
     { "key": "allowPublish", "type": "boolean", "label": "Allow publishing", "default": false },
     { "key": "tags", "type": "string[]", "label": "Tags" },
-    { "key": "token", "type": "secret", "label": "API token" }
+    { "key": "token", "type": "secret", "label": "API token" },
+    { "key": "server", "type": "string", "label": "Server", "when": { "mode": "calm" } }  // shown only while mode is calm
   ],
+  // only with the oauth capability (ADR 0024), see "Network and OAuth" below
+  "oauth": { "provider": "Example", "authorizeUrl": "https://login.example.com/authorize", "tokenUrl": "https://auth.example.com/token", "scopes": ["read"], "pkce": true, "clientIdSetting": "clientId", "clientSecretSetting": "clientSecret" },
   "requires": { "hermesPlugins": [] },   // informational: companion plugins in Hermes
   "dev": false                            // true = listed only with HERMES_UI_PLUGINS_DEV=on
 }
@@ -132,12 +135,36 @@ Granted all together when the user switches the plugin on; nothing else is avail
 | `push` | `ctx.push.notify({ title, body, item })` | A notification under the device switch "Plugins". Put no content in it ("3 new mails"), see [security.md](security.md#push-payloads) |
 | `hermes.chat` | `ctx.hermes.chat({ title, text })` → `{ sessionId }` | Create a prefilled Hermes chat in *New Task* (a draft): it runs only when the user sends it, so text built from outside content never reaches an agent with tools unseen. An action that returns `{ chat: { sessionId } }` opens it in the client |
 | `hermes.rpc:<companion>` | `ctx.hermes.rpc(companion, method, params, { timeoutMs })` | Call `plugin.<companion>.<method>` on the Hermes gateway (a companion Hermes plugin's `ctx.register_rpc`) |
+| `net:<host>` | `ctx.http.fetch(url, { method, headers, body, timeoutMs, oauth })` → `{ status, ok, headers, text }` | https to exactly that host (one capability per host, no wildcards); redirects only to declared hosts; 30 s default timeout (≤ 120 s), answers up to 25 MB, a string body up to 10 MB. `oauth: true` adds the plugin's access token and retries once after a 401 with a refreshed one |
+| `oauth` | `ctx.oauth.status()`, `ctx.oauth.token()`, `ctx.oauth.disconnect()` | An account connection described by the manifest's `oauth` block; the host runs the flow and keeps the tokens (see below) |
 
 Always available: `ctx.id`, `ctx.manifest`, `ctx.settings()` (values with defaults, no secrets),
 `ctx.secret(key)`, `ctx.hermes.connected()`, `ctx.emit(type, ids)` (`items` / `item` / `status`: clients
 refetch), `ctx.status(state, message)` (`ok`, `setup`, `error`, shown in Settings), `ctx.every(ms, fn)` and
 `ctx.after(ms, fn)` (timers that are cleared on stop and whose errors are logged, never thrown into the
 backend), `ctx.log.info/warn/error`.
+
+### Network and OAuth ([ADR 0024](decisions/0024-plugins-with-network-and-oauth.md))
+
+A plugin never uses `fetch` itself (the host refuses the module); it declares each host as `net:<host>` and
+calls `ctx.http.fetch`. To connect a user's account, add the `oauth` capability and an `oauth` block:
+
+| Field | |
+|---|---|
+| `provider` | Name shown in the settings and the consent dialog ("Google") |
+| `authorizeUrl`, `tokenUrl`, `revokeUrl?` | https; the hosts of `tokenUrl`, `revokeUrl` and `accountUrl` must be `net:` capabilities too |
+| `accountUrl?`, `accountField?` | Read once after connecting (GET with the token) to show "connected as …" (`accountField`: a path like `emailAddress`) |
+| `scopes` | Exactly what the plugin needs |
+| `pkce` | Always `true` (S256) |
+| `clientIdSetting`, `clientSecretSetting?` | A `string` and a `secret` setting of the plugin: the user's own OAuth client |
+| `extraParams?` | Extra query parameters for the consent page (e.g. `access_type: offline`) |
+| `when?` | Show the connection block only while these settings have these values |
+
+The settings page gets a *Connection* block: *Connect with <provider>* opens the consent page, whose redirect
+lands on the backend's loopback address (`/api/plugins/<id>/oauth/callback`, a one-time `state`); a device
+elsewhere pastes the address the browser ended up on. Tokens stay in `data/plugins/oauth.json`; refresh, the
+401 retry and *Reconnect* (setup state after `invalid_grant`) are the host's. After connecting or disconnecting
+the plugin restarts, or gets `oauthChanged(ctx, status)` when it defines that hook.
 
 ### `server.mjs`
 
@@ -262,8 +289,14 @@ Views take `?v=<viewVersion>&lang=de|en`.
 | DELETE | `/api/plugins/:id` | – | `{ ok }` (installed plugins only; bundled: 409) |
 | POST | `/api/plugins/:id/reload` | – | `PluginInfo` |
 | GET | `/api/plugins/:id/logs` | – | `{ logs: { at, level, message }[] }` (newest last, ≤ 200) |
+| POST | `/api/plugins/:id/oauth/start` | – | `{ url, redirectUri, expiresAt }` (the client opens `url`) |
+| GET | `/api/plugins/:id/oauth/callback` | `?code&state` (or `?error&state`) | an HTML page; **outside the auth gate**, only a valid, unused state counts (else 400) |
+| POST | `/api/plugins/:id/oauth/complete` | `{ url }`: the redirect address, pasted | `{ ok, account, plugin }` |
+| POST | `/api/plugins/:id/oauth/disconnect` | – | `{ ok, plugin }` (revoked at the provider when it can) |
 
-`PluginInfo.source` is `bundled` or `installed` (with `installed: { from, kind, at }`).
+`PluginInfo.source` is `bundled` or `installed` (with `installed: { from, kind, at }`). Plugins with an
+`oauth` block have `PluginInfo.oauth`: `{ provider, scopes, clientConfigured, connected, account,
+needsReconnect, error, connectedAt, redirectUri, when? }`, never a token.
 
 Status codes: 404 unknown or switched off (install: unknown or expired token), 409 refused (needs consent,
 capability not granted, approval invalid, expired or stale; install: an id of a bundled plugin, or already

@@ -43,7 +43,9 @@ PRESETS: dict[str, dict[str, Any]] = {
     # search_threads / get_thread / create_draft (+ send_message): a thread-based API.
     "threads": {
         "kind": "threads",
-        "list_threads": {"tools": ["search_threads", "list_threads"], "args": {"query": "{query}", "max_results": "{limit}", "page_token": "{page_token}"},
+        # camelCase like Google's Gmail MCP (pageSize / pageToken); a schema renames them for other servers, and an
+        # argument a server rejects by name is left out from then on (service.py), never guessed in another spelling.
+        "list_threads": {"tools": ["search_threads", "list_threads"], "args": {"query": "{query}", "pageSize": "{limit}", "pageToken": "{page_token}"},
                          "items": ["threads", "results", "items", "data"]},
         "get_thread": {"tools": ["get_thread", "read_thread"], "args": {"thread_id": "{thread_id}"},
                        "messages": ["messages", "thread.messages", "items"]},
@@ -167,6 +169,28 @@ def fit_args(args: dict, schema: Optional[dict]) -> dict:
         if target is not None and target not in out:
             out[target] = value
     return out
+
+
+# How servers name an argument they do not know ("Unknown name \"max_results\"", "unknown argument 'x'", …).
+_REJECTED = [
+    re.compile(r'Unknown name\s+\\?"([A-Za-z0-9_]+)\\?"', re.I),
+    re.compile(r"unknown (?:argument|parameter|field|property|key)s?\W{1,4}([A-Za-z0-9_]+)", re.I),
+    re.compile(r"unexpected (?:keyword )?argument\W{1,4}([A-Za-z0-9_]+)", re.I),
+    re.compile(r"(?:additional properties|extra inputs?)[^'\"]*['\"]([A-Za-z0-9_]+)['\"]", re.I),
+]
+
+
+def rejected_arg(envelope: Any, args: dict) -> Optional[str]:
+    """The argument of ``args`` that a failed call names as unknown, if any."""
+    if not isinstance(envelope, dict) or envelope.get("ok") is not False:
+        return None
+    err = envelope.get("error")
+    text = err if isinstance(err, str) else json.dumps(err)
+    for rx in _REJECTED:
+        for m in rx.finditer(text or ""):
+            if m.group(1) in args:
+                return m.group(1)
+    return None
 
 
 def choose_format(schema: Optional[dict], prefer: tuple[str, ...] = ("minimal", "metadata")) -> Optional[str]:

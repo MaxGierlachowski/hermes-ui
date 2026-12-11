@@ -1,8 +1,17 @@
 # hermes-ui-mail
 
 The Hermes half of the Hermes UI **Mails** plugin (`server/plugins/mails/`, [ADR 0015](../../docs/decisions/0015-plugin-host.md)).
-Hermes UI holds no mail credentials and no model keys: it asks this plugin, over the Hermes gateway
-WebSocket, to read threads, summarise them and create drafts.
+Hermes UI holds no model keys: it asks this plugin, over the Hermes gateway WebSocket, to summarise threads,
+propose actions and draft replies, and (with the connector *Hermes*) to read threads and create drafts.
+
+**Two connectors** (Hermes UI → Settings → Plugins → Mails → *Mailbox connection*):
+
+- **Google (Gmail API)**, recommended for Gmail and Google Workspace: the Mails plugin keeps its own Gmail
+  connection (OAuth, scope `gmail.modify`, [ADR 0024](../../docs/decisions/0024-plugins-with-network-and-oauth.md)).
+  This companion then only does the AI work (`analyze`, `classify_labels`, with the thread passed in by Hermes UI);
+  it never touches the mailbox, and no mail MCP server or `mcp_allowlist` is needed. Setup (Google Cloud project,
+  Gmail API, consent screen, a *Desktop app* OAuth client, connecting): [docs/features.md → Mails](../../docs/features.md#mails).
+- **Hermes (MCP server)**, for any other mail server: everything below.
 
 - Mailbox access only through `ctx.call_mcp` to **one MCP server you allow** in Hermes
   (`plugins.entries.hermes-ui-mail.mcp_allowlist`, default: none).
@@ -114,6 +123,8 @@ Without them Mails works as before: *Archive* clears the card on the board only,
 
 ## Install (on the machine where Hermes runs)
 
+Needed for both connectors (the AI half). With *Google*, skip the `mcp_allowlist` and step 4's server name.
+
 1. Copy this folder to `~/.hermes/plugins/hermes-ui-mail` (or `hermes plugins install <path>`).
 2. In `~/.hermes/config.yaml`:
 
@@ -131,6 +142,15 @@ Without them Mails works as before: *Archive* clears the card on the board only,
    then *Sync now* in the Mails tab. "Find servers" shows which servers Hermes has and which are allowed.
 
 Check it: `hermes plugins validate hermes-plugins/hermes-ui-mail` (from the Hermes UI repository).
+
+## Argument names
+
+Servers name their arguments differently (`max_results`, `pageSize`, `limit`, …). When Hermes knows a tool's
+input schema, preset arguments are renamed to the schema's names (`fit_args`). Without a schema (a parked or
+lazily loaded MCP session) the preset's names go out as they are; the thread preset uses Google's camelCase
+(`pageSize`, `pageToken`). An argument the server rejects by name ("Unknown name \"max_results\"", "unknown
+argument 'x'") is left out and stays out for that server and tool; nothing is guessed in another spelling.
+Version 0.2.1 fixed a sync that failed every time against such a server.
 
 ## Tests
 

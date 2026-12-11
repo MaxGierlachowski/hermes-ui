@@ -31,7 +31,11 @@ def _tool_schema(server: str, tool: str):
     for name in registry.get_tool_names_for_toolset(f"mcp-{server}"):
         if name == tool or name.endswith("_" + tool):
             schema = registry.get_schema(name) or {}
-            params = schema.get("parameters") if isinstance(schema, dict) else None
+            if isinstance(schema, dict) and isinstance(schema.get("function"), dict):
+                schema = schema["function"]  # OpenAI tool format
+            if not isinstance(schema, dict):
+                return None
+            params = schema.get("parameters") or schema.get("input_schema") or schema.get("inputSchema")
             return params if isinstance(params, dict) else None
     return None
 

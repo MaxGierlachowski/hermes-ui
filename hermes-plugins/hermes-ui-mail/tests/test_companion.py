@@ -51,7 +51,7 @@ class ThreadServer:
             return {"ok": False, "error": f"unknown tool {tool}"}
         if tool == "search_threads":
             items = [{"id": t["id"], "subject": t["subject"], "labelIds": t["labelIds"], "messages": t["messages"]} for t in self.threads.values()]
-            return {"ok": True, "result": json.dumps({"threads": items[: args.get("max_results", 50)]})}
+            return {"ok": True, "result": json.dumps({"threads": items[: args.get("pageSize", 50)]})}
         if tool == "get_thread":
             t = self.threads.get(args.get("thread_id"))
             return {"ok": True, "result": {"thread": t}} if t else {"ok": False, "error": "not found"}
@@ -425,6 +425,44 @@ class PagingTest(unittest.TestCase):
         self.assertEqual(calls[0]["pageSize"], 15)
         self.assertTrue(all(c["pageSize"] <= 8 for c in calls[2:]))
         self.assertIn("pageToken", calls[-1])
+
+
+class RejectedArgsTest(unittest.TestCase):
+    """Hermes passes no schema (the tool is parked or scoped): a strict server rejects an argument by name. It is
+    left out from then on instead of failing every sync (the bug of a Google-style server and ``max_results``)."""
+
+    def strict_google(self, seen):
+        def server(tool, args):
+            seen.append((tool, dict(args)))
+            unknown = [k for k in args if k not in {"query", "pageSize", "pageToken", "threadId"}]
+            if unknown:
+                return {"ok": False, "error": f'Invalid JSON payload received. Unknown name "{unknown[0]}": Cannot find field.'}
+            if tool == "search_threads":
+                return {"ok": True, "result": {"threads": [{"id": "t1", "messages": [{"id": "m1", "sender": "alex@example.com", "subject": "Lunch", "date": ISO(60)}]}]}}
+            return {"ok": True, "result": {"id": "t1", "messages": []}}
+        return server
+
+    def test_preset_uses_page_size_and_never_max_results(self):
+        seen = []
+        ctx = FakeCtx({"mail": self.strict_google(seen)}, ["mail"])
+        out = service(ctx, tools={"mail": ["search_threads", "get_thread", "create_draft"]}).list_threads({"server": "mail", "query": "in:inbox", "limit": 5})
+        self.assertTrue(out["ok"], out)
+        self.assertEqual(seen[0][1], {"query": "in:inbox", "pageSize": 5})
+        self.assertFalse(any("max_results" in a for _, a in seen))
+
+    def test_a_rejected_argument_is_dropped_and_remembered(self):
+        seen = []
+        server = self.strict_google(seen)
+        ctx = FakeCtx({"mail": lambda tool, args: server(tool, args)}, ["mail"])
+        svc = MailService(call_mcp=lambda s, t, a, timeout: ctx.call_mcp(s, t, a, timeout=timeout), llm=lambda: ctx.llm, read_config=lambda: {},
+                          tool_names=lambda server: ["search_threads", "get_thread", "create_draft"])
+        self.assertEqual(svc._mcp("mail", "search_threads", {"query": "x", "max_results": 3}, whole=True)["threads"][0]["id"], "t1")
+        self.assertEqual([a for _, a in seen], [{"query": "x", "max_results": 3}, {"query": "x"}])
+        svc._mcp("mail", "search_threads", {"query": "y", "max_results": 3}, whole=True)
+        self.assertEqual(seen[-1][1], {"query": "y"})  # not sent again
+        self.assertEqual(adapters.rejected_arg({"ok": False, "error": "unknown argument 'foo'"}, {"foo": 1}), "foo")
+        self.assertIsNone(adapters.rejected_arg({"ok": False, "error": "quota exceeded"}, {"foo": 1}))
+        self.assertIsNone(adapters.rejected_arg({"ok": True}, {"foo": 1}))
 
 
 class LabelServer:

@@ -1501,6 +1501,10 @@ const server = http.createServer(async (req, res) => {
       return send(res, 201, { ok: true, id: item.id });
     }
 
+    // ---- a plugin's OAuth redirect (ADR 0024): the provider sends the browser here without our cookie; only a
+    // valid, one-time state of that plugin is accepted (src/plugins/oauth.mjs) ----
+    if ((m0 = p.match(/^\/api\/plugins\/([a-z][a-z0-9-]{0,39})\/oauth\/callback$/)) && req.method === 'GET') return plugins.oauthCallback(req, res, { url, id: m0[1] });
+
     const auth = authorized(req, url);
     if (!auth) return send(res, 401, { error: 'unauthorized' });
     // Who did something, for logs and inbox entries: the paired device, the proxy's user or "token".

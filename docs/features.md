@@ -316,12 +316,46 @@ with the board's meaning; the finer status is a badge on the card:
   *Do it with Hermes* per proposed action, *Archive*, *Done*, and the original messages.
 - A new message in a thread puts it back to *New* and analyses it again. A draft that goes to addresses not
   in the thread is flagged.
-- Any mail MCP server Hermes has: the companion Hermes plugin `hermes-ui-mail` maps the operations to the
-  server's tools (presets by tool names, or your own mapping). Setup and the mapping format:
-  [hermes-plugins/hermes-ui-mail/README.md](../hermes-plugins/hermes-ui-mail/README.md). Without the companion
-  the tab explains the setup.
-- Sync every N minutes (setting) or *Sync now*; inbox only by default, last N days, at most N threads; cached
-  threads are dropped after the retention time. A push says how many new threads there are, nothing more.
+- **Two ways to the mailbox** (setting *Mailbox connection*):
+  - **Google (Gmail API):** the plugin keeps its own connection to Gmail ([ADR 0024](decisions/0024-plugins-with-network-and-oauth.md)).
+    It syncs every minute and reads only what changed since the last sync (Gmail's history), so a thread you
+    archive, label or delete in Gmail, or a new message, shows on the board within a minute. Archive, labels,
+    drafts and sending go straight to Gmail; Hermes is only used for the summary, the actions and the draft,
+    and the mailbox keeps working while Hermes is away. Setup below.
+  - **Hermes (MCP server):** any mail MCP server Hermes has, through the companion Hermes plugin
+    `hermes-ui-mail`, which maps the operations to the server's tools (presets by tool names, or your own
+    mapping); syncs at most every 5 minutes. Setup and the mapping format:
+    [hermes-plugins/hermes-ui-mail/README.md](../hermes-plugins/hermes-ui-mail/README.md). Without the companion
+    the tab explains the setup.
+  - The AI work needs the companion `hermes-ui-mail` in Hermes either way.
+- Sync every N minutes (setting, default 1) or *Sync now*; inbox only by default, last N days, at most N
+  threads; cached threads are dropped after the retention time. A push says how many new threads there are,
+  nothing more.
+
+**Connecting Google, step by step** (once; you use an OAuth client of your own, Hermes UI ships none):
+
+1. [Google Cloud console](https://console.cloud.google.com/): create a project (or pick one) and enable the
+   **Gmail API** (APIs & Services → Library).
+2. **OAuth consent screen** (Google Auth Platform → Branding / Audience):
+   - A **Google Workspace** account: user type **Internal**. No verification, and refresh tokens do not
+     expire on their own.
+   - A personal Gmail account: **External**, publishing status **Testing**, and add yourself as a test user.
+     ⚠ In *Testing*, Google lets refresh tokens expire after **7 days**: Mails then shows *Reconnect Google*
+     and you connect again. Publishing the app ("In production") avoids that; Google then shows an
+     "unverified app" warning for the restricted Gmail scope, which you can accept for your own account.
+   - Scope: `https://www.googleapis.com/auth/gmail.modify` (read, labels and archive, drafts, send; no
+     permanent delete).
+3. **Credentials → Create credentials → OAuth client ID**, type **Desktop app**. A desktop client accepts the
+   redirect to the backend's loopback address (`http://127.0.0.1:<port>/api/plugins/mails/oauth/callback`)
+   without registering it.
+4. Hermes UI → Settings → Plugins → **Mails**: *Mailbox connection* **Google**, enter the **client ID** and
+   **client secret**, *Save*, then **Connect with Google** in the *Connection* block and allow access in the
+   browser. The block shows *Connected as <your address>*.
+   - On a phone (or any device that is not the backend's machine) the browser ends on an error page after
+     allowing access, because the redirect points to the backend's machine. Copy the address from the address
+     bar and paste it into *Paste the redirect URL* → *Complete*.
+5. Switching from *Hermes* to *Google*: existing cards stay (Gmail thread ids are the same); the first sync
+   lists the inbox once, later ones read only the changes. *Disconnect* revokes the access at Google.
 
 **The mailbox follows the board** (needs a mail server whose tools can change labels, see the companion's README):
 

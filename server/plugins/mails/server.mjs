@@ -1,7 +1,10 @@
-// Mails: the inbox as a board, one card per thread (ADR 0015 §6). Mailbox access and AI work live in Hermes:
-// every call goes to the companion Hermes plugin hermes-ui-mail (ctx.hermes.rpc), which reads and drafts
-// through the MCP server the user allowed and summarises with a tool-less structured completion. This module
-// keeps the board state, the cache and the flow, on the board's own columns with the board's meaning
+// Mails: the inbox as a board, one card per thread (ADR 0015 §6, ADR 0024). The mailbox is reached through a
+// connector (connectors.mjs): "google" is the plugin's own Gmail connection (REST API, OAuth through the host,
+// history-based sync), "hermes" the companion Hermes plugin hermes-ui-mail and the MCP server the user allowed
+// there. AI work (summary, actions, draft, labels) always goes to the companion, which summarises with a
+// tool-less structured completion; with "google" Hermes never touches the mailbox, and sync, archive and send
+// keep working while it is away. This module keeps the board state, the cache and the flow, on the board's
+// own columns with the board's meaning
 // (ADR 0007, NACHTRAG-1); the fine status is a badge:
 //   New      a new thread or a new message, not analysed yet
 //   Doing    Hermes works: analysing, proposing again after feedback, creating the draft, sending
@@ -13,8 +16,7 @@
 // only labels the plugin set itself are ever removed. Archiving is internal: reversible, nothing is sent,
 // deleted, trashed, marked as spam or as read.
 import { definePlugin, boardView, detailView, PluginError, plainText } from '../../src/plugins/api.mjs';
-
-const COMPANION = 'hermes-ui-mail';
+import { MailError, rpc, adapterOf, connector, googleSync, isGoogle, labelsDue, GOOGLE_CAPS, STATE_PER_SYNC } from './connectors.mjs';
 // By hand, like the board (Doing is Hermes' own); moving a card to New analyses it again.
 const MOVES = { new: ['done'], doing: ['done'], waiting: ['new', 'done'], done: ['new', 'waiting'] };
 const STAGE_TONE = { proposed: 'warning', revised: 'warning', drafted: 'success', sent: 'success', error: 'danger', archived: 'muted', archived_elsewhere: 'info', ignored: 'muted' };
@@ -22,10 +24,10 @@ const STAGE_TONE = { proposed: 'warning', revised: 'warning', drafted: 'success'
 const OLD = { proposed: ['waiting', 'proposed'], revise: ['doing', 'revised'], drafted: ['waiting', 'drafted'], sent: ['done', 'sent'], ignored: ['done', 'ignored'] };
 const MAX_ACTIONS = 6;
 const ANALYSE_PER_RUN = 5;
-// Per sync: threads the list no longer returns whose state in the mailbox is checked; analysed threads without a
-// label decision yet that get one (a label-only classification).
-const STATE_PER_SYNC = 20;
+// Per run: analysed threads without a label decision yet that get one (a label-only classification).
 const LABEL_BACKFILL_PER_RUN = 5;
+// The companion's mailbox calls cost a whole MCP round trip: it syncs at most this often (google polls the cheap history).
+const HERMES_MIN_INTERVAL = 5;
 const LEFT = ['archived', 'archived_elsewhere', 'ignored'];
 
 const TEXT = {
@@ -46,6 +48,9 @@ const TEXT = {
     noArchive: 'This mail server cannot archive: "Archive" only clears the card on the board.', companionOld: 'Update the Hermes plugin hermes-ui-mail to archive and set labels in the mailbox.',
     boardOnly: 'Archived on the board only: the thread is still in your inbox.', elsewhere: 'Done in your mailbox: the thread is no longer in the inbox (archived, deleted or moved there).',
     labelFailed: 'Labels could not be set: {error}',
+    setupGoogle: 'Connect your Google account', setupGoogleText: 'Mails reads and sends through the Gmail API with an OAuth client of your own:\n\n1. In the Google Cloud console create a project, enable the **Gmail API** and set up the OAuth consent screen.\n2. Create an OAuth client of type **Desktop app**.\n3. Enter its client ID and secret in Settings → Plugins → Mails, save, then **Connect with Google**.\n\nStep by step: hermes-plugins/hermes-ui-mail/README.md.',
+    connectGoogle: 'Google is not connected', connectGoogleText: 'Connect your account in Settings → Plugins → Mails (Connect with Google). Until then the board shows the last sync.',
+    reconnectGoogle: 'Reconnect Google', scopeGoogle: 'Google did not grant access to Gmail', apiDisabled: 'The Gmail API is not enabled', network: 'Gmail cannot be reached',
     setupServer: 'Choose a mail server', setupServerText: 'Set the **mail MCP server** in Settings → Plugins → Mails. It is the name of a server in Hermes (`mcp_servers`) that this plugin may use.\n\n"Find servers" lists the servers Hermes has and which ones are allowed.',
     setupCompanion: 'The Hermes plugin hermes-ui-mail is missing', setupCompanionText: 'Mails reads your mailbox through Hermes. Install the companion once on the Hermes machine:\n\n1. Copy `hermes-plugins/hermes-ui-mail` from the Hermes UI repository to `~/.hermes/plugins/hermes-ui-mail`.\n2. `hermes plugins enable hermes-ui-mail` (the running gateway loads it).\n3. Allow your mail server, a deliberate choice: `hermes config set plugins.entries.hermes-ui-mail.mcp_allowlist \'[<server>]\'`, then "Sync now".\n\nDetails: hermes-plugins/hermes-ui-mail/README.md.',
     setupAllow: 'Hermes does not allow this mail server yet', setupAllowText: 'Hermes lets the companion use only the MCP servers you allow. To allow {server} (and only it), run on the Hermes machine:\n\n```sh\nhermes config set plugins.entries.hermes-ui-mail.mcp_allowlist \'[{server}]\'\n```\n\nHermes reads it on the next call; then "Sync now". Or in `~/.hermes/config.yaml`:\n\n```yaml\nplugins:\n  entries:\n    hermes-ui-mail:\n      mcp_allowlist: [{server}]\n```',
@@ -74,6 +79,9 @@ const TEXT = {
     noArchive: 'Postfach kann nicht archivieren – „Archivieren“ erledigt nur im Board.', companionOld: 'Aktualisiere das Hermes-Plugin hermes-ui-mail, um im Postfach zu archivieren und Labels zu setzen.',
     boardOnly: 'Nur im Board archiviert: der Thread liegt noch im Posteingang.', elsewhere: 'Im Postfach erledigt: der Thread ist nicht mehr im Posteingang (dort archiviert, gelöscht oder verschoben).',
     labelFailed: 'Labels konnten nicht gesetzt werden: {error}',
+    setupGoogle: 'Google-Konto verbinden', setupGoogleText: 'Mails liest und sendet über die Gmail-API mit einem eigenen OAuth-Client:\n\n1. In der Google-Cloud-Console ein Projekt anlegen, die **Gmail API** aktivieren und den OAuth-Zustimmungsbildschirm einrichten.\n2. Einen OAuth-Client vom Typ **Desktop-App** anlegen.\n3. Client-ID und Secret unter Einstellungen → Plugins → Mails eintragen, speichern, dann **Mit Google verbinden**.\n\nSchritt für Schritt: hermes-plugins/hermes-ui-mail/README.md.',
+    connectGoogle: 'Google ist nicht verbunden', connectGoogleText: 'Verbinde dein Konto unter Einstellungen → Plugins → Mails („Mit Google verbinden“). Bis dahin zeigt das Board den letzten Abgleich.',
+    reconnectGoogle: 'Google neu verbinden', scopeGoogle: 'Google hat keinen Zugriff auf Gmail erlaubt', apiDisabled: 'Die Gmail API ist nicht aktiviert', network: 'Gmail ist nicht erreichbar',
     setupServer: 'Mail-Server wählen', setupServerText: 'Trage in Einstellungen → Plugins → Mails den **Mail-MCP-Server** ein: den Namen eines Servers in Hermes (`mcp_servers`), den dieses Plugin nutzen darf.\n\n„Server suchen“ zeigt, welche Server Hermes hat und welche erlaubt sind.',
     setupCompanion: 'Das Hermes-Plugin hermes-ui-mail fehlt', setupCompanionText: 'Mails liest dein Postfach über Hermes. Installiere das Begleit-Plugin einmal auf dem Hermes-Rechner:\n\n1. `hermes-plugins/hermes-ui-mail` aus dem Hermes-UI-Repository nach `~/.hermes/plugins/hermes-ui-mail` kopieren.\n2. `hermes plugins enable hermes-ui-mail` (der laufende Gateway lädt es).\n3. Deinen Mail-Server freigeben, eine bewusste Entscheidung: `hermes config set plugins.entries.hermes-ui-mail.mcp_allowlist \'[<server>]\'`, dann „Jetzt synchronisieren“.\n\nDetails: hermes-plugins/hermes-ui-mail/README.md.',
     setupAllow: 'Hermes erlaubt diesen Mail-Server noch nicht', setupAllowText: 'Hermes lässt das Begleit-Plugin nur die MCP-Server nutzen, die du freigibst. Um {server} (und nur ihn) freizugeben, auf dem Hermes-Rechner:\n\n```sh\nhermes config set plugins.entries.hermes-ui-mail.mcp_allowlist \'[{server}]\'\n```\n\nHermes liest das beim nächsten Aufruf; dann „Jetzt synchronisieren“. Oder in `~/.hermes/config.yaml`:\n\n```yaml\nplugins:\n  entries:\n    hermes-ui-mail:\n      mcp_allowlist: [{server}]\n```',
@@ -91,8 +99,9 @@ const tx = (lang, key, vars = {}) => String((TEXT[lang] || TEXT.en)[key] ?? TEXT
 // ---------- state ----------
 // state: { threads: { [id]: Thread }, lastSync, error: { kind, message } | null,
 //          caps: { send, preset, archive, unarchive, labels, unlabel, create_label, old (companion without caps) },
-//          labels: [{ id, name, system }] (the mailbox's, refreshed every sync) }
-// Thread: { id, subject, from, participants, lastDate, lastMessageId, unread, snippet, messageCount, messageIds, labels (ids),
+//          labels: [{ id, name, system }] (the mailbox's), labelsAt,
+//          gmail: { q, historyId } | null (google: the search and the history cursor of the last sync) }
+// Thread: { id, subject, from, participants, lastDate, lastMessageId, unread, snippet, messageCount, messageIds, labels (ids), historyId (google),
 //           column (new | doing | waiting | done),
 //           stage (proposed | revised | drafted | sent | error | archived | archived_elsewhere | null),
 //           queued (analyse | revise | null: work for the analysis run), busy (draft | send | null),
@@ -115,6 +124,7 @@ async function load(ctx) {
       t.labelDecision ??= null; t.appliedLabels ??= []; t.labelError ??= null;
     }
     run.state.labels ??= [];
+    run.state.gmail ??= null;
   }
   return run.state;
 }
@@ -136,32 +146,21 @@ function key(id) {
   return `t-${h.toString(16)}-${id.length}`;
 }
 const now = () => Math.floor(Date.now() / 1000);
-const adapterOf = (s) => ({ preset: s.adapter || 'auto', ...(s.adapter === 'custom' ? { mapping: s.mapping || '{}' } : {}) });
-
-class MailError extends Error {
-  constructor(kind, message) { super(message); this.kind = kind; }
-}
-
-/** A companion call; `{ok: false, error}` answers and RPC failures become MailErrors with a kind. */
-async function rpc(ctx, method, params, timeoutMs = 120_000) {
-  if (!ctx.hermes.connected()) throw new MailError('offline', 'Hermes gateway not connected');
-  let r;
-  try {
-    r = await ctx.hermes.rpc(COMPANION, method, params, { timeoutMs });
-  } catch (err) {
-    const msg = String(err?.message || err);
-    if (/unknown method|method not found|-32601|not available on this|no such method|not loaded/i.test(msg)) throw new MailError('companion_missing', msg);
-    if (/not connected|connection closed/i.test(msg)) throw new MailError('offline', msg);
-    throw new MailError('rpc_error', msg);
-  }
-  if (r && r.ok === false) throw new MailError(r.error?.kind || 'error', r.error?.message || 'error');
-  return r || {};
-}
+const SETUP_KINDS = ['no_server', 'companion_missing', 'not_allowed', 'unknown_tools', 'no_preset', 'tool_missing', 'bad_mapping', 'google_setup', 'not_connected', 'scope', 'api_disabled'];
 
 function setup(ctx, st, err) {
   st.error = { kind: err.kind || 'error', message: String(err.message || err).slice(0, 500) };
-  if (['no_server', 'companion_missing', 'not_allowed', 'unknown_tools', 'no_preset', 'tool_missing', 'bad_mapping'].includes(st.error.kind)) ctx.status('setup', st.error.message);
+  if (SETUP_KINDS.includes(st.error.kind)) ctx.status('setup', st.error.message);
   else if (st.error.kind !== 'offline') ctx.status('error', st.error.message);
+}
+
+/** Google: a client id and a connection, else the setup step that is missing (null = ready). */
+async function googleReady(ctx, s) {
+  if (!String(s.googleClientId || '').trim()) return new MailError('google_setup', 'Enter the Google OAuth client ID and secret, then connect Google');
+  const o = await ctx.oauth.status();
+  if (o.needsReconnect) return new MailError('not_connected', `Reconnect Google${o.account ? ` (${o.account})` : ''} in Settings → Plugins → Mails`);
+  if (!o.connected) return new MailError('not_connected', 'Connect Google in Settings → Plugins → Mails');
+  return null;
 }
 
 // ---------- sync and analysis ----------
@@ -170,6 +169,7 @@ async function sync(ctx) {
   run.syncing = true;
   try {
     const s = ctx.settings();
+    if (isGoogle(s)) return await syncGoogle(ctx, s);
     if (!s.server.trim()) {
       await change(ctx, (st) => setup(ctx, st, new MailError('no_server', 'no mail server set')));
       return { n: 0, fresh: 0 };
@@ -186,47 +186,15 @@ async function sync(ctx) {
       return { n: 0, fresh: 0 };
     }
     const { count: fresh, seen } = await change(ctx, (st) => {
-      st.error = null;
       // A companion of the first version answers without caps: it can neither archive nor label nor check states.
       const c = r.caps && typeof r.caps === 'object' ? r.caps : null;
       st.caps = { send: !!r.send, preset: r.preset || null, archive: !!c?.archive, unarchive: !!c?.unarchive, labels: !!c?.labels, unlabel: !!c?.unlabel, create_label: !!c?.create_label, old: !c };
-      st.lastSync = now();
-      let count = 0;
-      const seen = new Set();
-      for (const t of Array.isArray(r.threads) ? r.threads : []) {
-        if (!t?.id) continue;
-        const id = String(t.id).slice(0, 300);
-        seen.add(id);
-        const meta = {
-          subject: String(t.subject || '').slice(0, 300), from: String(t.from || '').slice(0, 300), participants: (t.participants || []).slice(0, 30).map(String),
-          lastDate: t.last_date || null, unread: !!t.unread, snippet: String(t.snippet || '').slice(0, 300), messageCount: Number(t.message_count) || 1,
-          messageIds: Array.isArray(t.message_ids) ? t.message_ids.map(String).slice(-30) : null, labels: (t.labels || []).slice(0, 20).map(String), seenAt: now(),
-          ...((t.labels || []).some((x) => String(x).toUpperCase() === 'INBOX') ? { inInbox: true } : {}),
-        };
-        const old = st.threads[id];
-        const last = String(t.last_message_id || `${id}@${t.last_date}`);
-        const fresh = { column: 'new', stage: null, queued: 'analyse', busy: null, analysis: null, analysisError: null, feedback: [], draft: null, draftId: null, draftAt: null, sentAt: null,
-          boardOnly: false, archiveError: null, labelDecision: null, labelError: null };
-        if (!old) {
-          st.threads[id] = { id, ...meta, lastMessageId: last, ...fresh, inInbox: meta.inInbox ?? null, stateAt: 0, appliedLabels: [], rev: 1 };
-          count++;
-        } else if (old.lastMessageId !== last) {
-          // A new message: back to New, analysed again with the whole thread (also from Done).
-          Object.assign(old, meta, { lastMessageId: last, ...fresh, inInbox: meta.inInbox ?? null, rev: old.rev + 1 });
-          count++;
-        } else Object.assign(old, meta);
-      }
-      // Retention: threads no list has shown for retentionDays go, with their cached messages.
-      const cut = now() - s.retentionDays * 86400;
-      for (const [id, t] of Object.entries(st.threads)) {
-        if (!seen.has(id) && (t.seenAt || 0) < cut) { delete st.threads[id]; ctx.storage.delete(key(id)).catch(() => {}); }
-      }
-      return { count, seen };
+      st.gmail = null; // the companion's sync: a later switch to google starts with a full list
+      const out = upsert(st, r.threads);
+      retain(ctx, st, s, out.seen);
+      return out;
     });
-    ctx.status('ok');
-    ctx.emit('items');
-    if (fresh > 0 && s.notify) await ctx.push.notify({ title: 'Mails', body: fresh === 1 ? tx(run.lang, 'pushOne') : tx(run.lang, 'pushNew', { n: fresh }) }).catch(() => {});
-    await refreshLabels(ctx, s);
+    await synced(ctx, s, fresh);
     const closed = await reconcile(ctx, s, seen);
     ctx.after(0, () => analyse(ctx));
     return { n: Object.keys(run.state.threads).length, fresh, closed };
@@ -235,15 +203,101 @@ async function sync(ctx) {
   }
 }
 
-/** The mailbox's labels, once per sync (names for the cards, the list Hermes picks from). */
+/** The connector's thread summaries into the board: new → New; a new message → New again (also from Done). */
+function upsert(st, list) {
+  st.error = null;
+  st.lastSync = now();
+  let count = 0;
+  const seen = new Set();
+  for (const t of Array.isArray(list) ? list : []) {
+    if (!t?.id) continue;
+    const id = String(t.id).slice(0, 300);
+    seen.add(id);
+    const meta = {
+      subject: String(t.subject || '').slice(0, 300), from: String(t.from || '').slice(0, 300), participants: (t.participants || []).slice(0, 30).map(String),
+      lastDate: t.last_date || null, unread: !!t.unread, snippet: String(t.snippet || '').slice(0, 300), messageCount: Number(t.message_count) || 1,
+      messageIds: Array.isArray(t.message_ids) ? t.message_ids.map(String).slice(-30) : null, labels: (t.labels || []).slice(0, 20).map(String), seenAt: now(),
+      ...(t.history_id ? { historyId: String(t.history_id) } : {}),
+      ...((t.labels || []).some((x) => String(x).toUpperCase() === 'INBOX') ? { inInbox: true } : {}),
+    };
+    const old = st.threads[id];
+    const last = String(t.last_message_id || `${id}@${t.last_date}`);
+    const fresh = { column: 'new', stage: null, queued: 'analyse', busy: null, analysis: null, analysisError: null, feedback: [], draft: null, draftId: null, draftAt: null, sentAt: null,
+      boardOnly: false, archiveError: null, labelDecision: null, labelError: null };
+    if (!old) {
+      st.threads[id] = { id, ...meta, lastMessageId: last, ...fresh, inInbox: meta.inInbox ?? null, stateAt: 0, appliedLabels: [], rev: 1 };
+      count++;
+    } else if (old.lastMessageId !== last) {
+      // A new message: back to New, analysed again with the whole thread (also from Done).
+      Object.assign(old, meta, { lastMessageId: last, ...fresh, inInbox: meta.inInbox ?? null, rev: old.rev + 1 });
+      count++;
+    } else Object.assign(old, meta);
+  }
+  return { count, seen };
+}
+
+/** Retention: threads no sync has shown for retentionDays go, with their cached messages. */
+function retain(ctx, st, s, seen) {
+  const cut = now() - s.retentionDays * 86400;
+  for (const [id, t] of Object.entries(st.threads)) {
+    if (!seen.has(id) && (t.seenAt || 0) < cut) { delete st.threads[id]; ctx.storage.delete(key(id)).catch(() => {}); }
+  }
+}
+
+async function synced(ctx, s, fresh) {
+  ctx.status('ok');
+  ctx.emit('items');
+  if (fresh > 0 && s.notify) await ctx.push.notify({ title: 'Mails', body: fresh === 1 ? tx(run.lang, 'pushOne') : tx(run.lang, 'pushNew', { n: fresh }) }).catch(() => {});
+  await refreshLabels(ctx, s);
+}
+
+/**
+ * Google: the plugin's own Gmail connection. The first sync lists the search, later ones read the history
+ * (connectors.mjs googleSync); changes made in Gmail (archived, labelled, deleted, a new message) show on
+ * the next poll. Hermes is not needed for this; analyses wait for it.
+ */
+async function syncGoogle(ctx, s) {
+  const missing = await googleReady(ctx, s);
+  if (missing) {
+    await change(ctx, (st) => setup(ctx, st, missing));
+    return { n: 0, fresh: 0 };
+  }
+  let r;
+  try {
+    r = await googleSync(ctx, s, await load(ctx));
+  } catch (err) {
+    await change(ctx, (st) => setup(ctx, st, err));
+    if (!['not_connected', 'network'].includes(err.kind)) {
+      const day = new Date().toISOString().slice(0, 10);
+      await ctx.inbox.add({ title: `Mails: ${tx(run.lang, 'failed')}`, text: String(err.message).slice(0, 300), level: 'error', key: `sync-${err.kind}-${day}` }).catch(() => {});
+    }
+    return { n: 0, fresh: 0 };
+  }
+  const { count: fresh } = await change(ctx, (st) => {
+    st.caps = { ...GOOGLE_CAPS };
+    const out = upsert(st, r.threads);
+    // Unchanged threads of a full list count as seen (their historyId did not move): retention keeps them.
+    for (const id of r.seen) if (st.threads[id]) st.threads[id].seenAt = now();
+    st.gmail = r.cursor;
+    if (r.full) retain(ctx, st, s, r.seen);
+    return out;
+  });
+  await synced(ctx, s, fresh);
+  const todo = Object.keys(r.states).map((id) => ({ id, rev: run.state.threads[id]?.rev })).filter((x) => x.rev != null);
+  const closed = await applyStates(ctx, todo, r.states, r.checked);
+  ctx.after(0, () => analyse(ctx));
+  return { n: Object.keys(run.state.threads).length, fresh, closed };
+}
+
+/** The mailbox's labels (names for the cards, the list Hermes picks from): every sync, google every 10 minutes. */
 async function refreshLabels(ctx, s) {
   const st = await load(ctx);
-  if (!st.caps?.labels) return;
+  if (!st.caps?.labels || !labelsDue(s, st, now())) return;
   try {
-    const r = await rpc(ctx, 'list_labels', { server: s.server.trim(), adapter: adapterOf(s) });
-    const labels = (Array.isArray(r.labels) ? r.labels : []).filter((x) => x?.id).slice(0, 500)
+    const list = await connector(ctx, s, st).listLabels();
+    const labels = (Array.isArray(list) ? list : []).filter((x) => x?.id).slice(0, 500)
       .map((x) => ({ id: String(x.id).slice(0, 200), name: String(x.name || x.id).slice(0, 200), system: !!x.system }));
-    await change(ctx, (st2) => { st2.labels = labels; });
+    await change(ctx, (st2) => { st2.labels = labels; st2.labelsAt = now(); });
   } catch (err) {
     ctx.log.warn(`list_labels: ${err.message}`);
   }
@@ -264,22 +318,27 @@ async function reconcile(ctx, s, seen) {
     .slice(0, STATE_PER_SYNC)
     .map((t) => ({ id: t.id, rev: t.rev, messageIds: t.messageIds })); // a snapshot: the answer counts only if nothing changed meanwhile
   if (!todo.length) return 0;
-  let r;
+  let states;
   try {
-    r = await rpc(ctx, 'thread_state', { server: s.server.trim(), adapter: adapterOf(s), threads: todo.map((t) => ({ thread_id: t.id, ...(t.messageIds ? { message_ids: t.messageIds } : {}) })) }, 300_000);
+    states = await connector(ctx, s, st).threadState(todo);
   } catch (err) {
     ctx.log.warn(`thread_state: ${err.message}`);
     return 0;
   }
-  const states = r.states && typeof r.states === 'object' ? r.states : {};
+  return applyStates(ctx, todo, states, todo.map((t) => t.id));
+}
+
+/** Threads that are no longer in the inbox (or gone) → Done, badge "Done in mailbox"; the rest stays. `checked`: stamp stateAt. */
+async function applyStates(ctx, todo, states, checked = []) {
   const closed = await change(ctx, (st2) => {
     const ids = [];
+    for (const id of checked) if (st2.threads[id]) st2.threads[id].stateAt = now();
     for (const { id, rev } of todo) {
       const t = st2.threads[id];
       const x = states[id];
       if (!t) continue;
-      t.stateAt = now();
       if (!x?.known) continue;
+      if (t.column === 'done' && t.rev === rev && (x.exists === false || x.in_inbox === false)) { t.inInbox = false; continue; } // already Done: only the mailbox state
       if (t.rev !== rev || t.column === 'done' || t.column === 'doing' || t.busy) continue; // changed meanwhile: next sync
       if (x.exists !== false && x.in_inbox !== false) { t.inInbox = true; continue; }
       Object.assign(t, { column: 'done', stage: 'archived_elsewhere', queued: null, busy: null, inInbox: false, boardOnly: false, rev: t.rev + 1 });
@@ -382,12 +441,12 @@ async function applyLabels(ctx, id) {
   const have = new Set(labelNames(st, t).map(lower));
   const add = d.names.filter((n) => !have.has(lower(n)));
   const remove = st.caps.unlabel ? t.appliedLabels.filter((n) => !d.names.some((x) => lower(x) === lower(n)) && have.has(lower(n))) : [];
-  const base = { server: s.server.trim(), adapter: adapterOf(s), thread_id: id };
+  const c = connector(ctx, s, st);
   let added = [];
   let error = null;
   try {
-    if (add.length) added = (await rpc(ctx, 'label', { ...base, labels: add, create: !!(s.createLabels && st.caps.create_label) })).labels || [];
-    if (remove.length) await rpc(ctx, 'unlabel', { ...base, labels: remove });
+    if (add.length) added = (await c.label(t, add, !!(s.createLabels && st.caps.create_label))) || [];
+    if (remove.length) await c.unlabel(t, remove);
   } catch (err) {
     error = String(err.message || err).slice(0, 300);
   }
@@ -441,8 +500,7 @@ async function fullThread(ctx, t, s) {
   const k = key(t.id);
   const cached = await ctx.storage.get(k);
   if (cached?.id === t.id && cached.lastMessageId === t.lastMessageId) return cached.thread;
-  const r = await rpc(ctx, 'get_thread', { server: s.server.trim(), adapter: adapterOf(s), thread_id: t.id, ...(t.messageIds ? { message_ids: t.messageIds } : {}) });
-  const thread = r.thread || { id: t.id, subject: t.subject, participants: t.participants, messages: [] };
+  const thread = (await connector(ctx, s, await load(ctx)).getThread(t)) || { id: t.id, subject: t.subject, participants: t.participants, messages: [] };
   await ctx.storage.set(k, { id: t.id, lastMessageId: t.lastMessageId, thread });
   return thread;
 }
@@ -461,6 +519,15 @@ const clock = (secs, lang) => (secs ? new Date(secs * 1000).toLocaleString(lang 
 
 function notice(st, s, lang) {
   const e = st.error;
+  if (isGoogle(s)) {
+    if (!e) return undefined;
+    if (e.kind === 'google_setup') return { tone: 'info', title: tx(lang, 'setupGoogle'), text: tx(lang, 'setupGoogleText') };
+    if (e.kind === 'not_connected') return { tone: 'warning', title: tx(lang, /Reconnect/.test(e.message) ? 'reconnectGoogle' : 'connectGoogle'), text: tx(lang, 'connectGoogleText') };
+    if (e.kind === 'scope') return { tone: 'warning', title: tx(lang, 'scopeGoogle'), text: e.message };
+    if (e.kind === 'api_disabled') return { tone: 'warning', title: tx(lang, 'apiDisabled'), text: e.message };
+    if (e.kind === 'network') return { tone: 'muted', title: tx(lang, 'network'), text: tx(lang, 'offlineText') };
+    return { tone: 'danger', title: tx(lang, 'failed'), text: e.message };
+  }
   if (!s.server.trim()) return { tone: 'info', title: tx(lang, 'setupServer'), text: tx(lang, 'setupServerText'), buttons: [{ action: 'servers', label: tx(lang, 'servers'), style: 'secondary' }] };
   if (!e) return undefined;
   if (e.kind === 'companion_missing') return { tone: 'warning', title: tx(lang, 'setupCompanion'), text: tx(lang, 'setupCompanionText') };
@@ -479,9 +546,14 @@ export default definePlugin({
     // A draft or a send that a stop cut off: your turn again (queued analyses run with the first sync).
     await change(ctx, (st) => { for (const t of Object.values(st.threads)) if (t.column === 'doing' && !t.queued) Object.assign(t, { column: 'waiting', busy: null }); });
     // Threads left in New / Revising by a stop are analysed by the first sync's run.
-    if (ctx.settings().interval > 0) ctx.every(ctx.settings().interval * 60_000, () => sync(ctx));
+    const s = ctx.settings();
+    const every = s.interval > 0 ? (isGoogle(s) ? s.interval : Math.max(HERMES_MIN_INTERVAL, s.interval)) : 0;
+    if (every) ctx.every(every * 60_000, () => sync(ctx));
     ctx.after(0, () => sync(ctx));
-    if (!ctx.settings().server.trim()) ctx.status('setup', 'no mail server set');
+    if (isGoogle(s)) {
+      const missing = await googleReady(ctx, s);
+      if (missing) ctx.status('setup', missing.message);
+    } else if (!s.server.trim()) ctx.status('setup', 'no mail server set');
   },
 
   async board(ctx, { lang }) {
@@ -620,7 +692,7 @@ export default definePlugin({
         const draft = cleanDraft(input.draft, currentDraft(t));
         const back = t.column;
         await busy(ctx, item, 'draft');
-        const r = await rpc(ctx, 'create_draft', { server: s.server.trim(), adapter: adapterOf(s), thread_id: t.id, draft, reply_to_message_id: t.lastMessageId, ...(t.messageIds ? { message_ids: t.messageIds } : {}) })
+        const r = await connector(ctx, s, await load(ctx)).createDraft(t, draft)
           .catch((err) => idle(ctx, item, back).then(() => fail(err)));
         await change(ctx, (st) => {
           const x = st.threads[item];
@@ -655,7 +727,7 @@ export default definePlugin({
         const { thread, ...draft } = prepared.content;
         const back = t?.column || 'waiting';
         await busy(ctx, item, 'send');
-        await rpc(ctx, 'send', { server: s.server.trim(), adapter: adapterOf(s), thread_id: thread, draft, reply_to_message_id: t?.lastMessageId, ...(t?.messageIds ? { message_ids: t.messageIds } : {}) })
+        await connector(ctx, s, await load(ctx)).send({ ...(t || {}), id: thread }, draft)
           .catch((err) => idle(ctx, item, back).then(() => fail(err)));
         // A send you confirmed is a deliberate act of yours: Done (ADR 0007), with the badge Gesendet.
         await change(ctx, (st) => {
@@ -711,6 +783,7 @@ export default definePlugin({
     servers: {
       effect: 'internal',
       async run(ctx, { lang }) {
+        if (isGoogle(ctx.settings())) return { message: tx(lang, 'connectGoogleText') };
         const r = await rpc(ctx, 'servers', {}).catch(fail);
         const list = Array.isArray(r.servers) ? r.servers : [];
         const allowed = list.filter((x) => x.allowed).map((x) => x.name);
@@ -722,7 +795,7 @@ export default definePlugin({
 });
 
 function fail(err) {
-  if (err instanceof MailError) throw new PluginError(err.kind === 'companion_missing' ? 'hermes-ui-mail is not installed in Hermes' : err.message, 409);
+  if (err instanceof MailError || err?.kind) throw new PluginError(err.kind === 'companion_missing' ? 'hermes-ui-mail is not installed in Hermes' : err.message, 409);
   throw err;
 }
 
@@ -750,7 +823,7 @@ async function archiveThread(ctx, item, lang, { auto = false } = {}) {
   if (!t) throw new PluginError(tx(lang, 'notFound'), 404);
   if ((t.column === 'doing' || t.busy) && !auto) throw new PluginError('Hermes is still working on this thread', 409);
   const mailbox = !!st.caps?.archive && t.inInbox !== false;
-  if (mailbox) await rpc(ctx, 'archive', { server: s.server.trim(), adapter: adapterOf(s), thread_id: t.id, ...(t.messageIds ? { message_ids: t.messageIds } : {}) }).catch(fail);
+  if (mailbox) await connector(ctx, s, st).archive(t).catch(fail);
   const out = await change(ctx, (st2) => {
     const x = st2.threads[item];
     if (!x) return false;
@@ -771,7 +844,7 @@ async function archiveAfterDone(ctx, item, lang) {
   if (!t || !s.archiveOnDone || !st.caps?.archive || t.inInbox === false) return null;
   let error = null;
   try {
-    await rpc(ctx, 'archive', { server: s.server.trim(), adapter: adapterOf(s), thread_id: t.id, ...(t.messageIds ? { message_ids: t.messageIds } : {}) });
+    await connector(ctx, s, st).archive(t);
   } catch (err) {
     error = tx(lang, 'archiveFailed', { error: String(err.message || err).slice(0, 200) });
   }
@@ -791,7 +864,7 @@ async function unarchiveThread(ctx, item, lang) {
   }
   let error = null;
   try {
-    await rpc(ctx, 'unarchive', { server: s.server.trim(), adapter: adapterOf(s), thread_id: t.id, ...(t.messageIds ? { message_ids: t.messageIds } : {}) });
+    await connector(ctx, s, st).unarchive(t);
   } catch (err) {
     error = tx(lang, 'unarchiveFailed', { error: String(err.message || err).slice(0, 200) });
   }

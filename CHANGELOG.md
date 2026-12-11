@@ -5,6 +5,36 @@ tagged `vX.Y.Z` (backend tarball, web app zip, desktop DMG; [docs/releasing.md](
 store builds of the phone app `app-vX.Y.Z` (version and build number in `app/version.json`; up to 0.3.0:
 `mobile-app-vX.Y.Z`). Desktop pre-releases before 0.4.0 were tagged `desktop-spike-N`.
 
+## 0.5.0 – 2026-12-11
+
+**Backend changed** (deploy the backend; update the companion `hermes-ui-mail` to 0.2.1 in Hermes).
+
+### Plugins: network and OAuth capabilities (ADR 0024)
+- **`net:<host>`**: `ctx.http.fetch` to declared https hosts only (also after redirects), with timeout and size
+  limits; the lint still refuses a bare `fetch`.
+- **`oauth`**: a manifest `oauth` block; the backend runs the authorization-code flow with PKCE and a one-time
+  state, the redirect to its own loopback address (`/api/plugins/:id/oauth/callback`, the only plugin route
+  outside the auth gate), keeps the tokens in `data/plugins/oauth.json` (0600, never sent to clients),
+  refreshes them, asks to reconnect after `invalid_grant` and revokes on disconnect. `ctx.oauth.status/token/disconnect`.
+- **Settings:** a *Connection* block (connected as …, connect, disconnect, paste the redirect address on a
+  device without loopback); settings fields with `when` show only for the chosen option; the consent dialog
+  names hosts and the account.
+
+### Mails 0.3.0: its own Gmail connection
+- Setting *Mailbox connection*: **Google** (Gmail REST API, scope `gmail.modify`) or **Hermes** (the companion
+  and an MCP server, as before; the default, so an update changes nothing until you switch).
+- Google: first a full list, then only Gmail's history every minute; archived, labelled, deleted threads and
+  new messages show within a minute. Archive, labels, drafts in the thread (In-Reply-To, References) and
+  sending with the approval go straight to Gmail; Hermes does only the AI work, and the mailbox keeps working
+  while Hermes is away. Backoff on 429/5xx.
+- The update asks for consent to the new capabilities (`oauth`, `net:gmail.googleapis.com`,
+  `net:oauth2.googleapis.com`): Mails waits until you agree in Settings → Plugins → Mails.
+- Default sync interval 1 minute (Hermes connector: at most every 5 minutes).
+
+### Companion hermes-ui-mail 0.2.1
+- The thread preset lists with `pageSize` / `pageToken`; an argument a server rejects by name is left out and
+  remembered instead of failing every sync (`Unknown name "max_results"`). Tool schemas in OpenAI format are read.
+
 ## App 0.6.0 (build 9) – 2026-12-04
 
 Phone app (Android/iOS) build from `main` after the one-codebase merge (0.4.0). Everything the app

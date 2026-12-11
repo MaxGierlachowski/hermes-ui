@@ -22,7 +22,8 @@
 //   });
 //
 // ctx (capability-gated, see docs/plugins.md): id, settings(), secret(key), storage, inbox, push,
-// hermes.{connected, chat (a draft chat the user starts), rpc}, emit(type, ids), status(state, message), every(ms, fn), after(ms, fn), log.
+// hermes.{connected, chat (a draft chat the user starts), rpc}, http.fetch (net:<host>), oauth.{status, token, disconnect},
+// emit(type, ids), status(state, message), every(ms, fn), after(ms, fn), log.
 
 export const VIEW_VERSION = 1;
 export const PLUGIN_API_VERSION = 1;
@@ -44,7 +45,7 @@ export class PluginError extends Error {
   }
 }
 
-const HOOKS = ['start', 'stop', 'board', 'detail', 'move', 'settingsChanged'];
+const HOOKS = ['start', 'stop', 'board', 'detail', 'move', 'settingsChanged', 'oauthChanged'];
 
 /** Checks the shape of a plugin definition and returns it frozen. */
 export function definePlugin(def) {
