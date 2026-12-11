@@ -74,7 +74,6 @@ Phone app (Android/iOS) build from `main` after Hermes UI 0.6.0. Everything the 
   fallback for connecting from the phone.
 - **Plugins:** the consent dialog lists network hosts, the OAuth account and scopes, and the new
   `hermes.llm` capability; settings fields can depend on another setting (`when`).
-- **Models:** model options work again without a profile id (gateway rejected it as invalid params).
 - Needs backend 0.6.0 or later for Mails.
 
 ## App 0.6.0 (build 9) – 2026-12-04
