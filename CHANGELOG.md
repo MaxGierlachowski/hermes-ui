@@ -65,6 +65,18 @@ it in Hermes. Needs a Hermes gateway with `llm.oneshot`.
 - The thread preset lists with `pageSize` / `pageToken`; an argument a server rejects by name is left out and
   remembered instead of failing every sync (`Unknown name "max_results"`). Tool schemas in OpenAI format are read.
 
+## App 0.7.0 (build 10) – 2026-12-11
+
+Phone app (Android/iOS) build from `main` after Hermes UI 0.6.0. Everything the app gained since
+`app-v0.6.0-beta`:
+- **Mails:** the plugin connects to the mailbox itself (Gmail API + OAuth, ADR 0024/0025). Settings show a
+  "Connection" block (connect / connected as … / reconnect / disconnect) and a "paste the redirect URL"
+  fallback for connecting from the phone.
+- **Plugins:** the consent dialog lists network hosts, the OAuth account and scopes, and the new
+  `hermes.llm` capability; settings fields can depend on another setting (`when`).
+- **Models:** model options work again without a profile id (gateway rejected it as invalid params).
+- Needs backend 0.6.0 or later for Mails.
+
 ## App 0.6.0 (build 9) – 2026-12-04
 
 Phone app (Android/iOS) build from `main` after the one-codebase merge (0.4.0). Everything the app
