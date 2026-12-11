@@ -1,7 +1,7 @@
 {
   "id": "mails",
   "name": "Mails",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "apiVersion": 1,
   "description": "Your inbox as a board: one card per thread, a summary of the whole thread, proposed actions and a reply draft from Hermes. Approve it as a draft, send it (if allowed), archive it, or give feedback and get a new proposal. The plugin connects to your mail provider itself (today Google: Gmail API, OAuth, scope gmail.modify), so changes made in Gmail show within a minute. Hermes only does the AI work on the thread the plugin hands it, as a completion without tools; it never reads mail itself.",
   "icon": "mail",

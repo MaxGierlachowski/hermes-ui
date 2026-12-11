@@ -201,12 +201,13 @@ const envKey = (id, key) => `HERMES_UI_PLUGIN_${id}_${key}`.toUpperCase().replac
  * @param {(ev: object) => void} o.notify  push (server.mjs notify())
  * @param {{ connected: boolean, call(method: string, params: object, timeoutMs?: number): Promise<unknown> }} o.gateway
  * @param {(o: { title?: string, text: string }) => string} o.createDraft  a Hermes chat in New Task that starts when the user sends it
+ * @param {(id: string) => string | null} [o.findChat]  the chat's current id (a started draft → its session), null when it is gone
  * @param {(level: string, id: string, msg: string) => void} [o.log]
  * @param {typeof fetch} [o.fetch]  for URL installs and plugins' ctx.http.fetch (tests inject one)
  * @param {Partial<typeof INSTALL_LIMITS>} [o.limits]
  * @param {() => number} [o.now]
  */
-export async function createPluginHost({ cfg, broadcast, inbox, notify, gateway, createDraft, log: logFn, fetch: fetchImpl = globalThis.fetch, limits: limitsIn, now = Date.now }) {
+export async function createPluginHost({ cfg, broadcast, inbox, notify, gateway, createDraft, findChat = () => null, log: logFn, fetch: fetchImpl = globalThis.fetch, limits: limitsIn, now = Date.now }) {
   const log = logFn || ((level, id, msg) => (level === 'error' ? console.error : level === 'warn' ? console.warn : console.log)(`plugin ${id}: ${msg}`));
   const off = {
     async http(req, res, { path: p, send }) {
@@ -324,6 +325,7 @@ export async function createPluginHost({ cfg, broadcast, inbox, notify, gateway,
       hermes: {
         connected: () => !!gateway.connected,
         chat: async ({ title, text }) => ({ sessionId: createDraft({ title, text }) }),
+        findChat: async (id) => { const sid = findChat(id); return sid ? { sessionId: sid } : null; },
         call: (method, params, timeoutMs) => gateway.call(method, params, timeoutMs),
       },
       hash: (s) => crypto.createHash('sha256').update(s).digest('hex'),

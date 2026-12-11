@@ -122,6 +122,12 @@ describe('plugin host over HTTP', () => {
     assert.equal(s.session.column, 'new');
     assert.equal(s.session.draft, true);
     assert.match(s.messages[0].text, /About "Water the plants"/);
+    // Again: the same chat (ctx.hermes.findChat); discarded, the next one is new.
+    assert.equal((await req('POST', '/api/plugins/example/items/item-1/actions/chat', {})).json.chat.sessionId, r.json.chat.sessionId);
+    assert.equal((await req('POST', `/api/sessions/${encodeURIComponent(r.json.chat.sessionId)}/column`, { column: 'done' })).json.removed, r.json.chat.sessionId);
+    const again = (await req('POST', '/api/plugins/example/items/item-1/actions/chat', {})).json.chat.sessionId;
+    assert.match(again, /^draft:/);
+    assert.notEqual(again, r.json.chat.sessionId);
   });
 
   test('a capability the plugin did not ask for is refused', async () => {
@@ -429,6 +435,38 @@ describe('board columns of a plugin board', () => {
     const fromView = await withPlugin(tab, boardView({ columns: [{ id: 'x', label: 'X' }], cards: [] }));
     assert.deepEqual(fromView.columns.map((c) => c.id), ['x']);
     assert.ok(validateManifest({ id: 'cols', name: 'C', version: '1.0.0', apiVersion: 1, capabilities: [], tabs: [{ ...tab, columns: [{ id: 'Bad!', label: 'x' }] }] }, 'cols').length);
+  });
+});
+
+describe('ctx.hermes.findChat (capability hermes.chat)', () => {
+  async function withChat({ caps = ['hermes.chat'], findChat, arg }) {
+    const manifest = { id: 'chats', name: 'Chats', version: '1.0.0', apiVersion: 1, capabilities: caps, tabs: [{ id: 'chats', label: 'Chats', view: 'board' }] };
+    const asked = [];
+    const c = createPluginCore({
+      plugins: [{ manifest, definition: definePlugin({ board: async () => boardView({ cards: [] }), tabActions: { go: { effect: 'internal', run: async (ctx) => ({ message: JSON.stringify(await ctx.hermes.findChat(arg)) }) } } }) }],
+      deps: {
+        dev: true, config: { load: () => ({ plugins: { chats: { enabled: true, granted: caps, settings: {} } } }), save: () => {} },
+        secrets: { get: () => null, has: () => false, set: () => {} }, storage: () => ({}), broadcast: () => {},
+        inbox: () => null, push: () => null, audit: () => null,
+        hermes: { connected: () => true, chat: async () => ({}), call: async () => ({}), ...(findChat ? { findChat: async (id) => { asked.push(id); return findChat(id); } } : {}) },
+        hash: (s) => s, token: () => 't', log: () => {},
+      },
+    });
+    await c.startAll();
+    return { r: await c.handle('POST', '/api/plugins/chats/tabs/chats/actions/go', {}), asked };
+  }
+
+  test('the chat under its current id (a started draft followed), null when gone; refused without hermes.chat', async () => {
+    const started = await withChat({ arg: 'draft:1', findChat: () => ({ sessionId: 'sess-1', extra: 'x' }) });
+    assert.equal(started.r.body.message, JSON.stringify({ sessionId: 'sess-1' }));
+    assert.deepEqual(started.asked, ['draft:1']);
+    assert.equal((await withChat({ arg: 'draft:2', findChat: () => null })).r.body.message, 'null');
+    const bad = await withChat({ arg: 42, findChat: () => ({ sessionId: 'x' }) });
+    assert.equal(bad.r.body.message, 'null');
+    assert.deepEqual(bad.asked, []);
+    assert.equal((await withChat({ arg: 'draft:3' })).r.body.message, 'null');
+    const none = await withChat({ caps: ['storage'], arg: 'draft:1', findChat: () => ({ sessionId: 'x' }) });
+    assert.match(none.r.body.error, /capability hermes\.chat not granted/);
   });
 });
 

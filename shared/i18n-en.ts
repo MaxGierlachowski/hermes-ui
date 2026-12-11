@@ -613,6 +613,8 @@ export const EN: Record<string, string> = {
   'Die neue Version möchte mehr dürfen. Bestätige das in den Einstellungen unter Plugins.': 'The new version asks for more. Confirm it in Settings under Plugins.',
   'Diese Karte lässt sich nicht verschieben.': 'This card cannot be moved.',
   'Dieser Abschnitt braucht eine neuere Version der App.': 'This section needs a newer version of the app.',
+  '{n} von {m} ausgewählt': '{n} of {m} selected',
+  'Feedback': 'Feedback',
   'Dieses Backend bietet keine Plugins an.': 'This backend offers no plugins.',
   'Ein Eintrag pro Zeile': 'One entry per line',
   'Einschalten': 'Switch on',

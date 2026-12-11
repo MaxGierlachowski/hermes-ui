@@ -1105,9 +1105,19 @@ async function startDraft(draftId) {
   const loadMedia = (m) => m && { type: m.type, name: m.name, data: fs.readFileSync(board.mediaPath(...m.url.split('/').slice(-2).map(decodeURIComponent))).toString('base64') };
   const id = await startSession({ title: d.title, text: d.text, test: d.test, ...modelChoice(d), images: (d.images || []).map(loadMedia), audio: loadMedia(d.audio) });
   delete board.data.drafts[draftId];
+  // Remembered so a plugin that opened the draft finds its chat again (ctx.hermes.findChat); the newest 500.
+  board.data.started[draftId] = { id, at: Date.now() };
+  const old = Object.keys(board.data.started);
+  for (const k of old.slice(0, Math.max(0, old.length - 500))) delete board.data.started[k];
   board.save();
   broadcast('removed', { id: draftId });
   return id;
+}
+
+/** A chat by the id it was opened with: a draft not started yet, the session a started draft became, or null when gone. */
+function chatOf(id) {
+  if (id.startsWith('draft:') && !board.data.drafts[id]) id = board.data.started[id]?.id || id;
+  return cardById(id) ? id : null;
 }
 
 // ---------- inbox + notifications (across all chats) ----------
@@ -1212,6 +1222,7 @@ if (automations) {
 const plugins = await createPluginHost({
   cfg, broadcast, inbox, notify, gateway,
   createDraft: ({ title, text }) => createDraft({ title: title || '', text }).id,
+  findChat: (id) => chatOf(id),
 });
 
 function recordRequest(sid, pr) {

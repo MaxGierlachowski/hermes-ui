@@ -273,11 +273,35 @@ export type BoardView = {
 
 export type DraftValue = { to: string; cc: string; subject: string; body: string }
 
+/** A checklist's value in an action's input (under the section's id): every item, ticked or not, with its feedback ('' when none). */
+export type ChecklistValue = { items: Record<string, { checked: boolean; feedback: string }>; note: string }
+
+/** The value a checklist starts with: the items ticked as the plugin says, no feedback. */
+export function initialChecklist(s: { items: { id: string; checked?: boolean }[]; selectable?: boolean; defaultChecked?: boolean }): ChecklistValue {
+  return { items: Object.fromEntries((s.items || []).map((it) => [it.id, { checked: s.selectable ? (it.checked ?? !!s.defaultChecked) : true, feedback: '' }])), note: '' }
+}
+/** Whether a checklist has inputs (and so needs an id): checkboxes, feedback fields or buttons of its own. */
+export const checklistHasInput = (s: { selectable?: boolean; itemFeedback?: unknown; note?: unknown; buttons?: unknown[] }) => !!(s.selectable || s.itemFeedback || s.note || s.buttons?.length)
+
 export type DetailSection =
   | { type: 'markdown'; id?: string; title?: string; text: string }
   | { type: 'facts'; id?: string; title?: string; items: { label: string; value: string }[] }
   | { type: 'messages'; id?: string; title?: string; collapsed?: boolean; messages: { id: string; from: string; to?: string; date?: number; text: string }[] }
-  | { type: 'checklist'; id?: string; title?: string; items: { id: string; title: string; text?: string; button?: ButtonDef }[] }
+  /**
+   * A list of items. `selectable`: each item gets a checkbox (starting at `defaultChecked`, else unticked; an item's
+   * `checked` wins), `itemFeedback` a small text field per item (folded until opened), `note` one text field for
+   * the whole list, `buttons` run actions for the whole list. With any of these, `id` is required: every action's
+   * input carries the list under it as ChecklistValue. Clients without these fields show the plain list.
+   */
+  | {
+    type: 'checklist'; id?: string; title?: string
+    items: { id: string; title: string; text?: string; button?: ButtonDef; checked?: boolean }[]
+    selectable?: boolean
+    defaultChecked?: boolean
+    itemFeedback?: { label?: string; placeholder?: string }
+    note?: { label?: string; placeholder?: string }
+    buttons?: ButtonDef[]
+  }
   /** Editable reply draft; its current value goes into every action's input under `id`. */
   | { type: 'draft'; id: string; title?: string; value: DraftValue; editable?: boolean }
   /** A text field bound to one action (its text goes into that action's input under `id`). */
