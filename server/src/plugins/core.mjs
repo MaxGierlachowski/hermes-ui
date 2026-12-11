@@ -117,7 +117,7 @@ const isClientError = (err) => (err?.name === 'PluginError' || err instanceof Pl
  * @param {{ manifest: object, definition?: object, error?: string, source?: 'bundled' | 'installed', installed?: { from: string, kind: string, at: number } | null }[]} o.plugins
  *   loaded plugins (error = could not load)
  * @param {object} o.deps  adapters: config {load, save}, secrets {get, set, has}, storage(id), broadcast(event, data),
- *   inbox(entry), push(msg), audit(entry), hermes {connected(), chat({title,text}), call(method, params, timeoutMs)},
+ *   inbox(entry), push(msg), audit(entry), hermes {connected(), chat({title,text}), findChat(sessionId), call(method, params, timeoutMs)},
  *   hash(string) → hex, token() → string, now() → ms, log(level, id, msg), timers?, dev?, hookTimeoutMs?, actionTimeoutMs?,
  *   reload?(id) → a freshly loaded plugin (POST /api/plugins/:id/reload; without it: stop + start),
  *   fetch?(url, init, { allow(host), timeoutMs }) → { status, ok, headers, text } (net:<host>, https only, bounded; ADR 0024),
@@ -265,6 +265,14 @@ export function createPluginCore({ plugins, deps }) {
           need('hermes.chat');
           if (typeof text !== 'string' || !text.trim()) throw new PluginError('hermes.chat: text is required');
           return deps.hermes.chat({ title: title ? String(title).slice(0, 120) : undefined, text: text.slice(0, 100_000) });
+        },
+        // A chat this plugin opened before, if it still exists: { sessionId } (a draft that was started since is
+        // followed to its session), else null (deleted or discarded). Lets an item link its chat instead of opening another.
+        findChat: async (sessionId) => {
+          need('hermes.chat');
+          if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 200) return null;
+          const r = deps.hermes.findChat ? await deps.hermes.findChat(sessionId) : null;
+          return r?.sessionId ? { sessionId: String(r.sessionId) } : null;
         },
         // One stateless completion without tools (the gateway's llm.oneshot): text in, text out. `task` picks
         // Hermes' auxiliary.<task> settings (model, timeout); outside content in `input` cannot make anything act.

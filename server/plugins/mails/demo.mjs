@@ -64,7 +64,7 @@ const PICK = { kickoff: ['Projekte'], review: ['Kunden'], party: ['Privat'], inv
 const PROPOSALS = {
   kickoff: {
     summary: 'Lena schlägt das Projekt-Kickoff für nächste Woche vor (Dienstag oder Mittwoch vormittags, ca. 90 Minuten, bei ihr im Büro). Tom bevorzugt Mittwoch und bringt die Quartalszahlen mit. Offen ist deine Zusage für einen Termin.',
-    proposed_actions: [{ title: 'Mittwoch vormittag zusagen', why: 'Tom kann Dienstag nicht, Mittwoch passt beiden.' }, { title: 'Termin im Kalender eintragen', why: '90 Minuten, bei Lena im Büro.' }],
+    proposed_actions: [{ title: 'Mittwoch vormittag zusagen', why: 'Tom kann Dienstag nicht, Mittwoch passt beiden.' }, { title: 'Termin im Kalender eintragen', why: '90 Minuten, bei Lena im Büro.' }, { title: 'Tom um die Quartalszahlen vorab bitten', why: 'Er bringt sie mit; vorab lässt sich die Agenda planen.' }],
     needs_reply: true,
     draft: { to: 'lena.berger@example.com', cc: 'tom.krueger@example.com', subject: 'Re: Termin für das Projekt-Kickoff', body: 'Hallo Lena, hallo Tom,\n\nMittwoch vormittag passt mir gut. Wie wäre es mit 10:00 Uhr bei euch im Büro?\n\nViele Grüße' },
     language: 'de',

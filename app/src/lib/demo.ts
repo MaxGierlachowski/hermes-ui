@@ -403,6 +403,7 @@ export class DemoBackend implements Backend {
       emit: (event, data) => this.emit(event, data),
       addInbox: (item) => { this.data.items.unshift(item); this.emit('inbox-item', item); this.emitInbox() },
       startChat: (title, text) => this.startChat(title, text),
+      hasChat: (id) => this.data.sessions.has(id),
     })
   }
 

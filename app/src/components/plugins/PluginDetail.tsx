@@ -5,12 +5,13 @@
 import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react'
 import { ActivityIndicator, Modal, Pressable, ScrollView, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { AlertTriangle, ArrowLeft, CheckCircle2, ChevronDown, ChevronRight, Circle, Columns3, Info, RefreshCw, ShieldCheck, X } from 'lucide-react-native'
-import type { ButtonDef, DetailSection, DetailView, DraftValue, NoticeDef } from '@shared/plugins'
+import { AlertTriangle, ArrowLeft, CheckCircle2, ChevronDown, ChevronRight, Circle, Columns3, Info, MessageSquare, RefreshCw, ShieldCheck, X } from 'lucide-react-native'
+import { checklistHasInput, initialChecklist, type ButtonDef, type ChecklistValue, type DetailSection, type DetailView, type DraftValue, type NoticeDef } from '@shared/plugins'
 import { Text } from '@/components/ui/text'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { Input } from '@/components/ui/input'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Notice } from '@/components/ui/notice'
 import { SectionLabel } from '@/components/ui/section-label'
 import { DIALOG, OVERLAY } from '@/components/ui/dialog'
@@ -30,8 +31,12 @@ import { shadow } from '@/lib/shadow'
 type Confirm = { title: string; text?: string; details?: string; confirmLabel: string; external: boolean }
 type Inputs = Record<string, unknown>
 
-/** The editable values a view starts with: drafts as given, feedback fields empty. */
-const initialInputs = (view: DetailView | null): Inputs => Object.fromEntries((view?.sections || []).flatMap((s): [string, unknown][] => (s.type === 'draft' ? [[s.id, { ...s.value }]] : s.type === 'feedback' ? [[s.id, '']] : [])))
+/** The editable values a view starts with: drafts as given, feedback fields empty, checklists ticked as the plugin says. */
+const initialInputs = (view: DetailView | null): Inputs => Object.fromEntries((view?.sections || []).flatMap((s): [string, unknown][] => (
+  s.type === 'draft' ? [[s.id, { ...s.value }]]
+    : s.type === 'feedback' ? [[s.id, '']]
+      : s.type === 'checklist' && s.id && checklistHasInput(s) ? [[s.id, initialChecklist(s)]]
+        : [])))
 
 const VARIANT = { primary: 'default', secondary: 'outline', destructive: 'destructive', ghost: 'ghost' } as const
 
@@ -110,6 +115,75 @@ function Draft({ s, value, onChange }: { s: Extract<DetailSection, { type: 'draf
   )
 }
 
+type ChecklistSection = Extract<DetailSection, { type: 'checklist' }>
+
+/** One item to tick: the checkbox with the title (the whole row toggles), and its own feedback, folded until opened. */
+function ChecklistItem({ s, it, value, onChange, busy, onRun, first }: { s: ChecklistSection; it: ChecklistSection['items'][number]; value: { checked: boolean; feedback: string }; onChange: (v: { checked: boolean; feedback: string }) => void; busy: string | null; onRun: (b: ButtonDef) => void; first: boolean }) {
+  const [open, setOpen] = useState(!!value.feedback)
+  const label = s.itemFeedback?.label || t('Feedback')
+  const toggle = () => onChange({ ...value, checked: !value.checked })
+  return (
+    <View className={cn('gap-2', D ? 'px-3 py-2.5' : 'px-3 py-3', !first && 'border-t border-border')} testID="plugin-checklist-item">
+      <View className="flex-row items-start gap-3">
+        {s.selectable
+          ? <Checkbox checked={value.checked} onCheckedChange={toggle} accessibilityLabel={it.title} testID={`plugin-check-${it.id}`} className="mt-0.5" />
+          : <Icon as={Circle} size={16} tone="muted-foreground" style={{ marginTop: 2 }} />}
+        <Pressable className="min-w-0 flex-1 gap-0.5" onPress={s.selectable ? toggle : undefined} disabled={!s.selectable} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" tabIndex={-1 as 0}>
+          <Text className={cn('font-medium', D ? 'text-sm' : 'text-touch', !value.checked && 'text-muted-foreground line-through')}>{it.title}</Text>
+          {!!it.text && <Text className={cn('text-muted-foreground', D ? 'text-sm' : 'text-[15px] leading-5')}>{it.text}</Text>}
+        </Pressable>
+      </View>
+      {(s.itemFeedback || it.button) && (
+        <View className={cn('gap-2', D ? 'pl-7' : 'pl-[34px]')}>
+          {s.itemFeedback && (open ? (
+            <Input multiline autoFocus={!value.feedback} value={value.feedback} onChangeText={(v) => onChange({ ...value, feedback: v })} placeholder={s.itemFeedback.placeholder} accessibilityLabel={`${label}: ${it.title}`} className={cn('py-2', D ? 'min-h-[56px]' : 'min-h-[72px]')} style={{ textAlignVertical: 'top' }} testID={`plugin-feedback-${it.id}`} />
+          ) : (
+            <Pressable onPress={() => setOpen(true)} className={cn('flex-row items-center gap-1.5 self-start rounded-md', D ? 'py-0.5' : 'min-h-11 py-2 pr-2')} accessibilityRole="button" accessibilityLabel={`${label}: ${it.title}`} testID={`plugin-feedback-open-${it.id}`}>
+              <Icon as={MessageSquare} size={D ? 13 : 16} tone="muted-foreground" />
+              <Text className={cn('text-muted-foreground', D ? 'text-xs' : 'text-sm')}>{label}</Text>
+            </Pressable>
+          ))}
+          {it.button && <View className="flex-row"><ActionButton b={it.button} busy={busy} onRun={onRun} small /></View>}
+        </View>
+      )}
+    </View>
+  )
+}
+
+/** A checklist with inputs: items to tick with their own feedback, a note for the whole list, its buttons (one card). */
+function Checklist({ s, value, onChange, busy, onRun }: { s: ChecklistSection; value: ChecklistValue; onChange: (v: ChecklistValue) => void; busy: string | null; onRun: (b: ButtonDef) => void }) {
+  const items = s.items || []
+  const ticked = items.filter((it) => value.items[it.id]?.checked !== false).length
+  const noteLabel = s.note?.label || t('Feedback')
+  return (
+    <Block title={s.title} testID="plugin-checklist">
+      <View className="rounded-xl border border-border bg-card">
+        {items.map((it, i) => (
+          <ChecklistItem key={it.id} s={s} it={it} first={i === 0} busy={busy} onRun={onRun}
+            value={value.items[it.id] || { checked: true, feedback: '' }}
+            onChange={(v) => onChange({ ...value, items: { ...value.items, [it.id]: v } })} />
+        ))}
+        {(s.note || !!s.buttons?.length) && (
+          <View className={cn('gap-3 p-3', items.length > 0 && 'border-t border-border')}>
+            {s.note && (
+              <View className="gap-1.5">
+                <Text className="text-xs font-medium text-muted-foreground">{noteLabel}</Text>
+                <Input multiline value={value.note} onChangeText={(v) => onChange({ ...value, note: v })} placeholder={s.note.placeholder} accessibilityLabel={noteLabel} className={cn('py-2', D ? 'min-h-[56px]' : 'min-h-[72px]')} style={{ textAlignVertical: 'top' }} testID="plugin-checklist-note" />
+              </View>
+            )}
+            {!!s.buttons?.length && (
+              <View className={cn('gap-2', D ? 'flex-row flex-wrap items-center' : '')}>
+                {s.buttons.map((b) => <ActionButton key={b.action} b={b} busy={busy} onRun={onRun} />)}
+                {s.selectable && items.length > 0 && <Text className="text-xs text-muted-foreground" testID="plugin-checklist-count">{t('{n} von {m} ausgewählt', { n: ticked, m: items.length })}</Text>}
+              </View>
+            )}
+          </View>
+        )}
+      </View>
+    </Block>
+  )
+}
+
 function Section({ s, inputs, setInput, busy, onRun }: { s: DetailSection; inputs: Inputs; setInput: (id: string, v: unknown) => void; busy: string | null; onRun: (b: ButtonDef) => void }) {
   switch (s.type) {
     case 'markdown':
@@ -130,6 +204,7 @@ function Section({ s, inputs, setInput, busy, onRun }: { s: DetailSection; input
     case 'messages':
       return <Messages s={s} />
     case 'checklist':
+      if (s.id && checklistHasInput(s)) return <Checklist s={s} value={(inputs[s.id] as ChecklistValue) || initialChecklist(s)} onChange={(v) => setInput(s.id!, v)} busy={busy} onRun={onRun} />
       return (
         <Block title={s.title} testID="plugin-checklist">
           {(s.items || []).map((it) => (

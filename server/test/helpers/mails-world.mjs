@@ -75,6 +75,8 @@ export async function mailsWorld({ settings = {}, mail = {}, labels = [], connec
   const audits = [];
   const pushes = [];
   const chats = [];
+  // started: draft id → the session it became; gone: chats deleted since.
+  const chatState = { started: {}, gone: new Set() };
   const tokenStore = { mails: tokens ?? (connected ? { access_token: 'at-1', refresh_token: 'rt-1', expires_at: Date.now() + 3600_000, account: 'me@example.com', connected_at: 1 } : null) };
   const secrets = { googleClientSecret: 'shh' };
   const core = createPluginCore({
@@ -84,7 +86,15 @@ export async function mailsWorld({ settings = {}, mail = {}, labels = [], connec
       secrets: { get: (_, k) => secrets[k] || null, has: (_, k) => !!secrets[k], set: () => {} },
       storage: () => ({ get: async (k) => clone(mem.get(k) ?? null), set: async (k, v) => { mem.set(k, clone(v)); }, delete: async (k) => { mem.delete(k); }, list: async () => [...mem.keys()] }),
       broadcast: () => {}, inbox: (e) => { inbox.push(e); return e; }, push: (m) => { pushes.push(m); }, audit: (a) => { audits.push(a); },
-      hermes: { connected: () => hermes.connected, chat: async (c) => { chats.push(c); return { sessionId: `draft:${chats.length}` }; }, call: hermes.call },
+      hermes: {
+        connected: () => hermes.connected, call: hermes.call,
+        chat: async (c) => { chats.push(c); return { sessionId: `draft:${chats.length}` }; },
+        // Like the backend: a started draft is found under its session's id, a deleted chat is gone.
+        findChat: async (id) => {
+          const sid = chatState.started[id] || id;
+          return chatState.gone.has(sid) ? null : { sessionId: sid };
+        },
+      },
       hash: (s) => s, token: () => `tok-${Math.random()}`, log: () => {},
       fetch: (url, init, opts) => netFetch((u, i) => fake.fetch(u, i), url, init, opts),
       oauth: {
@@ -103,7 +113,7 @@ export async function mailsWorld({ settings = {}, mail = {}, labels = [], connec
   const sync = () => h('POST', '/api/plugins/mails/tabs/mails/actions/sync', {});
   /** A thread's label ids in the fake mailbox (all its messages). */
   const labelsOf = (id) => [...new Set((fake.threads.get(id)?.messages || []).flatMap((x) => x.labels))];
-  return { core, h, board, card, detail, column, badges, sync, fake, hermes, inbox, audits, pushes, chats, mem, tokenStore, labelsOf };
+  return { core, h, board, card, detail, column, badges, sync, fake, hermes, inbox, audits, pushes, chats, chatState, mem, tokenStore, labelsOf };
 }
 
 export async function until(fn, ms = 4000) {

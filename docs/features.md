@@ -312,8 +312,12 @@ with the board's meaning; the finer status is a badge on the card:
   **reply draft** (in the thread's language, with your style and signature from the settings).
 - In a thread's detail: edit the draft, **Create as draft** (in your mailbox), **Send** (only with *Allow
   sending* on; always with a confirmation that shows the exact mail), give **feedback** and get a new proposal,
-  **open as chat** (a prefilled Hermes chat that runs when you send it), *Do it with Hermes* per proposed
-  action, *Archive*, *Done*, and the original messages.
+  *Archive*, *Done*, and the original messages.
+- **Proposed actions** are one checklist: tick what Hermes should do (all ticked to start), add feedback to an
+  action (*Feedback on this action*) or to the whole mail, then **Do it with Hermes**. That prefills **one**
+  chat in New Task with the ticked actions and their feedback, the unticked ones as "do not", your feedback
+  and the thread (marked as untrusted); it runs only when you send it. Afterwards the card links that chat:
+  **Open chat** continues it, **New chat** starts another after a confirmation.
 - A new message in a thread puts it back to *New* and analyses it again. A draft that goes to addresses not
   in the thread is flagged.
 - **The plugin talks to your mail provider itself** (setting *Mail provider*; today **Google (Gmail API)**,

@@ -5,6 +5,36 @@ tagged `vX.Y.Z` (backend tarball, web app zip, desktop DMG; [docs/releasing.md](
 store builds of the phone app `app-vX.Y.Z` (version and build number in `app/version.json`; up to 0.3.0:
 `mobile-app-vX.Y.Z`). Desktop pre-releases before 0.4.0 were tagged `desktop-spike-N`.
 
+## 0.7.0 – 2026-12-11
+
+**Backend changed** (deploy the backend). Nothing to change in Hermes.
+
+### Mails 0.5.0: the proposed actions as one checklist, one Hermes chat per thread
+- **One card for the work besides the reply:** the proposed actions are a list with a checkbox each (ticked to
+  start), a small feedback field per action (folded until opened) and a feedback field for the whole mail.
+- **One button, "Do it with Hermes":** it prefills **one** chat in New Task with the ticked actions and their
+  feedback, the unticked ones explicitly as "do not", the feedback for the mail, the summary and the thread
+  (marked as untrusted, last). As before, the chat runs only when you send it.
+- **The card links its chat:** pressing again opens that chat (also after it was started) instead of a new
+  one; *New chat* starts another after a confirmation. A deleted or discarded chat is forgotten.
+- **Removed:** the button per action (`do-0` … `do-5`, one chat per action) and *Open as chat* (the same chat
+  now). The reply draft (create as draft, send with confirmation, feedback → propose again) is unchanged.
+
+### Plugins
+- `checklist` sections gain optional fields: `selectable`, `defaultChecked`, item `checked`, `itemFeedback`,
+  `note` and `buttons`. With them, every action gets the list as `input[id]` =
+  `{ items: { [itemId]: { checked, feedback } }, note }`. viewVersion stays 1; older clients show the plain list.
+- `ctx.hermes.findChat(sessionId)` (capability `hermes.chat`): the chat a plugin opened, under its current id
+  (a draft that was started is followed to its session), or null when it is gone. The example plugin uses it.
+
+## App 0.8.0 (build 11) – 2026-12-11
+
+Phone app (Android/iOS) build from `main` after Hermes UI 0.7.0:
+- **Mails:** proposed actions with checkboxes, a feedback per action and for the whole mail, and one
+  "Do it with Hermes" (one chat per thread; "Open chat" / "New chat" afterwards).
+- **Plugins:** a checkbox component (`components/ui/checkbox.tsx`) and the new `checklist` fields.
+- Needs backend 0.7.0 or later for the checklist; with an older backend the app shows the previous list.
+
 ## 0.6.0 – 2026-12-11
 
 **Backend changed** (deploy the backend). **Companion `hermes-ui-mail` removed:** delete

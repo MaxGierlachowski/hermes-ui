@@ -1,6 +1,6 @@
 [package]
 name = "hermes-ui-desktop"
-version = "0.6.0"
+version = "0.7.0"
 description = "Hermes UI desktop app (Tauri 2 shell around the universal app's web build)"
 license = "MIT"
 edition = "2021"

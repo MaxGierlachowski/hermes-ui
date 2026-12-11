@@ -115,8 +115,19 @@ export default definePlugin({
         return { message: 'Published' };
       },
     },
-    // A prefilled chat in New Task: Hermes runs it only when the user sends it.
-    chat: { effect: 'internal', async run(ctx, { item }) { const it = await find(ctx, item); return { chat: await ctx.hermes.chat({ title: it.title, text: `About "${it.title}":\n\n${it.notes.join('\n')}` }) }; } },
+    // A prefilled chat in New Task: Hermes runs it only when the user sends it. One per item: while it exists
+    // (started or not), the button opens it again.
+    chat: {
+      effect: 'internal',
+      async run(ctx, { item }) {
+        const it = await find(ctx, item);
+        const open = it.chat && (await ctx.hermes.findChat(it.chat));
+        if (open) return { chat: open };
+        const chat = await ctx.hermes.chat({ title: it.title, text: `About "${it.title}":\n\n${it.notes.join('\n')}` });
+        await update(ctx, item, (x) => { x.chat = chat.sessionId; });
+        return { chat };
+      },
+    },
     inbox: { effect: 'internal', async run(ctx, { item }) { const it = await find(ctx, item); await ctx.inbox.add({ title: `Example: ${it.title}`, text: 'An entry from the example plugin.', item }); } },
     // Test hooks: a crash must stay the plugin's, a capability it did not ask for is refused.
     crash: { effect: 'internal', async run() { throw new Error('boom'); } },

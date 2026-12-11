@@ -22,7 +22,7 @@
 //   });
 //
 // ctx (capability-gated, see docs/plugins.md): id, settings(), secret(key), storage, inbox, push,
-// hermes.{connected, chat (a draft chat the user starts), complete (a tool-less completion), rpc}, http.fetch (net:<host>), oauth.{status, token, disconnect},
+// hermes.{connected, chat (a draft chat the user starts), findChat (that chat, if it still exists), complete (a tool-less completion), rpc}, http.fetch (net:<host>), oauth.{status, token, disconnect},
 // emit(type, ids), status(state, message), every(ms, fn), after(ms, fn), log.
 
 export const VIEW_VERSION = 1;

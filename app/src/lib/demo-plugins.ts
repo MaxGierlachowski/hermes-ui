@@ -85,6 +85,8 @@ export function createDemoPlugins(opts: {
   emit: (event: string, data: unknown) => void
   addInbox: (item: InboxItem) => void
   startChat: (title: string | undefined, text: string) => string
+  /** Whether that chat still exists (a demo draft keeps its id when it starts). */
+  hasChat: (id: string) => boolean
 }): DemoPlugins {
   const list = opts.on ? BUNDLED : []
   const config = { version: 1, plugins: Object.fromEntries(list.map((b) => [b.manifest.id, { enabled: b.demo.enabled !== false || !!opts.enable?.includes(b.manifest.id), granted: [...b.manifest.capabilities], settings: clone(b.demo.settings || {}) }])) }
@@ -131,6 +133,7 @@ export function createDemoPlugins(opts: {
       hermes: {
         connected: () => true,
         chat: async ({ title, text }: { title?: string; text: string }) => ({ sessionId: opts.startChat(title, text) }),
+        findChat: async (id: string) => (opts.hasChat(id) ? { sessionId: id } : null),
         // Only llm.oneshot (ctx.hermes.complete), answered by the plugin that asks for hermes.llm.
         call: async (method: string, params: Record<string, unknown>) => {
           const b = list.find((x) => x.manifest.capabilities.includes('hermes.llm') && x.demo.llm)

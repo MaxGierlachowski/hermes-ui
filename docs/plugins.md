@@ -131,7 +131,7 @@ Granted all together when the user switches the plugin on; nothing else is avail
 | `storage` | `ctx.storage.get/set/delete/list` | JSON values in `<data>/plugins/<id>/<key>.json` (0600, at most 5 MB each) |
 | `inbox` | `ctx.inbox.add({ title, text, body, level, item, key })` | Inbox entries (source `plugin`, grouped by the plugin's name; `item` makes "Open" jump to it; `key` makes it idempotent) |
 | `push` | `ctx.push.notify({ title, body, item })` | A notification under the device switch "Plugins". Put no content in it ("3 new mails"), see [security.md](security.md#push-payloads) |
-| `hermes.chat` | `ctx.hermes.chat({ title, text })` → `{ sessionId }` | Create a prefilled Hermes chat in *New Task* (a draft): it runs only when the user sends it, so text built from outside content never reaches an agent with tools unseen. An action that returns `{ chat: { sessionId } }` opens it in the client |
+| `hermes.chat` | `ctx.hermes.chat({ title, text })` → `{ sessionId }` | Create a prefilled Hermes chat in *New Task* (a draft): it runs only when the user sends it, so text built from outside content never reaches an agent with tools unseen. An action that returns `{ chat: { sessionId } }` opens it in the client. `ctx.hermes.findChat(sessionId)` → `{ sessionId }` or null: that chat if it still exists, under its current id (a started draft is followed to its session), so an item can open its chat again instead of creating another |
 | `hermes.llm` | `ctx.hermes.complete({ instructions, input, task, maxTokens, temperature, timeoutMs })` → `{ text }` | One stateless completion with Hermes' model and no tools (the gateway's `llm.oneshot`): text in, text out. `task` (`[a-z][a-z0-9_]*`) selects Hermes' `auxiliary.<task>` settings (model, timeout); input up to 200 000 characters, `maxTokens` ≤ 16 000, 180 s default timeout. Put outside content in `input` between markers and say in `instructions` that it is data; nothing the model answers is run |
 | `hermes.rpc:<companion>` | `ctx.hermes.rpc(companion, method, params, { timeoutMs })` | Call `plugin.<companion>.<method>` on the Hermes gateway (a companion Hermes plugin's `ctx.register_rpc`). No bundled plugin uses it |
 | `net:<host>` | `ctx.http.fetch(url, { method, headers, body, timeoutMs, oauth })` → `{ status, ok, headers, text }` | https to exactly that host (one capability per host, no wildcards); redirects only to declared hosts; 30 s default timeout (≤ 120 s), answers up to 25 MB, a string body up to 10 MB. `oauth: true` adds the plugin's access token and retries once after a 401 with a refreshed one |
@@ -221,7 +221,7 @@ plugin does that.
 | `markdown` | `title?`, `text` | The app's Markdown renderer; raw HTML shows as text |
 | `facts` | `title?`, `items: [{ label, value }]` | |
 | `messages` | `title?`, `collapsed?`, `messages: [{ id, from, to?, date?, text }]` | Plain text, collapsible |
-| `checklist` | `title?`, `items: [{ id, title, text?, button? }]` | Proposed actions, each with its own button |
+| `checklist` | `id?`, `title?`, `items: [{ id, title, text?, button?, checked? }]`, `selectable?`, `defaultChecked?`, `itemFeedback?: { label?, placeholder? }`, `note?: { label?, placeholder? }`, `buttons?: [button]` | A list of items. `selectable`: a checkbox per item (starting at `defaultChecked`, an item's `checked` wins); `itemFeedback`: a small text field per item, folded until opened; `note`: one text field for the whole list; `buttons`: actions for the whole list, at its end. With any of these `id` is required and every action gets `input[id] = { items: { [itemId]: { checked, feedback } }, note }` (every item, ticked or not). Without them: a plain list, an item may have its own button |
 | `draft` | `id`, `title?`, `value: { to, cc, subject, body }`, `editable?` | Its current value goes into every action's `input[id]` |
 | `feedback` | `id`, `title?`, `placeholder?`, `button` | A text field; its text goes into `input[id]` |
 | `buttons` | `buttons: [button]` | |
@@ -230,7 +230,7 @@ plugin does that.
 
 A button: `{ action, label, style: primary / secondary / destructive / ghost, effect: none / internal /
 external, confirm?: { title, text, confirmLabel }, disabled?, hint? }`. Every action of a detail view gets
-the values of all its `draft` and `feedback` sections as `input`, by section id.
+the values of all its `draft`, `feedback` and `checklist` (with inputs) sections as `input`, by section id.
 
 Clients show a placeholder for section types they do not know. Add fields, never change their meaning;
 a breaking change needs a new `viewVersion`.
